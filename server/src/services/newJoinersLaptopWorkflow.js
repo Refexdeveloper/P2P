@@ -419,8 +419,13 @@ export async function healNewJoinersLaptopLineItems() {
 /**
  * Create RFQ Entry after Mugesh approve — always Reginold only (never HR / linked requesters).
  */
-export async function createNewJoinersRfqEntryTask(conn, prId, departmentId, _joiners = null) {
-  const assignee = await resolveNewJoinersRfqAssignee(departmentId);
+export async function createNewJoinersRfqEntryTask(conn, prId, departmentId, _joiners = null, preAssignee = null) {
+  const assignee = preAssignee?.userId
+    ? preAssignee
+    : await resolveNewJoinersRfqAssignee(departmentId);
+  if (!assignee?.userId) {
+    throw new Error(`Could not resolve RFQ Entry assignee (${NEW_JOINERS_RFQ_EMAIL})`);
+  }
   const dueDate = new Date();
   dueDate.setDate(dueDate.getDate() + 5);
   const due = dueDate.toISOString().split('T')[0];
@@ -439,8 +444,79 @@ export async function createNewJoinersRfqEntryTask(conn, prId, departmentId, _jo
 
   return {
     ...assignee,
+    email: assignee.email || NEW_JOINERS_RFQ_EMAIL,
+    name: assignee.name || NEW_JOINERS_RFQ_NAME,
     assignees: [assignee],
   };
+}
+
+/**
+ * IT Vendor / New Joiners stuck on "RFQ Entry (Reginold)" with no Reginold task.
+ * Recreate the pending RFQ_ENTRY assignment for him.
+ */
+export async function ensureReginoldRfqEntryTasks() {
+  const { PR_STATUS } = await import('../utils/constants.js');
+  const assignee = await resolveNewJoinersRfqAssignee(null);
+  const reginoldId = Number(assignee?.userId || 0);
+  if (!reginoldId) return { fixed: 0 };
+
+  const [rows] = await pool.query(
+    `SELECT pr.id, pr.department_id, pr.vendor_selection, pr.purchase_type
+     FROM purchase_requests pr
+     LEFT JOIN rfq_configs rc ON rc.pr_id = pr.id
+     WHERE pr.status = ?
+       AND rc.requester_submitted_at IS NULL
+       AND rc.finalized_at IS NULL
+       AND (
+         LOWER(TRIM(COALESCE(pr.vendor_selection, ''))) IN ('it', 'it_vendor', 'it_vendor_selection')
+         OR LOWER(REPLACE(REPLACE(COALESCE(pr.purchase_type, ''), '-', '_'), ' ', '_'))
+            IN ('new_joiners_laptop', 'new_joiner_laptop', 'newjoinerslaptop', 'njl')
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM purchase_orders po
+         WHERE po.pr_id = pr.id
+           AND LOWER(COALESCE(po.status, '')) NOT IN ('cancelled', 'rejected', 'draft')
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM workflow_tasks wt
+         WHERE wt.pr_id = pr.id
+           AND wt.task_type = 'RFQ_ENTRY'
+           AND wt.assigned_role = 'Requester'
+           AND wt.assigned_user_id = ?
+           AND wt.status IN ('pending', 'in_progress')
+       )`
+    ,
+    [PR_STATUS.APPROVED, reginoldId]
+  );
+
+  let fixed = 0;
+  for (const row of rows) {
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      // Drop wrong pending RFQ Entry rows (SCM Buyer / other requester) for this step.
+      await conn.query(
+        `UPDATE workflow_tasks SET status = 'cancelled', completed_at = NOW()
+         WHERE pr_id = ?
+           AND task_type = 'RFQ_ENTRY'
+           AND status IN ('pending', 'in_progress')
+           AND (assigned_user_id IS NULL OR assigned_user_id <> ?)`,
+        [row.id, reginoldId]
+      );
+      await createNewJoinersRfqEntryTask(conn, row.id, row.department_id, null, assignee);
+      await conn.commit();
+      fixed += 1;
+      console.log(
+        `[ensureReginoldRfqEntryTasks] assigned ${NEW_JOINERS_RFQ_EMAIL} on PR ${row.id}`
+      );
+    } catch (err) {
+      await conn.rollback();
+      console.warn(`ensureReginoldRfqEntryTasks failed for PR ${row.id}:`, err.message);
+    } finally {
+      conn.release();
+    }
+  }
+  return { fixed, scanned: rows.length };
 }
 
 /**

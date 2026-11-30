@@ -591,8 +591,10 @@ export async function ensureApproverUser({ email, name }, role, departmentId = n
     const existing = rows[0];
     const updates = [];
     const params = [];
+    // Only promote a Requester account into the requested role. Leave other roles alone.
+    const promoteFromRequester = existing.role === 'Requester' && role && role !== 'Requester';
 
-    if (existing.role === 'Requester') {
+    if (promoteFromRequester) {
       updates.push('role = ?');
       params.push(role);
     }
@@ -610,7 +612,8 @@ export async function ensureApproverUser({ email, name }, role, departmentId = n
       await pool.query(`UPDATE users SET ${updates.join(', ')} WHERE id = ?`, params);
     }
 
-    if (existing.role === 'Requester') {
+    // Rewrite menus only when the role actually changes — not on every RFQ assignment.
+    if (promoteFromRequester) {
       await setUserPermissions(existing.id, defaultPerms);
     }
 

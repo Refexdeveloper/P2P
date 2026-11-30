@@ -75,6 +75,8 @@ import {
   lineItemsFromJoiners,
   createMugeshApprovalTaskForNewJoiners,
   createNewJoinersRfqEntryTask,
+  ensureReginoldRfqEntryTasks,
+  resolveNewJoinersRfqAssignee,
   saveJoinerDetails,
   stampJoinerCreator,
   lineItemsFromNewPurchaseJoiners,
@@ -2602,6 +2604,11 @@ export async function listRequesterPurchaseRequests(user, filters = {}) {
 }
 
 export async function listPurchaseRequests(user, filters = {}) {
+  try {
+    await ensureReginoldRfqEntryTasks();
+  } catch (err) {
+    console.warn('ensureReginoldRfqEntryTasks skipped:', err.message);
+  }
   // Requester / HR lists use the lean paginated path — never N+1 enrich every PR
   if (
     (user.role === 'Requester' || user.role === 'HR') &&
@@ -3324,10 +3331,21 @@ async function processApprovalOnce(user, prId, action, remarks, options = {}) {
     });
   }
 
-  // Resolve Mugesh / L2 users BEFORE the approval transaction (ensureApproverUser uses
+  // Resolve Mugesh / L2 / Reginold users BEFORE the approval transaction (ensureApproverUser uses
   // the pool and must not run while we hold row locks on purchase_requests).
   let preMugeshAssignee = null;
   let preL2Assignee = null;
+  let preReginoldAssignee = null;
+  if (
+    action === 'approve' &&
+    (isNewJoiners || isItVendorSelection(pr.vendor_selection))
+  ) {
+    try {
+      preReginoldAssignee = await resolveNewJoinersRfqAssignee(pr.department_id);
+    } catch (err) {
+      console.warn('Pre-resolve Reginold RFQ assignee failed:', err.message);
+    }
+  }
   if (isInvoiceFlow && action === 'approve') {
     try {
       preMugeshAssignee = await resolveSassMugeshAssignment(pr.department_id);
@@ -3775,7 +3793,8 @@ async function processApprovalOnce(user, prId, action, remarks, options = {}) {
         conn,
         prId,
         pr.department_id,
-        parseJoinerDetails(pr.joiner_details_json)
+        parseJoinerDetails(pr.joiner_details_json),
+        preReginoldAssignee
       );
       rfqEntryRequester = {
         id: newJoinersRfqAssignee.userId,
@@ -3791,7 +3810,13 @@ async function processApprovalOnce(user, prId, action, remarks, options = {}) {
       !nextFunctionalApprover &&
       isItVendorSelection(pr.vendor_selection)
     ) {
-      const itAssignee = await createNewJoinersRfqEntryTask(conn, prId, pr.department_id);
+      const itAssignee = await createNewJoinersRfqEntryTask(
+        conn,
+        prId,
+        pr.department_id,
+        null,
+        preReginoldAssignee
+      );
       rfqEntryRequester = {
         id: itAssignee.userId,
         email: itAssignee.email,
@@ -3826,7 +3851,8 @@ async function processApprovalOnce(user, prId, action, remarks, options = {}) {
       (actingRole === 'CFO' || skipToScmRfq) &&
       action === 'approve' &&
       !isInvoiceFlow &&
-      !isNewJoiners
+      !isNewJoiners &&
+      !isItVendorSelection(pr.vendor_selection)
     ) {
       const rfqDue = new Date();
       rfqDue.setDate(rfqDue.getDate() + 5);
@@ -5730,6 +5756,11 @@ export async function ensureRequesterCreatePoTasks(userOrId) {
 export async function listRequesterTasks(userOrId) {
   await ensureRequesterCreatePoTasks(userOrId);
   await ensureOwnVendorRequesterRfqTasks(userOrId);
+  try {
+    await ensureReginoldRfqEntryTasks();
+  } catch (err) {
+    console.warn('ensureReginoldRfqEntryTasks skipped:', err.message);
+  }
   const { userId, userEmail } = requesterIdentityParams(userOrId);
   const [rows] = await pool.query(
     `SELECT wt.id, wt.pr_id, wt.task_type, wt.due_date, wt.created_at,
