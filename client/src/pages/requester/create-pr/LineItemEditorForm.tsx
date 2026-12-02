@@ -166,7 +166,7 @@ export default function LineItemEditorForm({
     setGstInput(Number.isFinite(gst) ? String(gst) : '18');
   };
 
-  const parsedQty = parseInt(qtyInput, 10);
+  const parsedQty = parseFloat(qtyInput);
   const quantity = Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : 0;
   const parsedGst = gstInput.trim() === '' ? undefined : parseFloat(gstInput);
   const gstPercentage =
@@ -185,7 +185,7 @@ export default function LineItemEditorForm({
       ...draft,
       itemName: draft.itemName || draft.description,
       description: draft.description,
-      quantity: quantity >= 1 ? quantity : draft.quantity || 1,
+      quantity: quantity > 0 ? quantity : draft.quantity || 1,
       unit: draft.unit || 'Nos',
       gstPercentage: gstPercentage ?? draft.gstPercentage ?? 18,
       estimatedCost: Number(draft.estimatedCost) || 0,
@@ -201,7 +201,7 @@ export default function LineItemEditorForm({
       next.description = 'Item description is required';
     }
     if (!draft.category) next.category = 'Category is required';
-    if (!(quantity >= 1)) next.quantity = 'Enter a quantity of 1 or more';
+    if (!(quantity > 0)) next.quantity = 'Enter a quantity greater than 0';
     if (!String(draft.unit || '').trim()) next.unit = 'Select or add a UOM';
     if (
       !hidePricing &&
@@ -301,8 +301,9 @@ export default function LineItemEditorForm({
             <button
               type="button"
               onClick={() => {
-                const next = Math.max(1, (Number.isFinite(parsedQty) ? parsedQty : 1) - 1);
-                setQtyInput(String(next));
+                const current = Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : 1;
+                const next = Math.round((current - 1) * 1000) / 1000;
+                setQtyInput(String(next > 0 ? next : 0.001));
               }}
               className="px-3 py-2 bg-gray-50 hover:bg-gray-100 text-gray-600 transition-colors cursor-pointer"
             >
@@ -310,18 +311,23 @@ export default function LineItemEditorForm({
             </button>
             <input
               type="text"
-              inputMode="numeric"
+              inputMode="decimal"
               value={qtyInput}
               onChange={(e) => {
-                const digits = e.target.value.replace(/\D/g, '');
-                if (digits === '' || digits === '0') {
-                  setQtyInput('');
-                  return;
-                }
-                setQtyInput(String(parseInt(digits, 10)));
+                const raw = e.target.value.replace(/[^\d.]/g, '');
+                const parts = raw.split('.');
+                const cleaned =
+                  parts.length <= 1
+                    ? raw
+                    : `${parts[0]}.${parts.slice(1).join('').slice(0, 3)}`;
+                setQtyInput(cleaned);
               }}
               onBlur={() => {
-                if (!qtyInput) setQtyInput('1');
+                if (!qtyInput || !(parseFloat(qtyInput) > 0)) setQtyInput('1');
+                else {
+                  const n = Math.round(parseFloat(qtyInput) * 1000) / 1000;
+                  setQtyInput(String(n));
+                }
               }}
               placeholder="1"
               className={`flex-1 px-2 py-2 text-center text-sm focus:outline-none border-x border-gray-200 ${noSpinnerClass}`}
@@ -330,7 +336,8 @@ export default function LineItemEditorForm({
             <button
               type="button"
               onClick={() => {
-                const next = (Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : 0) + 1;
+                const current = Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : 0;
+                const next = Math.round((current + 1) * 1000) / 1000;
                 setQtyInput(String(next));
               }}
               className="px-3 py-2 bg-gray-50 hover:bg-gray-100 text-gray-600 transition-colors cursor-pointer"
@@ -338,7 +345,7 @@ export default function LineItemEditorForm({
               <i className="ri-add-line text-sm"></i>
             </button>
           </div>
-          <p className="text-[11px] text-gray-400 mt-1">Minimum 1</p>
+          <p className="text-[11px] text-gray-400 mt-1">Decimals allowed (e.g. 0.5, 1.25)</p>
           {errors.quantity && <p className="text-xs text-red-500 mt-1">{errors.quantity}</p>}
         </div>
 

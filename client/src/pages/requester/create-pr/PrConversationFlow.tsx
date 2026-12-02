@@ -505,8 +505,12 @@ export default function PrConversationFlow({
       return (
         <input
           type="number"
-          min={currentLineQ?.field === 'quantity' ? 1 : 0}
-          step={currentLineQ?.field === 'estimatedCost' ? '0.01' : '1'}
+          min={currentLineQ?.field === 'quantity' ? 0.001 : 0}
+          step={
+            currentLineQ?.field === 'estimatedCost' || currentLineQ?.field === 'quantity'
+              ? '0.001'
+              : '1'
+          }
           className={inputClass}
           value={draft || activeDraft}
           onChange={(e) => setDraft(e.target.value)}

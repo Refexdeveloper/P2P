@@ -1982,7 +1982,7 @@ export default function CreatePRPage() {
     const hasBasics =
       Boolean(pending.category?.trim()) &&
       Boolean(pending.description?.trim() || pending.itemName?.trim()) &&
-      Number(pending.quantity) >= 1;
+      Number(pending.quantity) > 0;
     if (!hasBasics) return lineItems;
     const normalized: LineItem = {
       ...pending,
