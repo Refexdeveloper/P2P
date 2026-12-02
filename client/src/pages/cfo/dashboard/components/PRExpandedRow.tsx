@@ -3,6 +3,7 @@ import PriorityBadge from '../../../../components/base/PriorityBadge';
 import ApprovalModal from '../../../tasks/components/ApprovalModal';
 import { prApi } from '../../../../services/api';
 import { formatPersonRoleSuffix } from '../../../../utils/roleDisplay';
+import { formatMoney } from '../../../../constants/currency';
 
 interface LineItem {
   id: string;
@@ -30,6 +31,7 @@ interface PR {
   department: string;
   requester: string;
   amount: number;
+  currency?: string;
   priority: 'Critical' | 'High' | 'Medium' | 'Low';
   status: string;
   entity: string;
@@ -172,7 +174,9 @@ export default function PRExpandedRow({ pr, entityColor, onRefresh }: PRExpanded
                 </div>
                 <div>
                   <p className="text-xs text-gray-500 mb-1">Total Amount</p>
-                  <p className="text-2xl font-bold text-gray-900">₹{(pr.amount / 100000).toFixed(2)}L</p>
+                  <p className="text-2xl font-bold text-gray-900">
+                    {formatMoney(pr.amount, pr.currency, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </p>
                 </div>
                 {pr.isHighValue && (
                   <div className="flex items-center gap-2 px-3 py-2 bg-red-50 rounded-lg">
@@ -232,10 +236,16 @@ export default function PRExpandedRow({ pr, entityColor, onRefresh }: PRExpanded
                           ) : null}
                         </td>
                         <td className="px-4 py-3 text-sm text-gray-900 text-right">
-                          ₹{item.estimatedPrice.toLocaleString()}
+                          {formatMoney(item.estimatedPrice, pr.currency, {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
                         </td>
                         <td className="px-4 py-3 text-sm font-semibold text-gray-900 text-right">
-                          ₹{item.totalPrice.toLocaleString()}
+                          {formatMoney(item.totalPrice, pr.currency, {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
                         </td>
                       </>
                     )}
@@ -248,7 +258,10 @@ export default function PRExpandedRow({ pr, entityColor, onRefresh }: PRExpanded
                     Grand Total:
                   </td>
                   <td className="px-4 py-3 text-right text-lg font-bold text-gray-900">
-                    ₹{pr.amount.toLocaleString()}
+                    {formatMoney(pr.amount, pr.currency, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
                   </td>
                 </tr>
               )}
@@ -306,6 +319,7 @@ export default function PRExpandedRow({ pr, entityColor, onRefresh }: PRExpanded
           prNumber={pr.id}
           prTitle={pr.title}
           amount={pr.amount}
+          currency={pr.currency || 'INR'}
           prId={pr.prId}
           requireInvoiceUpload={approvalAction === 'approve' && requireInvoice}
           onClose={() => setShowApprovalModal(false)}

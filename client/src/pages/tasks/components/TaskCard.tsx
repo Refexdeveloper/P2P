@@ -3,6 +3,7 @@ import { useState } from 'react';
 import StatusBadge from '../../../components/base/StatusBadge';
 import PriorityBadge from '../../../components/base/PriorityBadge';
 import { formatDisplayDate, formatDisplayDateTime } from '../../../utils/formatDate';
+import { formatMoney } from '../../../constants/currency';
 
 interface Task {
   id: string;
@@ -17,6 +18,7 @@ interface Task {
   relatedDoc: string | null;
   relatedDocType: string | null;
   amount: number | null;
+  currency?: string;
   createdDate: string;
   dueDate: string | null;
   slaHours: number | null;
@@ -131,7 +133,10 @@ export default function TaskCard({ task, onAction, isExpanded, onToggle }: TaskC
               <div className="flex items-center gap-3 flex-shrink-0">
                 {task.amount && (
                   <span className="text-sm font-bold text-gray-900 whitespace-nowrap">
-                    {'\u20B9'}{Number(task.amount || 0).toLocaleString('en-IN')}
+                    {formatMoney(Number(task.amount || 0), task.currency, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
                   </span>
                 )}
                 {task.slaRemaining !== null && (

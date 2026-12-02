@@ -7,6 +7,7 @@ import PrDocumentsPanel from '../../../components/feature/PrDocumentsPanel';
 import '../../../styles/track-pr-fx.css';
 import { prApi, RequesterPrListMeta, accountsApi, type PrAttachmentRecord } from '../../../services/api';
 import { useAuth } from '../../../contexts/AuthContext';
+import { formatMoney } from '../../../constants/currency';
 import CloudSubscriptionPanel from './CloudSubscriptionPanel';
 
 const ADMIN_EDIT_ROLES = [
@@ -884,8 +885,8 @@ function getSLAStageLabel(status: string) {
   return 'Pending';
 }
 
-const formatCurrency = (amount: number) =>
-  new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(amount);
+const formatCurrency = (amount: number, currency = 'INR') =>
+  formatMoney(amount, currency, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const softWash = {
   background:
@@ -1345,7 +1346,7 @@ export default function TrackPRPage() {
                               </span>
                             </td>
                             <td className="text-sm font-bold tabular-nums text-[#2C3E50]">
-                              {formatCurrency(pr.amount)}
+                              {formatCurrency(pr.amount, pr.currency)}
                             </td>
                             <td>
                               <StatusBadge status={pr.statusUI || pr.status} size="sm" />
@@ -1680,7 +1681,7 @@ export default function TrackPRPage() {
                                           ['Required Date', pr.requiredDate || '—', 'ri-calendar-event-line'],
                                           ['Work Start', pr.workStartDate || '—', 'ri-calendar-check-line'],
                                           ['Work End', pr.workEndDate || '—', 'ri-calendar-close-line'],
-                                          ['Total Amount', formatCurrency(pr.amount), 'ri-money-rupee-circle-line'],
+                                          ['Total Amount', formatCurrency(pr.amount, pr.currency), 'ri-money-dollar-circle-line'],
                                         ].map(([label, value, icon], fieldIndex) => (
                                           <div key={label} className="tpr-field flex items-start gap-3 rounded-2xl border border-[#e7f3f6] bg-white p-3.5 shadow-[0_8px_20px_-16px_rgba(13,95,110,0.45)]" style={{ '--i': fieldIndex } as CSSProperties}>
                                             <span className="tpr-field-ic">
@@ -1850,10 +1851,10 @@ export default function TrackPRPage() {
                                                 </div>
                                                 <div className="relative z-[1] ml-3 text-right">
                                                   <p className="text-sm font-bold tabular-nums text-[#2C3E50]">
-                                                    {formatCurrency(item.total)}
+                                                    {formatCurrency(item.total, pr.currency)}
                                                   </p>
                                                   <p className="text-xs text-slate-400">
-                                                    @{formatCurrency(item.unitCost)}
+                                                    @{formatCurrency(item.unitCost, pr.currency)}
                                                   </p>
                                                 </div>
                                               </div>

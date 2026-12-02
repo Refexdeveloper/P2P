@@ -2,6 +2,7 @@ import { useState } from 'react';
 import PriorityBadge from '../../../../components/base/PriorityBadge';
 import StatusBadge from '../../../../components/base/StatusBadge';
 import PRExpandedRow from './PRExpandedRow';
+import { formatMoney } from '../../../../constants/currency';
 
 interface PR {
   id: string;
@@ -9,6 +10,7 @@ interface PR {
   department: string;
   requester: string;
   amount: number;
+  currency?: string;
   priority: 'Critical' | 'High' | 'Medium' | 'Low';
   status: string;
   entity: string;
@@ -135,7 +137,10 @@ export default function PRTable({ prs, entities, onRefresh }: PRTableProps) {
                 <td className="px-4 py-3">
                   <div>
                     <span className="text-sm font-bold text-gray-900">
-                      ₹{(pr.amount / 100000).toFixed(1)}L
+                      {formatMoney(pr.amount, pr.currency, {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
                     </span>
                     {pr.isOverdue && (
                       <span className="block text-xs text-red-500 font-medium mt-0.5">Overdue</span>

@@ -3,6 +3,7 @@ import React from 'react';
 import PriorityBadge from '../../../components/base/PriorityBadge';
 import { formatDisplayDate, formatDisplayDateTime } from '../../../utils/formatDate';
 import { collapsePrAdminEditHistory } from '../../../components/feature/ApprovalHistoryPanel';
+import { formatMoney } from '../../../constants/currency';
 
 interface LineItem {
   itemName?: string;
@@ -237,7 +238,10 @@ export default function PRApprovalCard({
               <div className="flex items-center gap-3 flex-shrink-0">
                 <div className="text-right">
                   <p className="text-base font-bold text-gray-900">
-                    {'\u20B9'}{Number(task.totalAmount || 0).toLocaleString('en-IN')}
+                    {formatMoney(Number(task.totalAmount || 0), task.currency, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
                   </p>
                   <p className="text-xs text-gray-400">
                     {task.lineItems.length} item{task.lineItems.length > 1 ? 's' : ''}
@@ -306,7 +310,10 @@ export default function PRApprovalCard({
                 <p className="text-sm font-bold text-gray-900">
                   {isOwnVendor
                     ? 'Own Vendor'
-                    : `\u20B9${Number(task.totalAmount || 0).toLocaleString('en-IN')}`}
+                    : formatMoney(Number(task.totalAmount || 0), task.currency, {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
                 </p>
               </div>
             </div>
@@ -368,10 +375,16 @@ export default function PRApprovalCard({
                               {item.unit && !/^\d+(\.\d+)?$/.test(String(item.unit).trim()) ? item.unit : 'Nos'}
                             </td>
                             <td className="px-3 py-2 text-right text-gray-700">
-                              {'\u20B9'}{Number(item.unitCost || 0).toLocaleString('en-IN')}
+                              {formatMoney(Number(item.unitCost || 0), task.currency, {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })}
                             </td>
                             <td className="px-3 py-2 text-right font-semibold text-gray-900">
-                              {'\u20B9'}{Number(item.total || 0).toLocaleString('en-IN')}
+                              {formatMoney(Number(item.total || 0), task.currency, {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                              })}
                             </td>
                           </>
                         )}
@@ -386,7 +399,10 @@ export default function PRApprovalCard({
                         Grand Total
                       </td>
                       <td className="px-3 py-2 text-right font-bold text-gray-900">
-                        {'\u20B9'}{Number(task.totalAmount || 0).toLocaleString('en-IN')}
+                        {formatMoney(Number(task.totalAmount || 0), task.currency, {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
                       </td>
                     </tr>
                   </tfoot>

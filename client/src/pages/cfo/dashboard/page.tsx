@@ -94,8 +94,9 @@ export default function CFODashboardPage() {
     prNumber: string;
     prTitle: string;
     amount: number;
+    currency?: string;
     requireInvoiceUpload?: boolean;
-  }>({ isOpen: false, type: 'approve', prId: 0, prNumber: '', prTitle: '', amount: 0 });
+  }>({ isOpen: false, type: 'approve', prId: 0, prNumber: '', prTitle: '', amount: 0, currency: 'INR' });
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   const loadDashboard = useCallback(async () => {
@@ -145,6 +146,7 @@ export default function CFODashboardPage() {
       prNumber: String(pr.id),
       prTitle: String(pr.title),
       amount: Number(pr.amount),
+      currency: String(pr.currency || 'INR'),
       requireInvoiceUpload: Boolean(action === 'approve' && pr.requireInvoiceUpload),
     });
     setSearchParams({}, { replace: true });
@@ -430,6 +432,7 @@ export default function CFODashboardPage() {
         prNumber={approvalModal.prNumber}
         prTitle={approvalModal.prTitle}
         amount={approvalModal.amount}
+        currency={approvalModal.currency || 'INR'}
         prId={approvalModal.prId}
         requireInvoiceUpload={Boolean(approvalModal.requireInvoiceUpload)}
         onClose={() => setApprovalModal((prev) => ({ ...prev, isOpen: false }))}

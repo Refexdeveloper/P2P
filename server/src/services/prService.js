@@ -6937,6 +6937,7 @@ export function toManagerDashboardFormat(pr) {
     entityName: pr.entityName || '',
     entityCode: pr.entityCode || '',
     amount: pr.totalAmount,
+    currency: normalizeCurrency(pr.currency),
     priority: pr.priority,
     status: pr.statusUI,
     statusKey: pr.status,
@@ -6966,6 +6967,7 @@ export function toCfoDashboardFormat(pr) {
     entityName: pr.entityName || (entityKey === 'unassigned' ? 'Unassigned Entity' : ''),
     entityCode: pr.entityCode || '',
     amount: pr.totalAmount,
+    currency: normalizeCurrency(pr.currency),
     priority: pr.priority,
     status:
       isSassPurchaseType(pr.purchaseType)

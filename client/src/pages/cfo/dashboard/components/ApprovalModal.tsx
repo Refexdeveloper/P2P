@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { formatMoney } from '../../../../constants/currency';
 
 interface ApprovalModalProps {
   isOpen: boolean;
@@ -10,6 +11,7 @@ interface ApprovalModalProps {
     department: string;
     requester: string;
     amount: number;
+    currency?: string;
     priority: 'Critical' | 'High' | 'Medium' | 'Low';
     justification: string;
   };
@@ -91,7 +93,12 @@ export default function ApprovalModal({ isOpen, onClose, pr, onApprove, onReject
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-sm text-gray-600">Amount</span>
-                <span className="font-bold text-lg text-gray-900">₹{pr.amount.toLocaleString('en-IN')}</span>
+                <span className="font-bold text-lg text-gray-900">
+                  {formatMoney(pr.amount, pr.currency, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                </span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-sm text-gray-600">Status</span>
@@ -163,7 +170,12 @@ export default function ApprovalModal({ isOpen, onClose, pr, onApprove, onReject
               </div>
               <div>
                 <p className="text-xs text-gray-600 mb-1">Amount</p>
-                <p className="font-bold text-xl text-gray-900">₹{pr.amount.toLocaleString('en-IN')}</p>
+                <p className="font-bold text-xl text-gray-900">
+                  {formatMoney(pr.amount, pr.currency, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                </p>
               </div>
               <div>
                 <p className="text-xs text-gray-600 mb-1">Priority</p>
