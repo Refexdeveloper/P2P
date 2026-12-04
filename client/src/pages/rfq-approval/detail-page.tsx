@@ -6,6 +6,7 @@ import ManagerRfqQuoteSummary from '../../components/rfq/ManagerRfqQuoteSummary'
 import PostRfqApprovalModal from './components/PostRfqApprovalModal';
 import { rfqApi, VendorComparisonData } from '../../services/api';
 import PrDocumentsPanel from '../../components/feature/PrDocumentsPanel';
+import RfqBundleMembersPanel from '../../components/feature/RfqBundleMembersPanel';
 import NewJoinersRfqPanel, { type JoinerDetail } from '../requester/rfq-entry/NewJoinersRfqPanel';
 import { useAuth } from '../../contexts/AuthContext';
 import { isL1OrL2Manager } from '../../utils/roleDisplay';
@@ -237,7 +238,7 @@ export default function RfqApprovalDetailPage() {
             <i />
             <i />
           </div>
-          <div className="tfx-hero-content !pb-10 !pr-6">
+          <div className="tfx-hero-content !px-3 !pb-8 !pr-3 sm:!px-6 sm:!pb-10 sm:!pr-6">
             <Link
               to={backPath}
               className="mb-3 inline-flex items-center gap-1 text-sm font-semibold text-[#0f6b7a] hover:text-[#0b5361]"
@@ -285,7 +286,7 @@ export default function RfqApprovalDetailPage() {
           </div>
         </section>
 
-        <div className="relative z-[4] mx-auto max-w-6xl space-y-4 px-3 pb-10 pt-2 sm:px-6 sm:pt-0 sm:-mt-12">
+        <div className="relative z-[4] mx-auto max-w-6xl min-w-0 space-y-3 px-2.5 pb-24 pt-2 sm:space-y-4 sm:px-6 sm:pb-10 sm:pt-0 sm:-mt-12">
           {String(data.sendBackRemarks || '').trim() ? (
             <div
               className="dfx-alert"
@@ -357,6 +358,13 @@ export default function RfqApprovalDetailPage() {
             </div>
           ) : null}
 
+          <RfqBundleMembersPanel
+            bundle={data.rfqBundle}
+            currentPrId={data.pr.id}
+            variant="approval"
+            className="mb-5"
+          />
+
           {(data.pr.isNewJoinersLaptop ||
             data.pr.purchaseType === 'new_joiners_laptop' ||
             (Array.isArray(data.pr.joinerDetails) && data.pr.joinerDetails.length > 0)) &&
@@ -418,11 +426,11 @@ export default function RfqApprovalDetailPage() {
 
           {data.pr.approvalHistory?.length > 0 ? (
             <div
-              className="tfx-panel overflow-hidden rounded-2xl border border-white/70 bg-white/95 p-5 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:p-6"
+              className="tfx-panel min-w-0 overflow-hidden rounded-2xl border border-white/70 bg-white/95 p-3.5 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:p-6"
               style={{ animation: 'tfx-fadeUp .65s cubic-bezier(.2,.8,.2,1) .18s both' }}
             >
-              <h3 className="mb-4 flex items-center gap-2 text-base font-bold text-slate-900">
-                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#e6f6f8] text-[#0f6b7a]">
+              <h3 className="mb-3 flex items-center gap-2 text-[15px] font-bold text-slate-900 sm:mb-4 sm:text-base">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#e6f6f8] text-[#0f6b7a] sm:h-9 sm:w-9">
                   <i className="ri-history-line" aria-hidden />
                 </span>
                 Approval History

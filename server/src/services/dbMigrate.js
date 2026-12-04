@@ -39,6 +39,23 @@ const MIGRATIONS = [
     INDEX idx_user_signatures_user (user_id)
   )`,
   `ALTER TABLE purchase_requests ADD COLUMN vendor_selection ENUM('own', 'scm') NOT NULL DEFAULT 'scm'`,
+
+  `CREATE TABLE IF NOT EXISTS rfq_bundles (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    primary_pr_id INT NOT NULL,
+    created_by INT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_rfq_bundles_primary (primary_pr_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS rfq_bundle_members (
+    bundle_id INT NOT NULL,
+    pr_id INT NOT NULL,
+    is_primary TINYINT(1) NOT NULL DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (bundle_id, pr_id),
+    UNIQUE KEY uq_rfq_bundle_member_pr (pr_id),
+    INDEX idx_rfq_bundle_members_bundle (bundle_id)
+  )`,
   `ALTER TABLE rfq_configs ADD COLUMN requester_submitted_at TIMESTAMP NULL`,
   `ALTER TABLE purchase_orders ADD COLUMN reference_po_number VARCHAR(30) NULL`,
   `ALTER TABLE purchase_orders MODIFY COLUMN reference_po_number VARCHAR(40) NULL`,

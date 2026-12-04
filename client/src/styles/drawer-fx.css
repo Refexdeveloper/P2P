@@ -272,6 +272,13 @@
 @media (max-width: 640px) {
   .dfx-title { font-size: 17px; }
   .dfx-stat b { font-size: 14px; }
+  .dfx-timeline { padding-left: 0; }
+  .dfx-timeline::before { left: 15px; }
+  .dfx-tl-item { gap: 10px; padding-bottom: 12px; }
+  .dfx-tl-dot { width: 30px; height: 30px; font-size: 14px; border-width: 2px; }
+  .dfx-tl-card { padding: 10px 12px; border-radius: 12px; }
+  .dfx-tl-card:hover { transform: none; }
+  .dfx-tl-date { white-space: normal; font-size: 11px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .dfx-root *, .dfx-root *::before, .dfx-root *::after { animation: none !important; transition: none !important; }

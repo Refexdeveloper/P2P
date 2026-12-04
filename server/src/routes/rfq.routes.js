@@ -22,6 +22,9 @@ import {
   listPostRfqPending,
   listScmRfqEntryPrs,
   processPostRfqApproval,
+  createRfqBundle,
+  getRfqBundleForPr,
+  removeRfqNegotiationRound,
 } from '../services/rfqService.js';
 import { extractQuotationFromUpload } from '../services/quotationOcrService.js';
 
@@ -190,8 +193,28 @@ router.get('/pr/:prId', async (req, res) => {
         quotations: mapInvitationsToQuotations(data.invitations),
         tableRows: mapInvitationsToTableRows(data.invitations, data.config),
         rfqClosed: Boolean(data.rfqClosed),
+        rfqBundle: data.rfqBundle || null,
       },
     });
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
+
+router.post('/bundles', canEditRfq, async (req, res) => {
+  try {
+    const prIds = Array.isArray(req.body?.prIds) ? req.body.prIds : [];
+    const result = await createRfqBundle(req.user, prIds);
+    res.json({ data: result, message: `Combined ${result.members?.length || 0} PRs for RFQ` });
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
+
+router.get('/bundles/by-pr/:prId', async (req, res) => {
+  try {
+    const bundle = await getRfqBundleForPr(Number(req.params.prId));
+    res.json({ data: bundle });
   } catch (err) {
     res.status(400).json({ message: err.message });
   }
@@ -201,6 +224,18 @@ router.put('/pr/:prId/config', canEditRfq, async (req, res) => {
   try {
     const config = await saveRfqConfig(req.user, Number(req.params.prId), req.body);
     res.json({ data: { config }, message: 'RFQ configuration saved' });
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
+
+router.post('/pr/:prId/remove-round', canEditRfq, async (req, res) => {
+  try {
+    const result = await removeRfqNegotiationRound(req.user, Number(req.params.prId), req.body?.round);
+    res.json({
+      data: result,
+      message: `Round Q${result.removedRound} removed. Vendors kept.`,
+    });
   } catch (err) {
     res.status(400).json({ message: err.message });
   }

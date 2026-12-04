@@ -40,6 +40,8 @@ import {
 import {
   isNewJoinersLaptopPr,
   NEW_JOINERS_RFQ_EMAIL,
+  lineItemsFromJoiners,
+  lineItemsFromNewPurchaseJoiners,
 } from './newJoinersLaptopWorkflow.js';
 
 function currencySymbolForCode(currency) {
@@ -1739,6 +1741,268 @@ async function assertRequesterRfqAccess(user, prLike) {
   }
 }
 
+function lineItemsFromJoinerDevices(pr) {
+  const joiners = Array.isArray(pr?.joinerDetails) ? pr.joinerDetails : [];
+  if (!joiners.length) return [];
+  const fromBuy = lineItemsFromNewPurchaseJoiners(joiners);
+  const lines = fromBuy.length ? fromBuy : lineItemsFromJoiners(joiners, pr.lineItems || []);
+  if (lines?.length) {
+    return lines.map((li, idx) => ({
+      id: li.id || `joiner-device-${idx}`,
+      itemName: li.itemName || li.item_name || li.description || li.item || 'Device',
+      description: li.description || li.itemName || li.item || 'Device',
+      category: li.category || 'IT Hardware',
+      quantity: Number(li.quantity) || 0,
+      uom: li.uom || li.unit || 'Nos',
+      unitCost: Number(li.unitCost ?? li.unitPrice) || 0,
+      total: Number(li.total) || 0,
+    }));
+  }
+  // Fallback: count deviceTypes on each joiner (Laptop + Desktop)
+  const counts = new Map();
+  for (const j of joiners) {
+    const types = Array.isArray(j.deviceTypes)
+      ? j.deviceTypes
+      : j.deviceType
+        ? [j.deviceType]
+        : ['Laptop'];
+    for (const raw of types) {
+      const name = String(raw || 'Laptop').trim() || 'Laptop';
+      counts.set(name, (counts.get(name) || 0) + 1);
+    }
+  }
+  return [...counts.entries()].map(([name, qty], idx) => ({
+    id: `joiner-device-${idx}`,
+    itemName: name,
+    description: name,
+    category: 'IT Hardware',
+    quantity: qty,
+    uom: 'Nos',
+    unitCost: 0,
+    total: 0,
+  }));
+}
+
+function mapBundleMemberSummary(pr, { isPrimary = false } = {}) {
+  let lineItems = (pr.lineItems || []).map((li) => ({
+    id: li.id,
+    itemName: li.itemName || li.item_name || li.description || li.item || '',
+    description: li.description || li.itemName || li.item || '',
+    category: li.category || '',
+    quantity: Number(li.quantity) || 0,
+    uom: li.uom || li.unit || 'Nos',
+    unitCost: Number(li.unitCost ?? li.unitPrice) || 0,
+    total: Number(li.total) || 0,
+  }));
+  // New Joiners: ensure Laptop / Desktop show even when PR lines are empty or stale
+  if (!lineItems.length) {
+    lineItems = lineItemsFromJoinerDevices(pr);
+  }
+  const approvalHistory = Array.isArray(pr.approvalHistory)
+    ? pr.approvalHistory.map((h) => ({
+        stage: h.stage || '',
+        user: h.user || h.approver || 'System',
+        role: h.role || '',
+        date: h.date || '',
+        status: h.status || h.action || '',
+        remarks: h.remarks || '',
+      }))
+    : [];
+  return {
+    prId: Number(pr.id),
+    prNumber: pr.prNumber || pr.pr_number || '',
+    title: pr.title || '',
+    requester: pr.requester || pr.requester_name || '',
+    department: pr.department || pr.department_name || '',
+    totalAmount: Number(pr.totalAmount ?? pr.total_amount) || 0,
+    currency: pr.currency || 'INR',
+    status: pr.status || '',
+    statusUI: pr.statusUI || '',
+    isPrimary: Boolean(isPrimary),
+    lineItems,
+    approvalHistory,
+  };
+}
+
+/** Soft-combine: linked PRs that share one RFQ entry / vendor recommendation. */
+export async function getRfqBundleForPr(prId) {
+  const id = Number(prId);
+  if (!id) return null;
+  const [memberRows] = await pool.query(
+    `SELECT bm.bundle_id, bm.is_primary, b.primary_pr_id
+     FROM rfq_bundle_members bm
+     JOIN rfq_bundles b ON b.id = bm.bundle_id
+     WHERE bm.pr_id = ?
+     LIMIT 1`,
+    [id]
+  );
+  if (!memberRows.length) return null;
+  const bundleId = Number(memberRows[0].bundle_id);
+  const primaryPrId = Number(memberRows[0].primary_pr_id);
+  const [rows] = await pool.query(
+    `SELECT bm.pr_id, bm.is_primary
+     FROM rfq_bundle_members bm
+     WHERE bm.bundle_id = ?
+     ORDER BY bm.is_primary DESC, bm.pr_id ASC`,
+    [bundleId]
+  );
+  const members = [];
+  for (const row of rows) {
+    const pr = await getPurchaseRequestById(row.pr_id);
+    if (!pr) continue;
+    members.push(mapBundleMemberSummary(pr, { isPrimary: Boolean(row.is_primary) || Number(row.pr_id) === primaryPrId }));
+  }
+  if (members.length < 2) return null;
+  return {
+    bundleId,
+    primaryPrId,
+    members,
+  };
+}
+
+async function assertPendingRequesterRfqEntry(user, prId) {
+  const pr = await getPurchaseRequestById(prId);
+  if (!pr) throw new Error(`PR ${prId} not found`);
+  if (!(await userCanActOnRequesterRfq(user, pr))) {
+    throw new Error(`Unauthorized for PR ${pr.prNumber || prId}`);
+  }
+  const email = String(user.email || '').trim().toLowerCase();
+  const [tasks] = await pool.query(
+    `SELECT wt.id
+     FROM workflow_tasks wt
+     LEFT JOIN users au ON au.id = wt.assigned_user_id
+     WHERE wt.pr_id = ?
+       AND wt.task_type = 'RFQ_ENTRY'
+       AND wt.assigned_role = 'Requester'
+       AND wt.status = 'pending'
+       AND (
+         wt.assigned_user_id = ?
+         OR (? <> '' AND LOWER(TRIM(au.email)) = ?)
+       )
+     LIMIT 1`,
+    [prId, user.id, email, email]
+  );
+  if (!tasks.length) {
+    throw new Error(`No pending RFQ Entry task for ${pr.prNumber || prId}`);
+  }
+  const config = await getOrCreateRfqConfig(prId);
+  if (config.requesterSubmittedAt || config.finalizedAt) {
+    throw new Error(`RFQ already submitted for ${pr.prNumber || prId}`);
+  }
+  return { pr, taskId: Number(tasks[0].id) };
+}
+
+/**
+ * Soft-combine assigned RFQ Entry PRs (e.g. Laptop + MS Office) into one RFQ workflow.
+ * Keeps each PR id; primary owns vendor invitations / recommendation.
+ */
+export async function createRfqBundle(user, prIdsInput = []) {
+  const uniqueIds = [...new Set((prIdsInput || []).map((n) => Number(n)).filter((n) => n > 0))];
+  if (uniqueIds.length < 2) {
+    throw new Error('Select at least two RFQ Entry tasks to combine');
+  }
+
+  const checked = [];
+  for (const prId of uniqueIds) {
+    checked.push({ prId, ...(await assertPendingRequesterRfqEntry(user, prId)) });
+  }
+
+  // Drop members from any prior incomplete bundle so they can be recombined
+  for (const { prId } of checked) {
+    const [existing] = await pool.query(
+      `SELECT bundle_id FROM rfq_bundle_members WHERE pr_id = ? LIMIT 1`,
+      [prId]
+    );
+    if (!existing.length) continue;
+    const oldBundleId = existing[0].bundle_id;
+    await pool.query(`DELETE FROM rfq_bundle_members WHERE pr_id = ?`, [prId]);
+    const [left] = await pool.query(
+      `SELECT COUNT(*) AS c FROM rfq_bundle_members WHERE bundle_id = ?`,
+      [oldBundleId]
+    );
+    if (Number(left[0]?.c || 0) < 2) {
+      await pool.query(`DELETE FROM rfq_bundle_members WHERE bundle_id = ?`, [oldBundleId]);
+      await pool.query(`DELETE FROM rfq_bundles WHERE id = ?`, [oldBundleId]);
+    }
+  }
+
+  // Prefer IT Vendor Selection, then New Joiners, else first selected — all share Reginold RFQ Entry
+  const itPrimary = checked.find((c) =>
+    isItVendorSelection(c.pr.vendorSelection || c.pr.vendor_selection)
+  );
+  const njlPrimary = checked.find((c) => isNewJoinersLaptopPr(c.pr));
+  const primary = itPrimary || njlPrimary || checked[0];
+  const primaryPrId = primary.prId;
+
+  const [ins] = await pool.query(
+    `INSERT INTO rfq_bundles (primary_pr_id, created_by) VALUES (?, ?)`,
+    [primaryPrId, user.id || null]
+  );
+  const bundleId = ins.insertId;
+  for (const { prId } of checked) {
+    await pool.query(
+      `INSERT INTO rfq_bundle_members (bundle_id, pr_id, is_primary) VALUES (?, ?, ?)`,
+      [bundleId, prId, prId === primaryPrId ? 1 : 0]
+    );
+  }
+
+  const bundle = await getRfqBundleForPr(primaryPrId);
+  return {
+    bundleId,
+    primaryPrId,
+    primaryTaskId: primary.taskId,
+    members: bundle?.members || checked.map((c) => mapBundleMemberSummary(c.pr, { isPrimary: c.prId === primaryPrId })),
+  };
+}
+
+async function finalizeRfqBundleSiblings(user, primaryPrId, { recommendedVendorName, justification, quotePriceLabel }) {
+  const bundle = await getRfqBundleForPr(primaryPrId);
+  if (!bundle || Number(bundle.primaryPrId) !== Number(primaryPrId)) return [];
+  const primaryLabel = bundle.members.find((m) => m.isPrimary)?.prNumber || `PR#${primaryPrId}`;
+  const advanced = [];
+  for (const member of bundle.members) {
+    if (Number(member.prId) === Number(primaryPrId)) continue;
+    const siblingId = Number(member.prId);
+    await pool.query(
+      `UPDATE workflow_tasks
+       SET status = 'completed', completed_at = NOW()
+       WHERE pr_id = ?
+         AND task_type = 'RFQ_ENTRY'
+         AND assigned_role = 'Requester'
+         AND status = 'pending'`,
+      [siblingId]
+    );
+    await getOrCreateRfqConfig(siblingId);
+    const siblingJustification = [
+      `Combined RFQ with ${primaryLabel}.`,
+      `Recommended vendor: ${recommendedVendorName} (${quotePriceLabel}).`,
+      justification ? `Justification: ${justification}` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    await pool.query(
+      `UPDATE rfq_configs
+       SET recommendation_justification = ?,
+           requester_submitted_at = NOW(), send_back_remarks = NULL, updated_at = NOW()
+       WHERE pr_id = ?`,
+      [siblingJustification, siblingId]
+    );
+    await pool.query(
+      `INSERT INTO pr_approvals (pr_id, stage, approver_id, action, remarks)
+       VALUES (?, ?, ?, 'submitted', ?)`,
+      [
+        siblingId,
+        STAGE.RFQ_REQUESTER_SUBMIT,
+        user.id,
+        `Combined RFQ submitted with ${primaryLabel}. Recommended vendor: ${recommendedVendorName} (${quotePriceLabel}).`,
+      ]
+    );
+    await startOwnVendorPostRfqWorkflow(siblingId);
+    advanced.push(siblingId);
+  }
+  return advanced;
+}
+
 export async function getRfqByPrId(user, prId) {
   const pr = await getPurchaseRequestById(prId);
   if (!pr) throw new Error('PR not found');
@@ -1749,8 +2013,13 @@ export async function getRfqByPrId(user, prId) {
   if (isScmViewer && isSassPurchaseType(pr.purchaseType || pr.purchase_type)) {
     throw new Error('Cloud Subscription requests are not handled in SCM RFQ Entry');
   }
-  const config = await getOrCreateRfqConfig(prId);
-  const invitations = await getInvitationsWithSubmissions(prId);
+  const rfqBundle = await getRfqBundleForPr(prId);
+  const quotePrId =
+    rfqBundle && Number(rfqBundle.primaryPrId) !== Number(prId)
+      ? Number(rfqBundle.primaryPrId)
+      : Number(prId);
+  const config = await getOrCreateRfqConfig(quotePrId);
+  const invitations = await getInvitationsWithSubmissions(quotePrId);
   let rfqClosed = false;
   if (isScmViewer) {
     const [openPo] = await pool.query(
@@ -1762,7 +2031,7 @@ export async function getRfqByPrId(user, prId) {
     );
     rfqClosed = Boolean(openPo.length);
   }
-  return { pr, invitations, config, rfqClosed };
+  return { pr, invitations, config, rfqClosed, rfqBundle };
 }
 
 export async function getRfqByToken(token) {
@@ -2173,6 +2442,75 @@ export async function saveRfqConfig(
   return getOrCreateRfqConfig(prId);
 }
 
+/**
+ * Delete one negotiation round (Q2+) for every vendor on the PR.
+ * Vendors stay. Higher rounds are renumbered down so tabs stay Q1, Q2… with no gaps.
+ */
+export async function removeRfqNegotiationRound(user, prId, roundInput) {
+  const pr = await getPurchaseRequestById(prId);
+  if (!pr) throw new Error('PR not found');
+  if (!(await userCanViewPrQuotes(user, pr))) throw new Error('Unauthorized');
+  await assertRequesterRfqAccess(user, pr);
+
+  const target = Math.max(1, Number(roundInput) || 0);
+  if (target <= 1) throw new Error('Round Q1 cannot be deleted');
+
+  const config = await getOrCreateRfqConfig(prId);
+  if (config.finalizedAt) throw new Error('RFQ already finalized');
+  if (user.role === 'Requester' && config.requesterSubmittedAt) {
+    throw new Error('RFQ already submitted — rounds cannot be removed');
+  }
+
+  const [invRows] = await pool.query(`SELECT id FROM rfq_invitations WHERE pr_id = ?`, [prId]);
+  for (const inv of invRows) {
+    const invitationId = inv.id;
+    const [toDelete] = await pool.query(
+      `SELECT id FROM vendor_quotation_submissions WHERE rfq_invitation_id = ? AND round = ?`,
+      [invitationId, target]
+    );
+    for (const sub of toDelete) {
+      try {
+        await pool.query(`DELETE FROM vendor_quotation_files WHERE submission_id = ?`, [sub.id]);
+      } catch {
+        /* optional table */
+      }
+    }
+    await pool.query(
+      `DELETE FROM vendor_quotation_submissions WHERE rfq_invitation_id = ? AND round = ?`,
+      [invitationId, target]
+    );
+    // Renumber higher rounds down (Q3 → Q2 when Q2 deleted)
+    const [higher] = await pool.query(
+      `SELECT id, round FROM vendor_quotation_submissions
+       WHERE rfq_invitation_id = ? AND round > ?
+       ORDER BY round ASC`,
+      [invitationId, target]
+    );
+    for (const row of higher) {
+      await pool.query(`UPDATE vendor_quotation_submissions SET round = ? WHERE id = ?`, [
+        Number(row.round) - 1,
+        row.id,
+      ]);
+    }
+  }
+
+  const prevMax =
+    config.maxRounds != null && Number(config.maxRounds) > 0
+      ? Number(config.maxRounds)
+      : Math.max(target, 1);
+  const maxRounds = Math.max(1, prevMax - 1);
+  await pool.query(`UPDATE rfq_configs SET max_rounds = ?, updated_at = NOW() WHERE pr_id = ?`, [
+    maxRounds,
+    prId,
+  ]);
+
+  return {
+    maxRounds,
+    removedRound: target,
+    config: await getOrCreateRfqConfig(prId),
+  };
+}
+
 export async function updateSubmissionReviewFields(user, submissionId, requesterFields) {
   const [rows] = await pool.query(
     `SELECT vqs.*, ri.pr_id, pr.requester_id
@@ -2215,6 +2553,20 @@ export async function finalizeRfq(user, prId, { recommendedInvitationId, taskId,
     throw new Error('Unauthorized');
   }
 
+  const existingBundle = await getRfqBundleForPr(prId);
+  const quotePrId =
+    existingBundle && Number(existingBundle.primaryPrId) > 0
+      ? Number(existingBundle.primaryPrId)
+      : Number(prId);
+  // Soft-combine: vendor invitations / recommendation live on the primary PR
+  if (isOwnVendor && isRequester && quotePrId !== Number(prId)) {
+    return finalizeRfq(user, quotePrId, {
+      recommendedInvitationId,
+      // Do not pass a sibling task id — primary path completes its own RFQ_ENTRY task
+      recommendationJustification,
+    });
+  }
+
   const config = await getOrCreateRfqConfig(prId);
   if (config.finalizedAt) throw new Error('RFQ already finalized');
   if (isRequester && config.requesterSubmittedAt) {
@@ -2251,7 +2603,7 @@ export async function finalizeRfq(user, prId, { recommendedInvitationId, taskId,
     throw new Error('PR is not ready for SCM RFQ entry');
   }
 
-  const invitations = await getInvitationsWithSubmissions(prId);
+  const invitations = await getInvitationsWithSubmissions(quotePrId);
   if (!invitations.length) throw new Error('Invite at least one vendor before submitting RFQ');
 
   if (!recommendedInvitationId) {
@@ -2308,6 +2660,15 @@ export async function finalizeRfq(user, prId, { recommendedInvitationId, taskId,
       }
     }
     await pool.query(
+      `UPDATE workflow_tasks
+       SET status = 'completed', completed_at = NOW()
+       WHERE pr_id = ?
+         AND task_type = 'RFQ_ENTRY'
+         AND assigned_role = 'Requester'
+         AND status = 'pending'`,
+      [prId]
+    );
+    await pool.query(
       `UPDATE rfq_configs
        SET recommended_invitation_id = ?, recommendation_justification = ?,
            requester_submitted_at = NOW(), send_back_remarks = NULL, updated_at = NOW()
@@ -2325,6 +2686,11 @@ export async function finalizeRfq(user, prId, { recommendedInvitationId, taskId,
       ]
     );
     await startOwnVendorPostRfqWorkflow(prId);
+    const combinedPrIds = await finalizeRfqBundleSiblings(user, prId, {
+      recommendedVendorName: recommended.vendorName,
+      justification,
+      quotePriceLabel,
+    });
     queueApproverActionConfirmationForUser(prId, user, 'submitted', {
       remarks: `RFQ submitted for Vendor Final Approval. Recommended vendor: ${recommended.vendorName} (${quotePriceLabel}).${justificationNote}`,
       approverRole: user.role,
@@ -2332,7 +2698,11 @@ export async function finalizeRfq(user, prId, { recommendedInvitationId, taskId,
     return {
       success: true,
       recommendedVendor: recommended.vendorName,
-      message: 'RFQ submitted for HOD vendor final approval',
+      combinedPrIds,
+      message:
+        combinedPrIds.length > 0
+          ? `Combined RFQ submitted for ${1 + combinedPrIds.length} PRs — HOD vendor final approval`
+          : 'RFQ submitted for HOD vendor final approval',
     };
   }
 
@@ -2488,53 +2858,66 @@ async function healNewJoinersPostRfqAssignees(prId, departmentId = null) {
   }
 }
 
+/**
+ * Reginold's managers after RFQ Entry (IT Vendor + New Joiners):
+ * L1 = Mugesh, L2 = Srivaths — person-assigned, not an open HOD queue.
+ */
+async function resolveReginoldPostRfqManager(departmentId, level) {
+  const workflowRole = level === 'hod' ? 'HOD Approver' : 'PR Manager';
+  const person =
+    level === 'hod'
+      ? { email: SASS_MUGESH_EMAIL, name: SASS_MUGESH_NAME }
+      : { email: SASS_L2_EMAIL, name: SASS_L2_NAME };
+  const userId = await ensureApproverUser(person, workflowRole, departmentId);
+  if (!userId) {
+    throw new Error(
+      level === 'hod'
+        ? "Could not resolve Reginold's L1 Manager (Mugesh)"
+        : "Could not resolve Reginold's L2 Manager (Srivaths)"
+    );
+  }
+  return {
+    userId,
+    email: person.email,
+    name: person.name,
+    workflowRole,
+  };
+}
+
 async function createPostRfqApprovalTask(conn, prId, level) {
   const requester = await getRequesterEmailForPr(prId);
   let assignee;
+  let pendingPr = null;
+  try {
+    pendingPr = await getPurchaseRequestById(prId);
+  } catch (err) {
+    console.warn('createPostRfqApprovalTask PR load skipped:', err.message);
+  }
+  const isIt = isItVendorSelection(pendingPr?.vendorSelection || pendingPr?.vendor_selection);
+  const isNjl = isNewJoinersLaptopPr(pendingPr);
 
-  // New Joiners: Reginold RFQ → fixed L1 Mugesh → L2 Srivaths (not RefexOne manager lookup)
-  if (level === 'hod' || level === 'l2') {
+  // IT Vendor + New Joiners: Reginold RFQ → L1 Mugesh → L2 Srivaths
+  if ((isIt || isNjl) && (level === 'hod' || level === 'l2')) {
     try {
-      const pr = await getPurchaseRequestById(prId);
-      if (isNewJoinersLaptopPr(pr)) {
-        const workflowRole = level === 'hod' ? 'HOD Approver' : 'PR Manager';
-        const person =
-          level === 'hod'
-            ? { email: SASS_MUGESH_EMAIL, name: SASS_MUGESH_NAME }
-            : { email: SASS_L2_EMAIL, name: SASS_L2_NAME };
-        const userId = await ensureApproverUser(person, workflowRole, requester.departmentId);
-        assignee = {
-          userId,
-          email: person.email,
-          name: person.name,
-          workflowRole,
-        };
-      }
+      assignee = await resolveReginoldPostRfqManager(requester.departmentId, level);
     } catch (err) {
-      console.warn('New Joiners L1/L2 (Mugesh/Srivaths) resolve skipped:', err.message);
+      console.warn('Reginold L1/L2 (Mugesh/Srivaths) resolve skipped:', err.message);
     }
   }
 
   if (!assignee) {
-    let managerEmail = requester.email;
-    if (level === 'hod' || level === 'l2') {
-      try {
-        const pendingPr = await getPurchaseRequestById(prId);
-        if (isItVendorSelection(pendingPr?.vendorSelection || pendingPr?.vendor_selection)) {
-          managerEmail = NEW_JOINERS_RFQ_EMAIL;
-        }
-      } catch (err) {
-        console.warn('IT vendor L1/L2 lookup skipped:', err.message);
-      }
-    }
-    assignee = await resolvePostRfqManager(managerEmail, requester.departmentId, level);
+    assignee = await resolvePostRfqManager(requester.email, requester.departmentId, level);
   }
 
   const dueDate = new Date();
   dueDate.setDate(dueDate.getDate() + 2);
   // SCM Buyer is role-queued (any active buyer can act). SCM Manager is assigned to Rajeev.
+  // Reginold L1/L2 must always be person-assigned (Mugesh / Srivaths).
   const roleQueued = assignee.workflowRole === 'SCM Buyer';
   const assignedUserId = roleQueued ? null : assignee.userId;
+  if (!roleQueued && !assignedUserId) {
+    throw new Error(`No assignee resolved for post-RFQ ${level} on PR ${prId}`);
+  }
   const sql = `INSERT INTO workflow_tasks (pr_id, task_type, assigned_role, assigned_user_id, status, due_date)
      VALUES (?, 'RFQ_POST_APPROVAL', ?, ?, 'pending', ?)`;
   const params = [prId, assignee.workflowRole, assignedUserId, dueDate.toISOString().split('T')[0]];
@@ -2895,16 +3278,14 @@ async function startOwnVendorPostRfqWorkflow(prId) {
   const isNjl = isNewJoinersLaptopPr(pr);
   const isIt = isItVendorSelection(pr?.vendorSelection || pr?.vendor_selection);
   // New Joiners: L1 = Mugesh, L2 = Srivaths. IT Vendor: L1/L2 are Reginold's managers.
-  const l1StageLabel = isNjl
-    ? 'Mugesh (L1) Vendor Final Approval'
-    : isIt
-      ? "Reginold's L1 Manager Approval"
-      : 'L1 Manager Vendor Final Approval';
+  const l1StageLabel = isNjl || isIt
+    ? "Reginold's L1 Manager (Mugesh) Approval"
+    : 'L1 Manager Vendor Final Approval';
   await queuePostQuotationApprovalMail(pr, 'HOD Approver', {
     postRfq: true,
     stageLabel: l1StageLabel,
     approverEmails: assignee.email ? [assignee.email] : undefined,
-    approverName: assignee.name || (isNjl ? SASS_MUGESH_NAME : undefined),
+    approverName: assignee.name || SASS_MUGESH_NAME,
   });
   queueRequesterStepProgressNotification(pr, {
     action: 'submitted',
@@ -2958,7 +3339,8 @@ async function notifyScmBuyerForFinalRfq(prId) {
   }
   const pr = await getPurchaseRequestById(prId);
   const itVendor = isItVendorSelection(pr?.vendorSelection || pr?.vendor_selection);
-  if (itVendor) {
+  const njl = isNewJoinersLaptopPr(pr);
+  if (itVendor || njl) {
     await pool.query(
       `UPDATE purchase_requests SET current_stage = ?, updated_at = NOW() WHERE id = ?`,
       [STAGE.RFQ_SCM_BUYER_SELECTION, prId]
@@ -3227,8 +3609,11 @@ export async function getVendorComparisonMatrix(user, prId) {
     postRfqStatuses.includes(pr.status);
   if (!canView) throw new Error('Unauthorized');
 
-  const config = await getOrCreateRfqConfig(prId);
-  const invitations = await getInvitationsWithSubmissions(prId);
+  const rfqBundle = await getRfqBundleForPr(prId);
+  const quotePrId =
+    rfqBundle && Number(rfqBundle.primaryPrId) > 0 ? Number(rfqBundle.primaryPrId) : Number(prId);
+  const config = await getOrCreateRfqConfig(quotePrId);
+  const invitations = await getInvitationsWithSubmissions(quotePrId);
   const showFullNegotiation = roleConfig?.showFullNegotiation ?? true;
   const currency = normalizeEmailCurrency(pr.currency || pr.currency_code);
 
@@ -3363,6 +3748,13 @@ export async function getVendorComparisonMatrix(user, prId) {
         total: Number(li.total) || 0,
       })),
     },
+    rfqBundle: rfqBundle
+      ? {
+          bundleId: rfqBundle.bundleId,
+          primaryPrId: rfqBundle.primaryPrId,
+          members: rfqBundle.members,
+        }
+      : null,
     vendorCount: vendors.length,
     totalRounds,
     maxRounds: configuredMaxRounds,
@@ -3376,9 +3768,12 @@ export async function getVendorComparisonMatrix(user, prId) {
       : [],
     showFullNegotiation,
     stageLabel: roleConfig?.label || null,
-    /** Own-vendor HOD final: UI must ask Yes=CFO path / No=SCM vendor selection */
+    /** Own-vendor HOD final: UI must ask Yes=CFO path / No=SCM vendor selection.
+     *  IT Vendor Selection + New Joiners skip this (Reginold → Mugesh → Srivaths). */
     askBusinessApproval: Boolean(
       pr.vendorSelection === 'own' &&
+        !isNewJoinersLaptopPr(pr) &&
+        !isItVendorSelection(pr.vendorSelection || pr.vendor_selection) &&
         pr.status === PR_STATUS.PENDING_RFQ_MANAGER_APPROVAL &&
         (user.role === 'Super Admin' ||
           user.role === 'HOD Approver' ||
@@ -3800,10 +4195,23 @@ export async function processPostRfqApproval(user, prId, action, remarks, option
   const { roleConfig, workflowRole } = await resolvePostRfqRoleConfigForUser(user, prId, pr.status);
   if (!remarks?.trim()) throw new Error('Remarks are required');
 
+  const isNjl = isNewJoinersLaptopPr(pr);
+  const isIt = isItVendorSelection(pr.vendor_selection);
+  /** IT Vendor Selection + New Joiners: both land on Reginold RFQ Entry → Mugesh L1 → Srivaths L2 */
+  const isReginoldManaged = isIt || isNjl;
+
   const isOwnHodVendorFinal =
     action === 'approve' &&
     workflowRole === 'HOD Approver' &&
     pr.vendor_selection === 'own' &&
+    !isNjl &&
+    pr.status === PR_STATUS.PENDING_RFQ_MANAGER_APPROVAL;
+
+  // IT / New Joiners: Reginold L1 (Mugesh) → L2 (Srivaths) — no Business/CFO question
+  const isReginoldL1Final =
+    action === 'approve' &&
+    workflowRole === 'HOD Approver' &&
+    isReginoldManaged &&
     pr.status === PR_STATUS.PENDING_RFQ_MANAGER_APPROVAL;
 
   // Own vendor HOD final: must choose Business/CFO path or skip to SCM vendor selection
@@ -3853,13 +4261,19 @@ export async function processPostRfqApproval(user, prId, action, remarks, option
         );
       }
 
-      // Own L2 approve: honor HOD choice (CFO vs SCM Final)
+      // IT / New Joiners: Mugesh L1 → Srivaths L2 (no Business/CFO question)
+      if (isReginoldL1Final) {
+        newStatus = PR_STATUS.PENDING_RFQ_L2_APPROVAL;
+        newStage = STAGE.RFQ_L2_REVIEW;
+        nextRole = 'PR Manager';
+      }
+
+      // IT / New Joiners L2 approve → SCM RFQ Entry (skip CFO)
       if (
         workflowRole === 'PR Manager' &&
-        isItVendorSelection(pr.vendor_selection) &&
+        isReginoldManaged &&
         pr.status === PR_STATUS.PENDING_RFQ_L2_APPROVAL
       ) {
-        // IT Vendor: L2 → SCM RFQ Entry (skip Mugesh / CFO), then existing Create PO.
         newStatus = PR_STATUS.APPROVED;
         newStage = null;
         nextRole = null;
@@ -3868,6 +4282,7 @@ export async function processPostRfqApproval(user, prId, action, remarks, option
       if (
         workflowRole === 'PR Manager' &&
         pr.vendor_selection === 'own' &&
+        !isNjl &&
         pr.status === PR_STATUS.PENDING_RFQ_L2_APPROVAL
       ) {
         const config = await getOrCreateRfqConfig(prId);

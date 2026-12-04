@@ -92,6 +92,39 @@
 .ahx-empty { padding: 36px 16px; text-align: center; border-radius: 16px; background: #fff; border: 1px dashed #c5e6eb; color: #64748b; font-size: 14px; }
 .ahx-empty i { display: block; margin-bottom: 6px; font-size: 34px; color: #a9dbe2; }
 
+/* ---------------- mobile ---------------- */
+@media (max-width: 639px) {
+  .ahx-timeline::before { left: 15px; top: 20px; bottom: 20px; }
+  .ahx-step { gap: 10px; padding-bottom: 12px; }
+  .ahx-dot {
+    width: 32px; height: 32px; font-size: 14px; border-width: 2px;
+    box-shadow: 0 4px 10px -5px var(--glow);
+  }
+  .ahx-dot b {
+    right: -5px; top: -5px; min-width: 16px; height: 16px; font-size: 9px;
+  }
+  .ahx-card {
+    padding: 11px 12px; border-radius: 12px; border-left-width: 3px;
+    box-shadow: 0 6px 16px -18px rgba(13,95,110,.5);
+  }
+  .ahx-card:hover { transform: none; }
+  .ahx-stage { font-size: 13px; line-height: 1.35; word-break: break-word; }
+  .ahx-status {
+    padding: 3px 8px; font-size: 11px; max-width: 100%;
+    white-space: normal; text-align: center;
+  }
+  .ahx-tag { font-size: 9px; padding: 2px 6px; }
+  .ahx-who { font-size: 12px; gap: 5px; }
+  .ahx-quote {
+    margin-top: 10px; padding: 9px 11px; font-size: 12.5px; border-radius: 10px;
+  }
+  .ahx-date { margin-top: 8px; font-size: 11px; padding: 2px 8px; }
+  .ahx-comment { padding: 12px 14px; border-radius: 14px; }
+  .ahx-comment-ic { width: 30px; height: 30px; font-size: 15px; border-radius: 9px; }
+  .ahx-empty { padding: 24px 12px; font-size: 13px; border-radius: 12px; }
+  .ahx-empty i { font-size: 28px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ahx-timeline *, .ahx-timeline::before, .ahx-comment { animation: none !important; transition: none !important; }
 }

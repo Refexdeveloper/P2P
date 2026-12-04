@@ -17,10 +17,12 @@ import {
   VendorRecord,
   EntityRecord,
   PrAttachmentRecord,
+  RfqBundle,
 } from '../../../services/api';
 import RfqChatbot from '../../../components/feature/RfqChatbot';
 import { openRfqChat } from '../../../components/feature/rfqChatOpen';
 import PrDocumentsPanel from '../../../components/feature/PrDocumentsPanel';
+import RfqBundleMembersPanel from '../../../components/feature/RfqBundleMembersPanel';
 import RfqVendorQuoteTable, { type RfqQuoteTableRow } from './components/RfqVendorQuoteTable';
 import VendorSearchSelect from './components/VendorSearchSelect';
 import RfqExtraQuestionsPanel from './components/RfqExtraQuestionsPanel';
@@ -193,6 +195,7 @@ export default function RfqEntryDetailPage() {
 
   const [mode, setMode] = useState<'entry' | 'preview'>('entry');
   const [previewRound, setPreviewRound] = useState(1);
+  const [rfqBundle, setRfqBundle] = useState<RfqBundle | null>(null);
   const [pr, setPr] = useState<{
     id?: number;
     prNumber: string;
@@ -447,6 +450,59 @@ export default function RfqEntryDetailPage() {
   };
 
   const prLineItems = pr?.lineItems || [];
+  /** Soft-combine: same item once (Laptop×3), no PR# inside quote lines */
+  const quoteSourceLineItems = useMemo(() => {
+    if (rfqBundle?.members && rfqBundle.members.length > 1) {
+      const byKey = new Map<
+        string,
+        {
+          id: string;
+          itemName: string;
+          description: string;
+          item: string;
+          category: string;
+          quantity: number;
+          uom: string;
+          unit: string;
+          unitCost: number;
+          total: number;
+        }
+      >();
+      for (const member of rfqBundle.members) {
+        const lines = Array.isArray(member.lineItems) ? member.lineItems : [];
+        for (const li of lines) {
+          const name = String(li.itemName || li.description || 'Item').trim() || 'Item';
+          const key = name.toLowerCase().replace(/\s+/g, ' ');
+          const qty = Number(li.quantity) || 0;
+          const total = Number(li.total) || 0;
+          const unitCost = Number(li.unitCost) || 0;
+          const existing = byKey.get(key);
+          if (existing) {
+            existing.quantity += qty;
+            existing.total += total;
+            if (!existing.category && li.category) existing.category = String(li.category);
+            if (!existing.unitCost && unitCost) existing.unitCost = unitCost;
+          } else {
+            byKey.set(key, {
+              id: `bundle-item-${key.replace(/[^a-z0-9]+/g, '-')}`,
+              itemName: name,
+              description: name,
+              item: name,
+              category: String(li.category || ''),
+              quantity: qty,
+              uom: String(li.uom || 'Nos'),
+              unit: String(li.uom || 'Nos'),
+              unitCost,
+              total,
+            });
+          }
+        }
+      }
+      const merged = [...byKey.values()];
+      if (merged.length) return merged;
+    }
+    return prLineItems;
+  }, [rfqBundle, prLineItems]);
   const isNewJoinersLaptopPr = Boolean(
     pr &&
       (pr.purchaseType === 'new_joiners_laptop' ||
@@ -572,17 +628,17 @@ export default function RfqEntryDetailPage() {
     }
   };
 
-  /** Prefer live PR lines over cached comparison.pr (after Edit PR). */
+  /** Prefer live PR / combined bundle lines over cached comparison.pr (after Edit PR). */
   const comparisonForView = useMemo((): VendorComparisonData | null => {
     if (!comparison) return null;
-    if (!prLineItems.length) return comparison;
+    if (!quoteSourceLineItems.length) return comparison;
     return {
       ...comparison,
       pr: {
         ...comparison.pr,
-        lineItems: prLineItems.map((li) => ({
-          id: li.id,
-          description: li.description || li.itemName || li.item || '',
+        lineItems: quoteSourceLineItems.map((li) => ({
+          id: li.id as number | string,
+          description: String(li.description || li.itemName || li.item || ''),
           category: li.category || '',
           quantity: Number(li.quantity) || 0,
           uom: li.uom || li.unit || 'Nos',
@@ -591,7 +647,7 @@ export default function RfqEntryDetailPage() {
         })),
       },
     };
-  }, [comparison, prLineItems]);
+  }, [comparison, quoteSourceLineItems]);
 
   type ManualQuoteLine = {
     lineItemId: string;
@@ -618,7 +674,7 @@ export default function RfqEntryDetailPage() {
 
   const mapSavedQuoteLine = (l: ManualQuoteLine, index: number): ManualQuoteLine => {
     const id = String(l.lineItemId || `extra-${index}`);
-    const prItem = prLineItems.find((li) => String(li.id) === id);
+    const prItem = quoteSourceLineItems.find((li) => String(li.id) === id);
     const extra = Boolean(l.extra) || !prItem;
     const mapped: ManualQuoteLine = {
       lineItemId: id,
@@ -640,10 +696,10 @@ export default function RfqEntryDetailPage() {
     if (saved.length) {
       return saved.map((l, index) => mapSavedQuoteLine(l, index));
     }
-    return prLineItems.map((li) => {
+    return quoteSourceLineItems.map((li) => {
       const mapped: ManualQuoteLine = {
         lineItemId: String(li.id),
-        description: li.description,
+        description: String(li.description || li.itemName || li.item || ''),
         category: li.category || '',
         estimatedUnitCost: Number(li.unitCost) || 0,
         quantity: Number(li.quantity) || 0,
@@ -912,6 +968,7 @@ export default function RfqEntryDetailPage() {
         return;
       }
       setPr(data.pr as typeof pr);
+      setRfqBundle((data.rfqBundle as RfqBundle | null | undefined) || null);
       const loaded = data.pr as {
         billingLocationId?: number | null;
         billingLocation?: string;
@@ -2355,6 +2412,29 @@ export default function RfqEntryDetailPage() {
     }
   };
 
+  /** Delete Q2+ only — vendors stay; higher rounds renumber. */
+  const handleRemoveRound = async (round: number) => {
+    if (!prId || isFinalized || round <= 1) {
+      if (round <= 1) failQuote('Round Q1 cannot be deleted');
+      return;
+    }
+    try {
+      const res = await rfqApi.removeRound(Number(prId), round);
+      const nextMax = Number(res.data?.maxRounds) || Math.max(1, round - 1);
+      setConfig((prev) => (prev ? { ...prev, maxRounds: nextMax } : prev));
+      setPreferredTab((tab) => {
+        const n = Number(tab) || 1;
+        if (n === round) return Math.max(1, round - 1);
+        if (n > round) return Math.max(1, n - 1);
+        return tab;
+      });
+      await loadRfq({ soft: true });
+      showToast(`Round Q${round} removed. Vendors kept.`);
+    } catch (err) {
+      failQuote(err instanceof Error ? err.message : 'Failed to remove round');
+    }
+  };
+
   const askBeforeRequote = (row: TableRow) => {
     if (isFinalized) return;
     if (!row.canSendBack && row.status !== 'submitted') {
@@ -2518,6 +2598,11 @@ export default function RfqEntryDetailPage() {
             <p className="mt-1 max-w-xl text-sm text-slate-500 break-words">
               {pr?.title || 'Add vendors, get their prices, then pick one to send for approval.'}
             </p>
+              {rfqBundle && rfqBundle.members.length > 1 ? (
+                <span className="mt-2 mr-2 inline-flex rounded-full bg-[#E3F2FD] px-2 py-0.5 text-xs font-semibold text-[#1565C0]">
+                  Combined · {rfqBundle.members.length} PRs
+                </span>
+              ) : null}
               {isScm && config?.requesterSubmittedAt && !config?.finalizedAt && (
               <span className="mt-2 inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
                 SCM final check
@@ -2603,6 +2688,13 @@ export default function RfqEntryDetailPage() {
           {softSaveHint}
         </p>
       )}
+
+      <RfqBundleMembersPanel
+        bundle={rfqBundle}
+        currentPrId={prId ? Number(prId) : null}
+        variant="entry"
+        className="mb-5"
+      />
 
       {prId && pr && (
         <div className="relative mb-5 min-w-0 overflow-hidden rounded-2xl border border-transparent bg-white p-3 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:rounded-[18px] sm:p-5">
@@ -2970,8 +3062,8 @@ export default function RfqEntryDetailPage() {
                   <h2 className="text-base font-bold text-gray-900 mt-0.5">Get quotes and pick a vendor</h2>
                   <p className="text-sm text-gray-500 mt-1">
                     Tap <strong>Edit</strong> on a round to fill the quote, then <strong>Choose</strong> a
-                    vendor. Use Q1 / Q2… tabs for negotiation rounds, or <strong>Re-quote</strong> to ask
-                    for the next round.
+                    vendor. Use Q1 / Q2… tabs for negotiation rounds. Q2+ can be removed with the{' '}
+                    <strong>×</strong> on the tab (vendors stay).
                   </p>
                 </div>
                 <div className="px-3 py-1.5 rounded-full bg-white border border-gray-200 text-xs font-semibold text-gray-600">
@@ -2998,6 +3090,7 @@ export default function RfqEntryDetailPage() {
                 onResend={(row) => handleResendMail(row as TableRow)}
                 onSendBack={(row) => askBeforeRequote(row as TableRow)}
                 onNextRound={handleNextRoundTab}
+                onRemoveRound={(round) => void handleRemoveRound(round)}
                 onViewFile={(row) => {
                   const extraId = Number(row.quotationExtraFileId) || 0;
                   const submissionId =

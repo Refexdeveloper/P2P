@@ -665,6 +665,43 @@ export interface RfqFieldDefinition {
   options?: string[];
 }
 
+export type RfqBundleMember = {
+  prId: number;
+  prNumber: string;
+  title: string;
+  requester?: string;
+  department?: string;
+  totalAmount: number;
+  currency?: string;
+  status?: string;
+  statusUI?: string;
+  isPrimary?: boolean;
+  lineItems?: Array<{
+    id?: number;
+    itemName?: string;
+    description?: string;
+    category?: string;
+    quantity?: number;
+    uom?: string;
+    unitCost?: number;
+    total?: number;
+  }>;
+  approvalHistory?: Array<{
+    stage: string;
+    user?: string;
+    role?: string;
+    date: string;
+    status?: string;
+    remarks?: string;
+  }>;
+};
+
+export type RfqBundle = {
+  bundleId: number;
+  primaryPrId: number;
+  members: RfqBundleMember[];
+};
+
 export const rfqApi = {
   getByPr: (prId: number) =>
     request<{
@@ -675,12 +712,36 @@ export const rfqApi = {
         quotations: unknown[];
         tableRows: unknown[];
         rfqClosed?: boolean;
+        rfqBundle?: RfqBundle | null;
       };
     }>(`/api/rfq/pr/${prId}`),
+  createBundle: (prIds: number[]) =>
+    request<{
+      data: {
+        bundleId: number;
+        primaryPrId: number;
+        primaryTaskId: number;
+        members: RfqBundleMember[];
+      };
+      message: string;
+    }>('/api/rfq/bundles', {
+      method: 'POST',
+      body: JSON.stringify({ prIds }),
+    }),
+  getBundleByPr: (prId: number) =>
+    request<{ data: RfqBundle | null }>(`/api/rfq/bundles/by-pr/${prId}`),
   saveConfig: (prId: number, body: Record<string, unknown>) =>
     request<{ data: { config: unknown }; message: string }>(`/api/rfq/pr/${prId}/config`, {
       method: 'PUT',
       body: JSON.stringify(body),
+    }),
+  removeRound: (prId: number, round: number) =>
+    request<{
+      data: { maxRounds: number; removedRound: number; config: unknown };
+      message: string;
+    }>(`/api/rfq/pr/${prId}/remove-round`, {
+      method: 'POST',
+      body: JSON.stringify({ round }),
     }),
   finalize: (
     prId: number,
@@ -871,6 +932,7 @@ export interface VendorComparisonData {
       total?: number;
     }>;
   };
+  rfqBundle?: RfqBundle | null;
   vendorCount: number;
   /** Highest quotation round reached across vendors */
   totalRounds?: number;

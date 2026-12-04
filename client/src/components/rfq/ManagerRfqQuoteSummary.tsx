@@ -136,45 +136,69 @@ export function SelectedVendorQuoteLines({ data }: { data: VendorComparisonData 
         <p className="text-[11px] font-bold uppercase tracking-wider">Selected vendor — quotation line items</p>
         <p className="mt-0.5 text-sm font-semibold opacity-95">{vendorName}</p>
       </div>
-      <div className="overflow-x-auto bg-white">
-        <table className="w-full min-w-[560px] text-sm">
-          <thead>
-            <tr className="bg-[#e6f6f8] text-[#0f6b7a]">
-              <th className="w-10 px-3 py-2 text-center text-[11px] font-bold">#</th>
-              <th className="px-3 py-2 text-left text-[11px] font-bold">Description</th>
-              <th className="px-3 py-2 text-center text-[11px] font-bold">Qty</th>
-              <th className="px-3 py-2 text-right text-[11px] font-bold">Unit</th>
-              <th className="px-3 py-2 text-center text-[11px] font-bold">GST</th>
-              <th className="px-3 py-2 text-right text-[11px] font-bold">Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            {lines.map((line, idx) => (
-              <tr key={`sel-ql-${idx}`} className="border-t border-gray-100">
-                <td className="px-3 py-2 text-center text-slate-500">{idx + 1}</td>
-                <td className="px-3 py-2 text-slate-900">{line.description || '—'}</td>
-                <td className="px-3 py-2 text-center tabular-nums">{line.quantity || '—'}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{money(line.quotedUnitPrice || 0)}</td>
-                <td className="px-3 py-2 text-center text-slate-500">
-                  {line.gstPercent != null ? `${line.gstPercent}%` : '—'}
+      <div className="bg-white">
+        <ul className="divide-y divide-slate-100 sm:hidden">
+          {lines.map((line, idx) => (
+            <li key={`sel-ql-m-${idx}`} className="px-3 py-2.5">
+              <p className="text-sm font-medium leading-snug text-slate-900 break-words">
+                {line.description || '—'}
+              </p>
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                <span>
+                  Qty <b className="tabular-nums text-slate-700">{line.quantity || '—'}</b>
+                  {line.gstPercent != null ? ` · GST ${line.gstPercent}%` : ''}
+                </span>
+                <span className="font-bold tabular-nums text-[#0f6b7a]">{money(lineTotal(line))}</span>
+              </div>
+            </li>
+          ))}
+          <li className="flex items-center justify-between gap-2 border-t border-[#c5e6eb] bg-[#f4fbfc] px-3 py-2.5">
+            <span className="text-sm font-bold text-[#0b5361]">Quoted total</span>
+            <span className="text-base font-extrabold tabular-nums text-[#0f6b7a]">{money(quotedTotal)}</span>
+          </li>
+        </ul>
+        <div className="hidden overflow-x-auto sm:block">
+          <table className="w-full min-w-0 text-sm">
+            <thead>
+              <tr className="bg-[#e6f6f8] text-[#0f6b7a]">
+                <th className="w-10 px-3 py-2 text-center text-[11px] font-bold">#</th>
+                <th className="px-3 py-2 text-left text-[11px] font-bold">Description</th>
+                <th className="px-3 py-2 text-center text-[11px] font-bold whitespace-nowrap">Qty</th>
+                <th className="px-3 py-2 text-right text-[11px] font-bold whitespace-nowrap">Unit</th>
+                <th className="px-3 py-2 text-center text-[11px] font-bold whitespace-nowrap">GST</th>
+                <th className="px-3 py-2 text-right text-[11px] font-bold whitespace-nowrap">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {lines.map((line, idx) => (
+                <tr key={`sel-ql-${idx}`} className="border-t border-gray-100">
+                  <td className="px-3 py-2 text-center text-slate-500">{idx + 1}</td>
+                  <td className="px-3 py-2 text-slate-900 break-words">{line.description || '—'}</td>
+                  <td className="px-3 py-2 text-center tabular-nums whitespace-nowrap">{line.quantity || '—'}</td>
+                  <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">
+                    {money(line.quotedUnitPrice || 0)}
+                  </td>
+                  <td className="px-3 py-2 text-center text-slate-500 whitespace-nowrap">
+                    {line.gstPercent != null ? `${line.gstPercent}%` : '—'}
+                  </td>
+                  <td className="px-3 py-2 text-right font-bold tabular-nums text-[#0f6b7a] whitespace-nowrap">
+                    {money(lineTotal(line))}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="border-t border-[#c5e6eb] bg-[#f4fbfc]">
+                <td colSpan={5} className="px-3 py-2.5 text-right text-sm font-bold text-[#0b5361]">
+                  Quoted total
                 </td>
-                <td className="px-3 py-2 text-right font-bold tabular-nums text-[#0f6b7a]">
-                  {money(lineTotal(line))}
+                <td className="px-3 py-2.5 text-right text-base font-extrabold tabular-nums text-[#0f6b7a]">
+                  {money(quotedTotal)}
                 </td>
               </tr>
-            ))}
-          </tbody>
-          <tfoot>
-            <tr className="border-t border-[#c5e6eb] bg-[#f4fbfc]">
-              <td colSpan={5} className="px-3 py-2.5 text-right text-sm font-bold text-[#0b5361]">
-                Quoted total
-              </td>
-              <td className="px-3 py-2.5 text-right text-base font-extrabold tabular-nums text-[#0f6b7a]">
-                {money(quotedTotal)}
-              </td>
-            </tr>
-          </tfoot>
-        </table>
+            </tfoot>
+          </table>
+        </div>
       </div>
     </section>
   );
@@ -248,15 +272,15 @@ export default function ManagerRfqQuoteSummary({ data, onPreviewFile }: Props) {
       return <span className="text-slate-400 text-sm">—</span>;
     }
     return (
-      <div className="flex flex-col gap-2 min-w-0 max-w-[200px]">
+      <div className="flex min-w-0 max-w-full flex-col gap-2 sm:max-w-[200px]">
         {files.map((file, idx) => {
           const busyBase = `${Number(file.submissionId) || 0}-${Number(file.extraFileId) || 0}`;
           return (
-            <div key={`${file.fileName}-${idx}`} className="inline-flex flex-col items-center gap-1 min-w-0">
-              <p className="text-[11px] text-slate-600 truncate w-full text-center" title={file.fileName}>
+            <div key={`${file.fileName}-${idx}`} className="inline-flex min-w-0 flex-col items-start gap-1 sm:items-center">
+              <p className="w-full truncate text-left text-[11px] text-slate-600 sm:text-center" title={file.fileName}>
                 {file.fileName}
               </p>
-              <div className="flex flex-wrap items-center justify-center gap-1">
+              <div className="flex flex-wrap items-center justify-start gap-1 sm:justify-center">
                 <button
                   type="button"
                   disabled={fileBusy === `${busyBase}-view`}
@@ -290,44 +314,97 @@ export default function ManagerRfqQuoteSummary({ data, onPreviewFile }: Props) {
     const headCls = recommendedTable ? 'bg-[#e6f6f8] text-[#0f6b7a]' : 'bg-slate-50 text-slate-700';
     const footCls = recommendedTable ? 'border-[#c5e6eb] bg-[#f4fbfc]' : 'border-slate-100 bg-slate-50';
     const totalCls = recommendedTable ? 'text-[#0f6b7a]' : 'text-slate-900';
+    const total = quotedTotal || lines.reduce((sum, line) => sum + lineTotal(line), 0);
     return (
-      <div className="overflow-x-auto bg-white">
-        <table className="w-full text-sm min-w-[560px]">
-          <thead>
-            <tr className={headCls}>
-              <th className="px-3 py-2 text-center text-[11px] font-bold w-10">#</th>
-              <th className="px-3 py-2 text-left text-[11px] font-bold">Description</th>
-              <th className="px-3 py-2 text-center text-[11px] font-bold">Qty</th>
-              <th className="px-3 py-2 text-right text-[11px] font-bold">Unit</th>
-              <th className="px-3 py-2 text-center text-[11px] font-bold">GST</th>
-              <th className="px-3 py-2 text-right text-[11px] font-bold">Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            {lines.map((line, idx) => (
-              <tr key={`ql-${idx}`} className="border-t border-gray-100">
-                <td className="px-3 py-2 text-center text-slate-500">{idx + 1}</td>
-                <td className="px-3 py-2 text-slate-900">{line.description || '—'}</td>
-                <td className="px-3 py-2 text-center tabular-nums">{line.quantity || '—'}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{money(line.quotedUnitPrice || 0)}</td>
-                <td className="px-3 py-2 text-center text-slate-500">
-                  {line.gstPercent != null ? `${line.gstPercent}%` : '—'}
-                </td>
-                <td className={`px-3 py-2 text-right font-bold tabular-nums ${totalCls}`}>{money(lineTotal(line))}</td>
+      <div className="bg-white">
+        {/* Mobile stacked lines */}
+        <ul className="divide-y divide-slate-100 sm:hidden">
+          {lines.map((line, idx) => (
+            <li key={`ql-m-${idx}`} className="px-3 py-2.5">
+              <div className="flex items-start gap-2">
+                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-slate-100 text-[10px] font-bold text-slate-500">
+                  {idx + 1}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium leading-snug text-slate-900 break-words">
+                    {line.description || '—'}
+                  </p>
+                  <div className="mt-1.5 grid grid-cols-3 gap-2 text-[11px] text-slate-500">
+                    <span>
+                      Qty <b className="tabular-nums text-slate-700">{line.quantity || '—'}</b>
+                    </span>
+                    <span className="text-center">
+                      GST{' '}
+                      <b className="tabular-nums text-slate-700">
+                        {line.gstPercent != null ? `${line.gstPercent}%` : '—'}
+                      </b>
+                    </span>
+                    <span className="text-right">
+                      Unit <b className="tabular-nums text-slate-700">{money(line.quotedUnitPrice || 0)}</b>
+                    </span>
+                  </div>
+                  <p className={`mt-1.5 text-right text-sm font-bold tabular-nums ${totalCls}`}>
+                    {money(lineTotal(line))}
+                  </p>
+                </div>
+              </div>
+            </li>
+          ))}
+          <li className={`flex items-center justify-between gap-2 px-3 py-2.5 ${footCls}`}>
+            <span className={`text-sm font-bold ${recommendedTable ? 'text-[#0b5361]' : 'text-slate-700'}`}>
+              Quoted total
+            </span>
+            <span className={`text-base font-extrabold tabular-nums ${totalCls}`}>{money(total)}</span>
+          </li>
+        </ul>
+        {/* Desktop table */}
+        <div className="hidden overflow-x-auto sm:block">
+          <table className="w-full min-w-0 text-sm">
+            <thead>
+              <tr className={headCls}>
+                <th className="w-10 px-3 py-2 text-center text-[11px] font-bold">#</th>
+                <th className="px-3 py-2 text-left text-[11px] font-bold">Description</th>
+                <th className="px-3 py-2 text-center text-[11px] font-bold whitespace-nowrap">Qty</th>
+                <th className="px-3 py-2 text-right text-[11px] font-bold whitespace-nowrap">Unit</th>
+                <th className="px-3 py-2 text-center text-[11px] font-bold whitespace-nowrap">GST</th>
+                <th className="px-3 py-2 text-right text-[11px] font-bold whitespace-nowrap">Total</th>
               </tr>
-            ))}
-          </tbody>
-          <tfoot>
-            <tr className={`border-t ${footCls}`}>
-              <td colSpan={5} className={`px-3 py-2.5 text-right text-sm font-bold ${recommendedTable ? 'text-[#0b5361]' : 'text-slate-700'}`}>
-                Quoted total
-              </td>
-              <td className={`px-3 py-2.5 text-right text-base font-extrabold tabular-nums ${totalCls}`}>
-                {money(quotedTotal || lines.reduce((sum, line) => sum + lineTotal(line), 0))}
-              </td>
-            </tr>
-          </tfoot>
-        </table>
+            </thead>
+            <tbody>
+              {lines.map((line, idx) => (
+                <tr key={`ql-${idx}`} className="border-t border-gray-100">
+                  <td className="px-3 py-2 text-center text-slate-500">{idx + 1}</td>
+                  <td className="px-3 py-2 text-slate-900 break-words">{line.description || '—'}</td>
+                  <td className="px-3 py-2 text-center tabular-nums whitespace-nowrap">{line.quantity || '—'}</td>
+                  <td className="px-3 py-2 text-right tabular-nums whitespace-nowrap">
+                    {money(line.quotedUnitPrice || 0)}
+                  </td>
+                  <td className="px-3 py-2 text-center text-slate-500 whitespace-nowrap">
+                    {line.gstPercent != null ? `${line.gstPercent}%` : '—'}
+                  </td>
+                  <td className={`px-3 py-2 text-right font-bold tabular-nums whitespace-nowrap ${totalCls}`}>
+                    {money(lineTotal(line))}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className={`border-t ${footCls}`}>
+                <td
+                  colSpan={5}
+                  className={`px-3 py-2.5 text-right text-sm font-bold ${
+                    recommendedTable ? 'text-[#0b5361]' : 'text-slate-700'
+                  }`}
+                >
+                  Quoted total
+                </td>
+                <td className={`px-3 py-2.5 text-right text-base font-extrabold tabular-nums ${totalCls}`}>
+                  {money(total)}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
       </div>
     );
   };
@@ -442,11 +519,50 @@ export default function ManagerRfqQuoteSummary({ data, onPreviewFile }: Props) {
               <strong className="text-emerald-700">{data.recommendedVendorName || recommended?.name || '—'}</strong>
             </p>
           </div>
-          <div className="overflow-x-auto bg-white">
-            <table className="w-full text-sm min-w-[420px]">
+          {/* Mobile: vendor cards */}
+          <div className="space-y-2.5 p-3 sm:hidden">
+            {vendors.map((vendor) => {
+              const price = vendorLatestPrice(vendor);
+              return (
+                <div
+                  key={`cmp-m-${vendor.id}`}
+                  className={`rounded-xl border p-3 ${
+                    vendor.isRecommended
+                      ? 'border-emerald-200 bg-emerald-50/50'
+                      : 'border-slate-200 bg-white'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-slate-900 break-words">{vendor.name}</p>
+                      {vendor.isRecommended ? (
+                        <p className="mt-0.5 text-[10px] font-bold text-emerald-700">★ Recommended</p>
+                      ) : null}
+                    </div>
+                    <p
+                      className={`shrink-0 text-sm font-bold tabular-nums ${
+                        vendor.isRecommended ? 'text-emerald-800' : 'text-slate-800'
+                      }`}
+                    >
+                      {price ? money(price) : '—'}
+                    </p>
+                  </div>
+                  <div className="mt-2.5 border-t border-slate-100 pt-2.5">
+                    <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                      Quotation file
+                    </p>
+                    {fileActions(allQuotationFilesForVendor(vendor), vendor.name)}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          {/* Desktop table */}
+          <div className="hidden overflow-x-auto bg-white sm:block">
+            <table className="w-full min-w-0 text-sm">
               <thead>
                 <tr>
-                  <th className="px-3 py-2.5 text-left text-[10px] font-bold uppercase tracking-wide text-slate-500 bg-slate-50">
+                  <th className="bg-slate-50 px-3 py-2.5 text-left text-[10px] font-bold uppercase tracking-wide text-slate-500">
                     Parameter
                   </th>
                   {vendors.map((vendor) => (
@@ -484,13 +600,13 @@ export default function ManagerRfqQuoteSummary({ data, onPreviewFile }: Props) {
                 <tr className="border-t border-slate-100">
                   <td className="px-3 py-2.5 text-sm font-semibold text-slate-600">Quotation File</td>
                   {vendors.map((vendor) => (
-                      <td
-                        key={`cmp-file-${vendor.id}`}
-                        className={`px-3 py-2.5 text-center ${vendor.isRecommended ? 'bg-emerald-50/70' : ''}`}
-                      >
-                        {fileActions(allQuotationFilesForVendor(vendor), vendor.name)}
-                      </td>
-                    ))}
+                    <td
+                      key={`cmp-file-${vendor.id}`}
+                      className={`px-3 py-2.5 text-center ${vendor.isRecommended ? 'bg-emerald-50/70' : ''}`}
+                    >
+                      {fileActions(allQuotationFilesForVendor(vendor), vendor.name)}
+                    </td>
+                  ))}
                 </tr>
               </tbody>
             </table>

@@ -5765,8 +5765,9 @@ export async function listRequesterTasks(userOrId) {
   const [rows] = await pool.query(
     `SELECT wt.id, wt.pr_id, wt.task_type, wt.due_date, wt.created_at,
             pr.pr_number, pr.title, pr.total_amount, pr.status AS pr_status, pr.request_type,
-            pr.purchase_type,
+            pr.purchase_type, pr.currency, pr.vendor_selection,
             d.name AS department_name,
+            ru.name AS requester_name,
             po.id AS po_id, po.po_number
      FROM workflow_tasks wt
      JOIN purchase_requests pr ON pr.id = wt.pr_id
@@ -5839,8 +5840,11 @@ export async function listRequesterTasks(userOrId) {
           : isInvoiceUpload
           ? `${r.title} � Invoice Upload`
           : r.title,
+      requester: r.requester_name || '',
       department: r.department_name,
       totalAmount: Number(r.total_amount),
+      currency: r.currency || 'INR',
+      vendorSelection: r.vendor_selection || 'scm',
       requestType: r.request_type,
       prStatus: r.pr_status,
       dueDate: formatDate(r.due_date),
