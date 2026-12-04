@@ -324,30 +324,38 @@ export async function getConsolidatedPoReport(user, filters = {}) {
     base.params
   );
 
-  // Vendor-wise compare for the same item (when item filter set, or derived from compareItem)
+  // Vendor-wise compare for the same item (when item filter set, or derived from compareItem).
+  // One row per vendor. Average rate is quantity-weighted: SUM(rate × qty) / SUM(qty).
   const compareItem = String(filters.compareItem || f.item || '').trim();
+  const VENDOR_NAME_EXPR = `COALESCE(NULLIF(TRIM(v.name), ''), NULLIF(TRIM(po.vendor_name), ''), '—')`;
   let comparison = [];
   if (compareItem) {
     const cmp = await buildReportFilter(user, { ...f, item: compareItem, vendor: '' });
     const [cmpRows] = await pool.query(
       `SELECT
-         COALESCE(NULLIF(TRIM(v.name), ''), NULLIF(TRIM(po.vendor_name), ''), '—') AS vendor_name,
-         pli.item_name,
-         ${CATEGORY_EXPR} AS category,
+         ${VENDOR_NAME_EXPR} AS vendor_name,
+         MIN(po.vendor_id) AS vendor_id,
+         MAX(pli.item_name) AS item_name,
+         MAX(${CATEGORY_EXPR}) AS category,
          COUNT(DISTINCT po.id) AS po_count,
          COALESCE(SUM(pli.quantity), 0) AS total_quantity,
          MIN(pli.unit_price) AS min_rate,
          MAX(pli.unit_price) AS max_rate,
-         AVG(pli.unit_price) AS avg_rate,
+         CASE
+           WHEN COALESCE(SUM(pli.quantity), 0) > 0
+             THEN SUM(pli.unit_price * pli.quantity) / SUM(pli.quantity)
+           ELSE AVG(pli.unit_price)
+         END AS avg_rate,
          COALESCE(SUM(pli.total), 0) AS total_ex_gst
        ${cmp.joinSql}
        ${cmp.whereSql}
-       GROUP BY vendor_name, pli.item_name, category
+       GROUP BY ${VENDOR_NAME_EXPR}
        ORDER BY avg_rate ASC, vendor_name ASC
        LIMIT 100`,
       cmp.params
     );
     comparison = cmpRows.map((r) => ({
+      vendorId: r.vendor_id != null ? Number(r.vendor_id) : null,
       vendorName: r.vendor_name || '—',
       itemName: r.item_name || compareItem,
       category: r.category || '—',
@@ -359,6 +367,52 @@ export async function getConsolidatedPoReport(user, filters = {}) {
       totalExGst: roundMoney(r.total_ex_gst),
     }));
   }
+
+  const [vendorIdRows] = await pool.query(
+    `SELECT
+       po.vendor_id AS vendor_id,
+       ${VENDOR_NAME_EXPR} AS vendor_name
+     ${joinSql}
+     ${whereSql}
+       AND po.vendor_id IS NOT NULL
+     GROUP BY po.vendor_id, ${VENDOR_NAME_EXPR}
+     ORDER BY vendor_name ASC
+     LIMIT 40`,
+    params
+  );
+  const vendorIds = [...new Set(vendorIdRows.map((r) => Number(r.vendor_id)).filter((id) => id > 0))];
+  let docsByVendor = new Map();
+  if (vendorIds.length) {
+    const ph = vendorIds.map(() => '?').join(',');
+    const [docRows] = await pool.query(
+      `SELECT id, vendor_id, doc_type, file_name, uploaded_at
+       FROM vendor_documents
+       WHERE vendor_id IN (${ph})
+       ORDER BY doc_type, uploaded_at DESC`,
+      vendorIds
+    );
+    for (const d of docRows) {
+      const id = Number(d.vendor_id);
+      const list = docsByVendor.get(id) || [];
+      list.push({
+        id: Number(d.id),
+        docType: d.doc_type,
+        fileName: d.file_name,
+        uploadedAt: formatDate(d.uploaded_at),
+      });
+      docsByVendor.set(id, list);
+    }
+  }
+  const vendorDocuments = vendorIdRows.map((r) => {
+    const vendorId = Number(r.vendor_id);
+    const documents = docsByVendor.get(vendorId) || [];
+    return {
+      vendorId,
+      vendorName: r.vendor_name || '—',
+      documentCount: documents.length,
+      documents,
+    };
+  });
 
   const lineCount = Number(countRow?.line_count) || 0;
   const totalPages = Math.max(1, Math.ceil(lineCount / limit));
@@ -378,6 +432,7 @@ export async function getConsolidatedPoReport(user, filters = {}) {
     },
     rows: rows.map(mapRow),
     comparison,
+    vendorDocuments,
     compareItem: compareItem || null,
     filterOptions: {
       vendors: vendorOpts.map((r) => r.name).filter(Boolean),

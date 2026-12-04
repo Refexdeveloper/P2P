@@ -1021,6 +1021,7 @@ export const poApi = {
           poGrandTotal: number;
         }>;
         comparison: Array<{
+          vendorId?: number | null;
           vendorName: string;
           itemName: string;
           category: string;
@@ -1030,6 +1031,17 @@ export const poApi = {
           maxRate: number;
           avgRate: number;
           totalExGst: number;
+        }>;
+        vendorDocuments?: Array<{
+          vendorId: number;
+          vendorName: string;
+          documentCount: number;
+          documents: Array<{
+            id: number;
+            docType: string;
+            fileName: string;
+            uploadedAt: string;
+          }>;
         }>;
         compareItem: string | null;
         filterOptions: {

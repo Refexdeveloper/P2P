@@ -3425,6 +3425,46 @@ export default function CreatePOPage() {
     void loadPoDetailsByNumber(refPoParam.trim());
   }, [isEditMode, pr, refPoParam, referencePoLoaded, loadPoDetailsByNumber]);
 
+  const vendorDocWarning = useMemo(() => {
+    if (skipApproval || !masterVendors.length) return '';
+    const vendorNameForPo = (
+      isManualPoFlow
+        ? manualVendorName.trim() || importedVendorName.trim() || vendorMeta.name.trim()
+        : importedVendorName.trim() || pr?.recommendedVendor || vendorMeta.name.trim() || ''
+    ).trim();
+    if (!vendorNameForPo) return '';
+    const vendorEmailFromForm = (
+      isManualPoFlow
+        ? manualVendorEmail.trim() || importedVendorEmail.trim() || vendorMeta.email.trim()
+        : importedVendorEmail.trim() || pr?.vendorEmail || vendorMeta.email.trim() || ''
+    ).trim();
+    const masterVendor = matchVendorFromMaster(masterVendors, {
+      id: isManualPoFlow ? manualVendorId : undefined,
+      name: vendorNameForPo,
+      email: vendorEmailFromForm,
+    });
+    if (!masterVendor) {
+      return `${vendorNameForPo} is not in Vendor Master. Add the vendor and upload at least one document before creating this PO.`;
+    }
+    if (!masterVendor.documents?.length) {
+      return `${masterVendor.name} has no documents. Open Vendor Master → Documents and upload at least one file before creating this PO.`;
+    }
+    return '';
+  }, [
+    skipApproval,
+    masterVendors,
+    isManualPoFlow,
+    manualVendorName,
+    importedVendorName,
+    vendorMeta.name,
+    vendorMeta.email,
+    pr?.recommendedVendor,
+    pr?.vendorEmail,
+    manualVendorEmail,
+    importedVendorEmail,
+    manualVendorId,
+  ]);
+
   const validateBeforeSend = (): boolean => {
     if ((!numericPrId && !editPoId && !isManualPoFlow) || !pr) return false;
     if (!String(poTermsDetails.subject || '').trim()) {
@@ -3474,6 +3514,11 @@ export default function CreatePOPage() {
     }
     if (!expectedDeliveryDate) {
       alert('Please select expected delivery date');
+      setActiveTab('details');
+      return false;
+    }
+    if (vendorDocWarning) {
+      alert(vendorDocWarning);
       setActiveTab('details');
       return false;
     }
@@ -4048,6 +4093,9 @@ export default function CreatePOPage() {
                   {isManualPoFlow ? manualVendorName || '—' : pr.recommendedVendor}
                 </span>
               </span>
+              {vendorDocWarning ? (
+                <span className="w-full text-xs font-medium text-rose-700">{vendorDocWarning}</span>
+              ) : null}
             </div>
           </div>
 
