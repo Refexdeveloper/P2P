@@ -16,7 +16,6 @@ const formatCurrency = (amount: number) =>
 const formatNum = (amount: number) =>
   new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: 0 }).format(amount || 0);
 
-const GST_RATE = 0.18;
 const PRICE_PARAM_IDS = new Set(['quotedPrice']);
 const SCORE_PARAM_IDS = new Set(['technicalScore', 'commercialScore', 'overallScore']);
 
@@ -142,11 +141,17 @@ function money(n: number) {
   return Math.round((Number(n) || 0) * 100) / 100;
 }
 
-function exclusiveFromInclusive(inclusive: number, gstRate = GST_RATE) {
-  const gross = Number(inclusive) || 0;
-  if (gross <= 0 || gstRate <= 0) return { amount: money(gross), gst: 0 };
-  const amount = money(gross / (1 + gstRate));
-  return { amount, gst: money(gross - amount) };
+/** Quoted price and unit rates are ex-GST. GST is added only when the line stores a GST %. */
+function exGstQuote(quotedPrice: number, qty = 1) {
+  const amount = money(quotedPrice);
+  const quantity = qty > 0 ? qty : 1;
+  return {
+    rate: quantity ? money(amount / quantity) : amount,
+    amount,
+    qty: quantity,
+    gst: 0,
+    gstPercent: 0,
+  };
 }
 
 function quoteLinesFromValues(values: Record<string, unknown>): QuoteLine[] {
@@ -158,9 +163,9 @@ function lineExGst(ql: QuoteLine, prQty: number) {
   const qty = Number(ql.quantity) || prQty || 0;
   const amount = money(rate * qty);
   const gstPercent =
-    ql.gstPercent != null && String(ql.gstPercent) !== ''
+    ql.gstPercent != null && String(ql.gstPercent) !== '' && Number(ql.gstPercent) > 0
       ? Math.max(0, Number(ql.gstPercent) || 0)
-      : GST_RATE * 100;
+      : 0;
   const gst = money(amount * (gstPercent / 100));
   return { rate, amount, qty, gst, gstPercent };
 }
@@ -501,12 +506,9 @@ export default function VendorComparisonMatrix({
     const quotedLines = quoteLinesFromValues(col.values);
     // Only fall back to lump-sum quotedPrice when there is a single PR line and no extras
     if (!quotedLines.length && lineItems.length === 1 && displayLines.length <= 1) {
-      const inclusive = Number(col.values.quotedPrice) || 0;
-      const qty = prQty || 1;
-      const { amount, gst } = exclusiveFromInclusive(inclusive);
-      return { rate: qty ? money(amount / qty) : amount, amount, qty, gst, gstPercent: GST_RATE * 100 };
+      return exGstQuote(Number(col.values.quotedPrice) || 0, prQty || 1);
     }
-    return { rate: 0, amount: 0, qty: prQty, gst: 0, gstPercent: GST_RATE * 100 };
+    return { rate: 0, amount: 0, qty: prQty, gst: 0, gstPercent: 0 };
   };
 
   const colTotals = revColumns.map((col) => {
@@ -529,10 +531,10 @@ export default function VendorComparisonMatrix({
         if (row.amount > 0) gstPercents.push(row.gstPercent);
       }
     } else {
-      const stripped = exclusiveFromInclusive(Number(col.values.quotedPrice) || 0);
-      material = stripped.amount;
-      gst = stripped.gst;
-      if (material > 0) gstPercents.push(GST_RATE * 100);
+      const lump = exGstQuote(Number(col.values.quotedPrice) || 0, 1);
+      material = lump.amount;
+      gst = lump.gst;
+      if (material > 0 && lump.gstPercent > 0) gstPercents.push(lump.gstPercent);
     }
     material = money(material);
     gst = money(gst);
@@ -554,12 +556,21 @@ export default function VendorComparisonMatrix({
     return 'Add: GST';
   })();
 
+  const lowestLanded = (() => {
+    const latest = revColumns
+      .map((col, i) => ({ col, landed: colTotals[i].landed }))
+      .filter((row) => row.col.isLatest && row.landed > 0);
+    if (!latest.length) return null;
+    return Math.min(...latest.map((row) => row.landed));
+  })();
+
   const columnMeta = revColumns
     .map((col, i) => {
       const t = colTotals[i];
       const isRecRev = Boolean(col.isRecommended && col.isLatest);
       const theme = vendorTheme(col.vendorIndex);
-      return { col, t, isBest: false, isRecRev, theme };
+      const isBest = Boolean(col.isLatest && lowestLanded != null && t.landed > 0 && t.landed === lowestLanded);
+      return { col, t, isBest, isRecRev, theme };
     })
     .sort((a, b) => {
       const rec = Number(Boolean(b.col.isRecommended)) - Number(Boolean(a.col.isRecommended));
@@ -850,6 +861,11 @@ export default function VendorComparisonMatrix({
                             Recommended
                           </span>
                         )}
+                        {isBest && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 text-[10px] font-bold">
+                            Lowest
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -871,8 +887,8 @@ export default function VendorComparisonMatrix({
                         const { rate, amount } =
                           String(li.id) === 'total'
                             ? (() => {
-                                const stripped = exclusiveFromInclusive(Number(col.values.quotedPrice) || 0);
-                                return { rate: stripped.amount, amount: stripped.amount };
+                                const lump = exGstQuote(Number(col.values.quotedPrice) || 0, 1);
+                                return { rate: lump.amount, amount: lump.amount };
                               })()
                             : getLineRateAmount(col, String(li.id), li.description, Number(li.quantity) || 0);
                         return (
@@ -1037,6 +1053,11 @@ export default function VendorComparisonMatrix({
                                 Recommended
                               </span>
                             )}
+                            {isBest && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 text-[10px] font-bold uppercase tracking-wide">
+                                Lowest
+                              </span>
+                            )}
                           </span>
                         </th>
                       );
@@ -1136,8 +1157,8 @@ export default function VendorComparisonMatrix({
                         const { rate, amount } =
                           String(li.id) === 'total'
                             ? (() => {
-                                const stripped = exclusiveFromInclusive(Number(col.values.quotedPrice) || 0);
-                                return { rate: stripped.amount, amount: stripped.amount };
+                                const lump = exGstQuote(Number(col.values.quotedPrice) || 0, 1);
+                                return { rate: lump.amount, amount: lump.amount };
                               })()
                             : getLineRateAmount(col, String(li.id), li.description, Number(li.quantity) || 0);
                         return (

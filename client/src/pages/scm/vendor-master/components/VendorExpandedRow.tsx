@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { vendorApi, VendorRecord } from '../../../../services/api';
 
 const DOC_LABELS: Record<string, string> = {
@@ -21,6 +21,29 @@ interface Props {
   loading?: boolean;
   colSpan?: number;
   onEdit?: () => void;
+  onUpdated?: (vendor: VendorRecord) => void;
+}
+
+const ADD_DOC_TYPES = [
+  { type: 'auto', label: 'Auto from file name' },
+  { type: 'gst', label: 'GST Certificate' },
+  { type: 'pan', label: 'PAN Card' },
+  { type: 'cheque', label: 'Cancelled Cheque' },
+  { type: 'msme', label: 'MSME Certificate' },
+  { type: 'kyc', label: 'KYC Form' },
+  { type: 'msme_declaration', label: 'MSME Declaration Form' },
+] as const;
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result as string;
+      resolve(result.includes(',') ? result.split(',')[1] : result);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
 }
 
 function fileActionError(err: unknown, fallback: string) {
@@ -68,11 +91,14 @@ function Field({ label, value, className = '' }: { label: string; value: string;
   );
 }
 
-export default function VendorExpandedRow({ vendor, loading, colSpan = 8, onEdit }: Props) {
+export default function VendorExpandedRow({ vendor, loading, colSpan = 8, onEdit, onUpdated }: Props) {
   const [activeTab, setActiveTab] = useState<'details' | 'documents'>(
     vendor.documents?.length ? 'documents' : 'details'
   );
   const [error, setError] = useState('');
+  const [addType, setAddType] = useState<string>('auto');
+  const [uploading, setUploading] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const docTypes = ['gst', 'pan', 'cheque', 'msme', 'kyc', 'msme_declaration'] as const;
   const docMap = Object.fromEntries((vendor.documents || []).map((d) => [d.docType, d]));
@@ -122,6 +148,29 @@ export default function VendorExpandedRow({ vendor, loading, colSpan = 8, onEdit
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (err) {
       setError(fileActionError(err, 'Could not open file'));
+    }
+  };
+
+  const uploadFile = async (file: File, docType: string) => {
+    if (file.size > 10 * 1024 * 1024) {
+      setError('Document must be under 10MB');
+      return;
+    }
+    setUploading(true);
+    setError('');
+    try {
+      const data = await readFileAsBase64(file);
+      const res = await vendorApi.uploadDocument(vendor.id, {
+        docType,
+        fileName: file.name,
+        file: data,
+      });
+      onUpdated?.(res.data);
+    } catch (err) {
+      setError(fileActionError(err, 'Could not upload document'));
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = '';
     }
   };
 
@@ -205,6 +254,45 @@ export default function VendorExpandedRow({ vendor, loading, colSpan = 8, onEdit
               </div>
             ) : (
               <div className="space-y-4">
+                <div className="flex flex-wrap items-end gap-2 rounded-2xl bg-white p-3">
+                  <div className="min-w-[180px] flex-1">
+                    <p className={fieldLabel}>Add document</p>
+                    <select
+                      value={addType}
+                      onChange={(e) => setAddType(e.target.value)}
+                      disabled={uploading}
+                      className="mt-1.5 h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-sm text-slate-800"
+                    >
+                      {ADD_DOC_TYPES.map((opt) => (
+                        <option key={opt.type} value={opt.type}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    onClick={() => fileRef.current?.click()}
+                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-[#1E88E5] px-3 text-xs font-semibold text-white disabled:opacity-60"
+                  >
+                    <i className="ri-upload-2-line" />
+                    {uploading ? 'Uploading…' : 'Upload file'}
+                  </button>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.xls,.xlsx,.doc,.docx"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void uploadFile(file, addType);
+                    }}
+                  />
+                  <p className="w-full text-[11px] text-slate-500">
+                    At least one document is required before a PO can be created for this vendor. PDF or image, up to 10MB.
+                  </p>
+                </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   {docTypes.map((type) => {
                     const doc = docMap[type];

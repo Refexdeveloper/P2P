@@ -1940,6 +1940,34 @@ async function assertPrLineQtyNotExceeded(prId, incomingLineItems = [], excludeP
   }
 }
 
+/**
+ * A new PO may be sent only when the selected vendor exists in Vendor Master
+ * and has at least one stored document. Draft saves stay allowed.
+ * Historical imports (skipApproval) are not gated.
+ */
+async function assertVendorHasDocument({ vendorId, vendorName, vendorEmail, vendorGst } = {}) {
+  const master = await lookupVendorMaster(vendorEmail, vendorName, {
+    vendorId,
+    gst: vendorGst,
+  });
+  const label = String(master?.name || vendorName || 'Selected vendor').trim();
+  if (!master?.id) {
+    throw new Error(
+      `${label} is not in Vendor Master. Add the vendor and upload at least one document before creating this PO.`
+    );
+  }
+  const [rows] = await pool.query(
+    `SELECT COUNT(*) AS cnt FROM vendor_documents WHERE vendor_id = ?`,
+    [master.id]
+  );
+  if (Number(rows[0]?.cnt) < 1) {
+    throw new Error(
+      `${label} has no documents. Upload at least one document in Vendor Master before creating this PO.`
+    );
+  }
+  return master;
+}
+
 export async function createPurchaseOrder(user, prId, body) {
   if (!['SCM Buyer', 'SCM Manager', 'Super Admin', 'Requester'].includes(user.role)) {
     throw new Error('Only SCM Buyer, SCM Manager, or Requester can create purchase orders');
@@ -2032,6 +2060,15 @@ export async function createPurchaseOrder(user, prId, body) {
   if (!lineItems.length) throw new Error('At least one line item is required');
   if (!deliveryAddress?.trim()) throw new Error('Delivery address is required');
   if (!expectedDeliveryDate) throw new Error('Expected delivery date is required');
+
+  if (!skipApproval) {
+    await assertVendorHasDocument({
+      vendorId: draft.vendorId || body.vendorId,
+      vendorName: body.vendorName || vendor.vendor_name,
+      vendorEmail: body.vendorEmail || vendor.vendor_email,
+      vendorGst: body.vendorGst || body.vendorGstNumber,
+    });
+  }
 
   await assertPrLineQtyNotExceeded(prId, lineItems, null);
 
@@ -2296,6 +2333,15 @@ export async function createManualPurchaseOrder(user, body = {}) {
   if (!lineItems.length) throw new Error('At least one line item is required');
   if (!deliveryAddress?.trim()) throw new Error('Delivery address is required');
   if (!expectedDeliveryDate) throw new Error('Expected delivery date is required');
+
+  if (!skipApproval) {
+    await assertVendorHasDocument({
+      vendorId: draft.vendorId || body.vendorId,
+      vendorName: vendorName || body.vendorName,
+      vendorEmail: vendorEmail || body.vendorEmail,
+      vendorGst: body.vendorGst || body.vendorGstNumber,
+    });
+  }
 
   const entityIdForNumber = await resolveEntityIdFromPoBody(body);
   if (!entityIdForNumber) {
@@ -4866,6 +4912,20 @@ export async function updatePurchaseOrder(user, poId, body) {
   if (!lineItems.length) throw new Error('At least one line item is required');
   if (!deliveryAddress?.trim()) throw new Error('Delivery address is required');
   if (!expectedDeliveryDate) throw new Error('Expected delivery date is required');
+
+  const submittingDraft =
+    wantsManagerResubmit &&
+    String(existing.status) === 'draft' &&
+    !body?.saveAsDraft &&
+    !Boolean(body?.skipApproval || body?.legacyImport || body?.oldPoImport);
+  if (submittingDraft) {
+    await assertVendorHasDocument({
+      vendorId: draft.vendorId || body.vendorId || existing.vendor_id,
+      vendorName: body.vendorName || existing.vendor_name,
+      vendorEmail: body.vendorEmail || existing.vendor_email,
+      vendorGst: body.vendorGst || body.vendorGstNumber,
+    });
+  }
 
   const changeSummary =
     body.changeSummary?.trim() ||

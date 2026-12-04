@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import DashboardLayout from '../../../components/feature/DashboardLayout';
 import AnimatedKpiCard from '../../../components/feature/AnimatedKpiCard';
-import { poApi } from '../../../services/api';
+import { poApi, vendorApi } from '../../../services/api';
 import { useAuth } from '../../../contexts/AuthContext';
 import '../../../styles/dashboard-fx.css';
 
@@ -35,6 +35,7 @@ type ReportRow = {
 };
 
 type ComparisonRow = {
+  vendorId?: number | null;
   vendorName: string;
   itemName: string;
   category: string;
@@ -45,6 +46,35 @@ type ComparisonRow = {
   avgRate: number;
   totalExGst: number;
 };
+
+type VendorDoc = {
+  id: number;
+  docType: string;
+  fileName: string;
+  uploadedAt: string;
+};
+
+type VendorDocumentGroup = {
+  vendorId: number;
+  vendorName: string;
+  documentCount: number;
+  documents: VendorDoc[];
+};
+
+const DOC_LABELS: Record<string, string> = {
+  gst: 'GST Certificate',
+  pan: 'PAN Card',
+  cheque: 'Cancelled Cheque',
+  msme: 'MSME Certificate',
+  kyc: 'KYC Form',
+  msme_declaration: 'MSME Declaration',
+};
+
+function docLabel(docType: string, fileName?: string) {
+  if (DOC_LABELS[docType]) return DOC_LABELS[docType];
+  if (String(docType).startsWith('other__')) return fileName || 'Other document';
+  return docType;
+}
 
 type Summary = {
   totalPOs: number;
@@ -323,6 +353,8 @@ export default function PoReportPage() {
   const [error, setError] = useState('');
   const [rows, setRows] = useState<ReportRow[]>([]);
   const [comparison, setComparison] = useState<ComparisonRow[]>([]);
+  const [vendorDocuments, setVendorDocuments] = useState<VendorDocumentGroup[]>([]);
+  const [docBusy, setDocBusy] = useState('');
   const [summary, setSummary] = useState<Summary | null>(null);
   const [vendors, setVendors] = useState<string[]>([]);
   const [plants, setPlants] = useState<string[]>([]);
@@ -377,6 +409,7 @@ export default function PoReportPage() {
       const data = res.data;
       setRows(data.rows || []);
       setComparison(data.comparison || []);
+      setVendorDocuments(data.vendorDocuments || []);
       setSummary(data.summary || null);
       setVendors(data.filterOptions?.vendors || []);
       setPlants(data.filterOptions?.plants || []);
@@ -391,6 +424,7 @@ export default function PoReportPage() {
       setError(err instanceof Error ? err.message : 'Failed to load PO report');
       setRows([]);
       setComparison([]);
+      setVendorDocuments([]);
       setSummary(null);
     } finally {
       setLoading(false);
@@ -755,6 +789,36 @@ export default function PoReportPage() {
     }
   };
 
+  const openVendorDoc = async (vendorId: number, doc: VendorDoc, mode: 'view' | 'download') => {
+    const key = `${vendorId}-${doc.docType}-${mode}`;
+    setDocBusy(key);
+    setError('');
+    try {
+      const blob = await vendorApi.fetchDocumentBlob(vendorId, doc.docType, doc.uploadedAt || Date.now());
+      const url = URL.createObjectURL(blob);
+      if (mode === 'download') {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = doc.fileName || 'document';
+        a.click();
+        URL.revokeObjectURL(url);
+      } else {
+        const opened = window.open(url, '_blank');
+        if (!opened) {
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = doc.fileName || 'document';
+          a.click();
+        }
+        window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not open vendor document');
+    } finally {
+      setDocBusy('');
+    }
+  };
+
   return (
     <DashboardLayout>
       <div className="tasks-fx fi-fx min-h-full font-sans text-[#0F172A]">
@@ -838,6 +902,83 @@ export default function PoReportPage() {
         </section>
 
         <div className="fi-body space-y-5 px-1 pb-8 sm:px-0">
+          <div className="rounded-2xl border border-white/80 bg-white/95 p-3 shadow-lg shadow-slate-200/40 sm:p-4">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-800">Vendor documents</h2>
+                <p className="text-xs text-slate-500">
+                  Documents on file for vendors in this filter. A PO cannot be created until the vendor has at least one.
+                </p>
+              </div>
+            </div>
+            {vendorDocuments.length === 0 ? (
+              <p className="text-sm text-slate-500">No vendor-linked POs in this filter.</p>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                {vendorDocuments.map((group) => (
+                  <div key={group.vendorId} className="rounded-xl border border-slate-100 bg-slate-50/70 p-3">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <p className="truncate text-sm font-semibold text-slate-800" title={group.vendorName}>
+                        {group.vendorName}
+                      </p>
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                          group.documentCount
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-rose-50 text-rose-700'
+                        }`}
+                      >
+                        {group.documentCount ? `${group.documentCount} file(s)` : 'No document'}
+                      </span>
+                    </div>
+                    {group.documents.length === 0 ? (
+                      <p className="text-xs text-rose-700">
+                        Upload at least one document from Vendor Master before the next PO.
+                      </p>
+                    ) : (
+                      <ul className="space-y-1.5">
+                        {group.documents.map((doc) => (
+                          <li
+                            key={`${group.vendorId}-${doc.docType}-${doc.id}`}
+                            className="flex items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-semibold text-slate-800">
+                                {docLabel(doc.docType, doc.fileName)}
+                              </p>
+                              <p className="truncate text-[11px] text-slate-500" title={doc.fileName}>
+                                {doc.fileName}
+                                {doc.uploadedAt ? ` · ${doc.uploadedAt}` : ''}
+                              </p>
+                            </div>
+                            <div className="flex shrink-0 gap-1">
+                              <button
+                                type="button"
+                                disabled={docBusy === `${group.vendorId}-${doc.docType}-view`}
+                                onClick={() => void openVendorDoc(group.vendorId, doc, 'view')}
+                                className="rounded-md border border-[#BBDEFB] px-2 py-1 text-[11px] font-semibold text-[#1E88E5] disabled:opacity-50"
+                              >
+                                View
+                              </button>
+                              <button
+                                type="button"
+                                disabled={docBusy === `${group.vendorId}-${doc.docType}-download`}
+                                onClick={() => void openVendorDoc(group.vendorId, doc, 'download')}
+                                className="rounded-md border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-700 disabled:opacity-50"
+                              >
+                                Download
+                              </button>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="relative overflow-visible rounded-2xl border border-white/80 bg-white/95 p-3 shadow-lg shadow-slate-200/40 backdrop-blur-sm sm:p-4">
             <div className="mb-2 flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-slate-800">
@@ -1004,7 +1145,7 @@ export default function PoReportPage() {
                 <table className="w-full min-w-[720px] border-separate border-spacing-y-2 text-sm">
                   <thead>
                     <tr>
-                      {['Vendor', 'POs', 'Qty', 'Min rate', 'Avg rate', 'Max rate', 'Value (ex-GST)'].map(
+                      {['Vendor', 'POs', 'Qty', 'Min rate', 'Avg rate (qty)', 'Max rate', 'Value (ex-GST)'].map(
                         (h) => (
                           <th
                             key={h}

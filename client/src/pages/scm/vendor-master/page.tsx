@@ -324,6 +324,9 @@ export default function VendorMasterPage() {
                               loading={detailsLoading === v.id}
                               colSpan={COL_COUNT}
                               onEdit={() => openEdit(v.id)}
+                              onUpdated={(next) =>
+                                setVendorDetails((prev) => ({ ...prev, [next.id]: next }))
+                              }
                             />
                           )}
                         </Fragment>
