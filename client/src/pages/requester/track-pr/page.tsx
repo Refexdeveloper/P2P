@@ -1126,8 +1126,9 @@ export default function TrackPRPage() {
       const detailed = mapApiPr(res.data as Record<string, unknown>);
       setRows((prev) => prev.map((r) => (r.key === id ? { ...detailed, key: r.key } : r)));
       setDetailedKeys((prev) => new Set(prev).add(id));
-    } catch {
-      // keep lean row if detail fails
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Could not load PR details');
+      window.setTimeout(() => setToast(''), 4000);
     } finally {
       setExpandLoadingKey(null);
     }
@@ -1534,6 +1535,13 @@ export default function TrackPRPage() {
                                 {expandLoadingKey === pr.key && (
                                   <div className="px-4 py-2 text-xs text-slate-500">Loading PR details…</div>
                                 )}
+                                {!detailedKeys.has(pr.key) ? (
+                                  expandLoadingKey === pr.key ? null : (
+                                    <div className="px-4 py-3 text-xs text-slate-500">
+                                      PR details could not be loaded. Expand again to retry.
+                                    </div>
+                                  )
+                                ) : (
                                 <div className="tpr-panel relative my-1 overflow-hidden rounded-2xl border border-[#e7f3f6] bg-[#f4fbfd] px-3 py-3 shadow-[0_12px_28px_-18px_rgba(13,95,110,0.35)] sm:rounded-[18px] sm:px-4 sm:py-4">
                                   <div className="relative z-[1]">
                                   <div className="tpr-expand-hero mb-4 flex items-center gap-3 px-4 py-4 sm:px-5">
@@ -2097,6 +2105,7 @@ export default function TrackPRPage() {
                                   })()}
                                   </div>
                                 </div>
+                                )}
                               </td>
                             </tr>
                           )}

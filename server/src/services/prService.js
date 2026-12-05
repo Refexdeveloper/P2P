@@ -2380,6 +2380,18 @@ function hodAssignedTaskSql(user) {
   };
 }
 
+/** True when this user raised the PR, approved it, or holds / held a workflow task on it. */
+export async function userInvolvedInPurchaseRequest(user, prId) {
+  const id = Number(prId);
+  if (!user?.id || !id) return false;
+  const inv = buildPrInvolvementFilterSql(user);
+  const [rows] = await pool.query(
+    `SELECT pr.id FROM purchase_requests pr WHERE pr.id = ? ${inv.clause} LIMIT 1`,
+    [id, ...inv.params]
+  );
+  return Boolean(rows.length);
+}
+
 /** Track PR / my PRs: user submitted, approved, or appears in workflow / approval chain. */
 function buildPrInvolvementFilterSql(user) {
   const userId = user.id;

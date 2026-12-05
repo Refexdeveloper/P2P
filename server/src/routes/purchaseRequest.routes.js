@@ -9,6 +9,7 @@ import { adminDeletePurchaseRequest } from '../services/adminDeleteService.js';
 import {
   createPurchaseRequest,
   getPurchaseRequestById,
+  userInvolvedInPurchaseRequest,
   listPurchaseRequests,
   listRequesterPurchaseRequests,
   getRequesterStats,
@@ -309,6 +310,12 @@ router.get('/:id', async (req, res) => {
   try {
     const pr = await getPurchaseRequestById(req.params.id);
     if (!pr) return res.status(404).json({ message: 'PR not found' });
+    // Requester / HR Track PR: own PRs plus PRs they were assigned on (e.g. Reginold RFQ Entry)
+    if (req.user.role === 'Requester' || req.user.role === 'HR') {
+      const isOwner = Number(pr.requesterId) === Number(req.user.id);
+      const involved = isOwner || (await userInvolvedInPurchaseRequest(req.user, pr.id));
+      if (!involved) return res.status(403).json({ message: 'Unauthorized' });
+    }
     res.json({ data: pr });
   } catch (err) {
     res.status(500).json({ message: err.message });

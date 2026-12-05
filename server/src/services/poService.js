@@ -3,7 +3,11 @@ import path from 'path';
 import crypto from 'crypto';
 import pool from '../config/db.js';
 import { uploadToGcs, downloadFromGcs, gcsEnabled, listGcsKeys, awaitGcsUpload } from './gcsStorage.js';
-import { getPurchaseRequestById, ensureRequesterCreatePoTasks } from './prService.js';
+import {
+  getPurchaseRequestById,
+  ensureRequesterCreatePoTasks,
+  userInvolvedInPurchaseRequest,
+} from './prService.js';
 import { generatePoPdf, PO_UPLOAD_DIR, resolvePoDocumentPath, ensurePoPdf } from './poPdfService.js';
 import { sendPoVendorNotification, queuePoWorkflowNotification, queueApproverActionConfirmationForUser } from './emailService.js';
 import { formatDate, formatDateTime, PR_STATUS, REQUESTER_PO_DOCUMENT_STATUSES } from '../utils/constants.js';
@@ -4727,7 +4731,8 @@ const REQUESTER_CREATED_PO_STATUSES = new Set([
   ...REQUESTER_PO_DOCUMENT_STATUSES,
 ]);
 
-/** Requester may view their own PO. SCM-created POs stay locked until buyer final verification. */
+/** Requester may view a PO they raised or a PR they worked (e.g. Reginold RFQ Entry).
+ *  SCM-created POs stay locked until buyer final verification / release. */
 export async function assertRequesterPoDocumentAccess(user, poId) {
   const po = await getPurchaseOrderById(Number(poId));
   if (!po) throw new Error('PO not found');
@@ -4738,21 +4743,25 @@ export async function assertRequesterPoDocumentAccess(user, poId) {
     `SELECT requester_id, po_creation_by FROM purchase_requests WHERE id = ? LIMIT 1`,
     [po.prId]
   );
-  if (!prRows.length || Number(prRows[0].requester_id) !== Number(user.id)) {
+  if (!prRows.length) throw new Error('Unauthorized');
+
+  const isOwner = Number(prRows[0].requester_id) === Number(user.id);
+  const involved = isOwner || (await userInvolvedInPurchaseRequest(user, po.prId));
+  if (!involved) {
     throw new Error('Unauthorized');
   }
 
   const status = String(po.statusRaw || '').trim().toLowerCase();
   let requesterCreated = String(prRows[0].po_creation_by || 'scm') === 'requester';
-  if (!requesterCreated && (await requesterHasCreatePoTask(po.prId, user.id))) {
+  if (!requesterCreated && isOwner && (await requesterHasCreatePoTask(po.prId, user.id))) {
     await pool.query(`UPDATE purchase_requests SET po_creation_by = 'requester' WHERE id = ?`, [po.prId]);
     requesterCreated = true;
   }
-  if (requesterCreated && status === 'cancelled') {
+  if (requesterCreated && status === 'cancelled' && isOwner) {
     await reopenCancelledPoAsRequesterDraft(po.prId, user.id);
     return getPurchaseOrderById(Number(poId));
   }
-  if (requesterCreated) {
+  if (requesterCreated && isOwner) {
     if (!REQUESTER_CREATED_PO_STATUSES.has(status)) {
       throw new Error('This purchase order is not available yet');
     }

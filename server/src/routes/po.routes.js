@@ -740,6 +740,9 @@ router.get('/by-number/:poNumber', canReadPo, async (req, res) => {
   try {
     const data = await getPurchaseOrderByNumber(req.params.poNumber);
     if (!data) return res.status(404).json({ message: 'PO not found' });
+    if (req.user.role === 'Requester') {
+      await assertRequesterPoDocumentAccess(req.user, Number(data.id));
+    }
     res.json({ data });
   } catch (err) {
     res.status(400).json({ message: err.message });
