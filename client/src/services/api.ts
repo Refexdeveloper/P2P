@@ -2296,6 +2296,24 @@ export const accountsApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  listOpenInvoicePos: () =>
+    request<{
+      data: Array<{
+        poId: number;
+        poNumber: string;
+        prNumber: string;
+        vendorName: string;
+        status: string;
+        poGrandTotal: number;
+        invoicedAmount: number;
+        remainingAmount: number;
+      }>;
+    }>('/api/accounts/invoices/open-pos'),
+  createInvoice: (body: Record<string, unknown>) =>
+    request<{ data: Record<string, unknown>; message: string }>('/api/accounts/invoices', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   listInvoices: (forPayment?: boolean) =>
     request<{ data: Record<string, unknown>[] }>(
       `/api/accounts/invoices${forPayment ? '?forPayment=true' : ''}`

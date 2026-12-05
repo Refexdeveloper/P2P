@@ -45,7 +45,12 @@ function mapApiInvoice(raw: Record<string, unknown>): InvoiceData {
     paymentStatus: (raw.paymentStatus as PaymentStatus) || 'Pending Payment',
     paymentDetails: raw.paymentDetails as InvoiceData['paymentDetails'],
     poStatus: String(raw.poStatus || ''),
-  };
+    totalPaid: Number(raw.totalPaid) || 0,
+    amountDue:
+      Number(raw.amountDue) >= 0
+        ? Number(raw.amountDue)
+        : Math.max(0, (Number(raw.invoiceGrandTotal) || 0) - (Number(raw.totalPaid) || 0)),
+  } as InvoiceData & { totalPaid?: number; amountDue?: number };
 }
 
 function fileToBase64(file: File): Promise<string> {
@@ -106,9 +111,13 @@ export default function PaymentPage() {
     return matchTab && matchSearch;
   });
 
-  const handleUploadPayment = (invoice: InvoiceData) => {
-    if (invoice.paymentStatus === 'Paid') {
-      showToast('Payment already recorded');
+  const handleUploadPayment = (invoice: InvoiceData & { amountDue?: number }) => {
+    const due =
+      Number(invoice.amountDue) >= 0
+        ? Number(invoice.amountDue)
+        : Number(invoice.invoiceGrandTotal) || 0;
+    if (invoice.paymentStatus === 'Paid' || due <= 0.5) {
+      showToast('Invoice balance is already cleared');
       return;
     }
     setUploadInvoice(invoice);
@@ -134,7 +143,7 @@ export default function PaymentPage() {
         fileData,
       });
       setUploadInvoice(null);
-      showToast('Payment uploaded — PO status set to Paid');
+      showToast('Payment / UTR saved. Remaining balance stays open for the next UTR.');
       await load();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Payment upload failed');
@@ -157,7 +166,7 @@ export default function PaymentPage() {
           <div>
             <h1 className="text-xl font-semibold text-gray-900">Payment Processing</h1>
             <p className="text-sm text-gray-500 mt-0.5">
-              Upload payment proof for manager-approved invoices (updates PO to Paid)
+              Multi-UTR against each invoice — advances and partial releases until the balance is cleared
             </p>
           </div>
           <div className="flex items-center space-x-2 bg-[#E3F2FD] border border-[#90CAF9] rounded-lg px-4 py-2">
@@ -234,7 +243,11 @@ export default function PaymentPage() {
             invoiceNumber: uploadInvoice.invoiceNumber,
             vendorName: uploadInvoice.vendor,
             invoiceAmount: uploadInvoice.invoiceGrandTotal,
+            amountDue: Number((uploadInvoice as { amountDue?: number }).amountDue ?? uploadInvoice.invoiceGrandTotal),
+            totalPaid: Number((uploadInvoice as { totalPaid?: number }).totalPaid) || 0,
             dueDate: uploadInvoice.dueDate,
+            invoiceDate: uploadInvoice.invoiceDate,
+            paymentTerms: uploadInvoice.paymentTerms,
           }}
           onSubmit={handlePaymentSubmit}
         />

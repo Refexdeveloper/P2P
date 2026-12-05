@@ -1,17 +1,5 @@
 
-import { useState } from 'react';
-
-interface UploadPaymentModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  invoice: {
-    invoiceNumber: string;
-    vendorName: string;
-    invoiceAmount: number;
-    dueDate: string;
-  };
-  onSubmit: (paymentData: PaymentData) => void;
-}
+import { useMemo, useState } from 'react';
 
 export interface PaymentData {
   paymentDate: string;
@@ -23,17 +11,43 @@ export interface PaymentData {
   receiptFile: File | null;
 }
 
-interface UploadPaymentModalPropsFixed extends Omit<UploadPaymentModalProps, 'onSubmit'> {
+interface UploadPaymentModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  invoice: {
+    invoiceNumber: string;
+    vendorName: string;
+    invoiceAmount: number;
+    amountDue?: number;
+    totalPaid?: number;
+    dueDate: string;
+    invoiceDate?: string;
+    paymentTerms?: string;
+  };
   onSubmit: (paymentData: PaymentData) => void | Promise<void>;
 }
 
-export default function UploadPaymentModal({ isOpen, onClose, invoice, onSubmit }: UploadPaymentModalPropsFixed) {
+function paymentDaysFromTerms(terms: string, invoiceDate?: string, dueDate?: string): number | null {
+  const net = String(terms || '').match(/(\d+)\s*days?/i) || String(terms || '').match(/net\s*(\d+)/i);
+  if (net?.[1]) return Number(net[1]);
+  if (invoiceDate && dueDate) {
+    const a = new Date(invoiceDate);
+    const b = new Date(dueDate);
+    if (!Number.isNaN(a.getTime()) && !Number.isNaN(b.getTime())) {
+      return Math.max(0, Math.round((b.getTime() - a.getTime()) / 86400000));
+    }
+  }
+  return null;
+}
+
+export default function UploadPaymentModal({ isOpen, onClose, invoice, onSubmit }: UploadPaymentModalProps) {
+  const openAmount = Number(invoice.amountDue ?? invoice.invoiceAmount) || 0;
   const [formData, setFormData] = useState<PaymentData>({
     paymentDate: new Date().toISOString().split('T')[0],
     paymentMode: '',
     bankAccount: '',
     utrReference: '',
-    amountPaid: invoice.invoiceAmount,
+    amountPaid: openAmount,
     remarks: '',
     receiptFile: null,
   });
@@ -41,44 +55,39 @@ export default function UploadPaymentModal({ isOpen, onClose, invoice, onSubmit 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isDragging, setIsDragging] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
+  const [showTerms, setShowTerms] = useState(true);
+
+  const days = useMemo(
+    () => paymentDaysFromTerms(invoice.paymentTerms || '', invoice.invoiceDate, invoice.dueDate),
+    [invoice.paymentTerms, invoice.invoiceDate, invoice.dueDate]
+  );
 
   if (!isOpen) return null;
 
   const handleInputChange = (field: keyof PaymentData, value: string | number | File | null) => {
-    setFormData(prev => ({ ...prev, [field]: value }));
+    setFormData((prev) => ({ ...prev, [field]: value }));
     if (errors[field]) {
-      setErrors(prev => ({ ...prev, [field]: '' }));
+      setErrors((prev) => ({ ...prev, [field]: '' }));
     }
   };
 
   const validateForm = (): boolean => {
     const newErrors: Record<string, string> = {};
 
-    if (!formData.paymentDate) {
-      newErrors.paymentDate = 'Payment date is required';
-    }
-
-    if (!formData.paymentMode) {
-      newErrors.paymentMode = 'Payment mode is required';
-    }
-
-    if (!formData.bankAccount.trim()) {
-      newErrors.bankAccount = 'Bank account is required';
-    }
-
+    if (!formData.paymentDate) newErrors.paymentDate = 'Payment date is required';
+    if (!formData.paymentMode) newErrors.paymentMode = 'Payment mode is required';
+    if (!formData.bankAccount.trim()) newErrors.bankAccount = 'Bank account is required';
     if (!formData.utrReference.trim()) {
       newErrors.utrReference = 'UTR/Reference number is required';
     } else if (formData.utrReference.trim().length < 6) {
       newErrors.utrReference = 'UTR/Reference must be at least 6 characters';
     }
-
     if (!formData.amountPaid || formData.amountPaid <= 0) {
       newErrors.amountPaid = 'Amount paid is required';
+    } else if (formData.amountPaid - openAmount > 0.5) {
+      newErrors.amountPaid = `Cannot exceed open balance ₹${openAmount.toLocaleString('en-IN')}`;
     }
-
-    if (!formData.receiptFile) {
-      newErrors.receiptFile = 'Payment receipt/proof is required';
-    }
+    if (!formData.receiptFile) newErrors.receiptFile = 'Payment receipt/proof is required';
 
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
@@ -86,7 +95,6 @@ export default function UploadPaymentModal({ isOpen, onClose, invoice, onSubmit 
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-
     if (!validateForm()) return;
     try {
       await Promise.resolve(onSubmit(formData));
@@ -94,102 +102,47 @@ export default function UploadPaymentModal({ isOpen, onClose, invoice, onSubmit 
       setTimeout(() => {
         setShowSuccess(false);
         onClose();
-        setFormData({
-          paymentDate: new Date().toISOString().split('T')[0],
-          paymentMode: '',
-          bankAccount: '',
-          utrReference: '',
-          amountPaid: invoice.invoiceAmount,
-          remarks: '',
-          receiptFile: null,
-        });
       }, 1200);
     } catch {
-      /* parent shows error toast */
+      /* parent toast */
     }
   };
 
   const handleFileSelect = (file: File) => {
     const validTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
-    const maxSize = 5 * 1024 * 1024; // 5MB
-
+    const maxSize = 5 * 1024 * 1024;
     if (!validTypes.includes(file.type)) {
-      setErrors(prev => ({ ...prev, receiptFile: 'Only PDF and image files are allowed' }));
+      setErrors((prev) => ({ ...prev, receiptFile: 'Only PDF and image files are allowed' }));
       return;
     }
-
     if (file.size > maxSize) {
-      setErrors(prev => ({ ...prev, receiptFile: 'File size must be less than 5MB' }));
+      setErrors((prev) => ({ ...prev, receiptFile: 'File size must be less than 5MB' }));
       return;
     }
-
     handleInputChange('receiptFile', file);
-  };
-
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragging(true);
-  };
-
-  const handleDragLeave = () => {
-    setIsDragging(false);
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragging(false);
-    const file = e.dataTransfer.files[0];
-    if (file) {
-      handleFileSelect(file);
-    }
-  };
-
-  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      handleFileSelect(file);
-    }
-  };
-
-  const removeFile = () => {
-    handleInputChange('receiptFile', null);
-    setErrors(prev => ({ ...prev, receiptFile: '' }));
-  };
-
-  const formatFileSize = (bytes: number): string => {
-    if (bytes < 1024) return bytes + ' B';
-    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
-    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
   };
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
       <div className="bg-white rounded-lg w-full max-w-2xl max-h-[90vh] overflow-y-auto">
-        {/* Header */}
         <div className="sticky top-0 bg-white border-b px-6 py-4 flex items-center justify-between">
-          <h2 className="text-xl font-semibold text-gray-900">Upload Payment Details</h2>
+          <h2 className="text-xl font-semibold text-gray-900">Upload Payment / UTR</h2>
           <button
+            type="button"
             onClick={onClose}
-            className="w-8 h-8 flex items-center justify-center text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
+            className="w-8 h-8 flex items-center justify-center text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg"
           >
             <i className="ri-close-line text-xl"></i>
           </button>
         </div>
 
-        {/* Success Message */}
         {showSuccess && (
-          <div className="mx-6 mt-4 p-4 bg-green-50 border border-green-200 rounded-lg flex items-center gap-3">
-            <div className="w-8 h-8 flex items-center justify-center bg-green-100 rounded-full">
-              <i className="ri-check-line text-green-600"></i>
-            </div>
-            <div>
-              <p className="font-medium text-green-900">Payment Recorded Successfully!</p>
-              <p className="text-sm text-green-700">Invoice has been marked as paid.</p>
-            </div>
+          <div className="mx-6 mt-4 p-4 bg-green-50 border border-green-200 rounded-lg">
+            <p className="font-medium text-green-900">Payment recorded</p>
+            <p className="text-sm text-green-700">Partial payments stay open until the invoice balance is cleared.</p>
           </div>
         )}
 
-        {/* Invoice Summary */}
         <div className="px-6 py-4 bg-gray-50 border-b">
           <div className="grid grid-cols-2 gap-4">
             <div>
@@ -201,19 +154,44 @@ export default function UploadPaymentModal({ isOpen, onClose, invoice, onSubmit 
               <p className="font-semibold text-gray-900">{invoice.vendorName}</p>
             </div>
             <div>
-              <p className="text-sm text-gray-600">Invoice Amount</p>
-              <p className="font-semibold text-[#1E88E5] text-lg">₹{invoice.invoiceAmount.toLocaleString('en-IN')}</p>
+              <p className="text-sm text-gray-600">Invoice amount</p>
+              <p className="font-semibold text-gray-900">₹{invoice.invoiceAmount.toLocaleString('en-IN')}</p>
             </div>
             <div>
-              <p className="text-sm text-gray-600">Due Date</p>
-              <p className="font-semibold text-gray-900">{invoice.dueDate}</p>
+              <p className="text-sm text-gray-600">Open for this UTR</p>
+              <p className="font-semibold text-[#1E88E5] text-lg">₹{openAmount.toLocaleString('en-IN')}</p>
             </div>
           </div>
         </div>
 
-        {/* Form */}
+        <div className="px-6 pt-4">
+          <button
+            type="button"
+            onClick={() => setShowTerms((v) => !v)}
+            className="flex w-full items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-left text-sm font-semibold text-slate-800"
+          >
+            <span>Payment terms</span>
+            <span className="text-xs font-medium text-slate-500">{showTerms ? 'Hide' : 'Show'}</span>
+          </button>
+          {showTerms ? (
+            <div className="mt-2 grid grid-cols-1 gap-2 rounded-lg border border-slate-100 bg-slate-50 p-3 text-sm sm:grid-cols-3">
+              <div>
+                <p className="text-xs text-slate-500">Terms</p>
+                <p className="font-medium text-slate-800">{invoice.paymentTerms || '—'}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500">Days</p>
+                <p className="font-semibold text-slate-900">{days != null ? `${days} days` : '—'}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-500">Due date</p>
+                <p className="font-medium text-slate-800">{invoice.dueDate || '—'}</p>
+              </div>
+            </div>
+          ) : null}
+        </div>
+
         <form onSubmit={handleSubmit} className="p-6 space-y-5">
-          {/* Payment Date */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1.5">
               Payment Date <span className="text-red-500">*</span>
@@ -227,12 +205,9 @@ export default function UploadPaymentModal({ isOpen, onClose, invoice, onSubmit 
                 errors.paymentDate ? 'border-red-300 bg-red-50' : 'border-gray-300'
               }`}
             />
-            {errors.paymentDate && (
-              <p className="mt-1 text-sm text-red-600">{errors.paymentDate}</p>
-            )}
+            {errors.paymentDate && <p className="mt-1 text-sm text-red-600">{errors.paymentDate}</p>}
           </div>
 
-          {/* Payment Mode */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1.5">
               Payment Mode <span className="text-red-500">*</span>
@@ -249,14 +224,11 @@ export default function UploadPaymentModal({ isOpen, onClose, invoice, onSubmit 
               <option value="RTGS">RTGS</option>
               <option value="IMPS">IMPS</option>
               <option value="Cheque">Cheque</option>
-              <option value="DD">Demand Draft (DD)</option>
+              <option value="Advance">Advance</option>
             </select>
-            {errors.paymentMode && (
-              <p className="mt-1 text-sm text-red-600">{errors.paymentMode}</p>
-            )}
+            {errors.paymentMode && <p className="mt-1 text-sm text-red-600">{errors.paymentMode}</p>}
           </div>
 
-          {/* Bank Account */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1.5">
               Bank Account <span className="text-red-500">*</span>
@@ -265,17 +237,13 @@ export default function UploadPaymentModal({ isOpen, onClose, invoice, onSubmit 
               type="text"
               value={formData.bankAccount}
               onChange={(e) => handleInputChange('bankAccount', e.target.value)}
-              placeholder="Enter bank account number or name"
               className={`w-full px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E88E5] ${
                 errors.bankAccount ? 'border-red-300 bg-red-50' : 'border-gray-300'
               }`}
             />
-            {errors.bankAccount && (
-              <p className="mt-1 text-sm text-red-600">{errors.bankAccount}</p>
-            )}
+            {errors.bankAccount && <p className="mt-1 text-sm text-red-600">{errors.bankAccount}</p>}
           </div>
 
-          {/* UTR/Reference Number */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1.5">
               UTR / Reference Number <span className="text-red-500">*</span>
@@ -289,130 +257,98 @@ export default function UploadPaymentModal({ isOpen, onClose, invoice, onSubmit 
                 errors.utrReference ? 'border-red-300 bg-red-50' : 'border-gray-300'
               }`}
             />
-            {errors.utrReference && (
-              <p className="mt-1 text-sm text-red-600">{errors.utrReference}</p>
-            )}
+            {errors.utrReference && <p className="mt-1 text-sm text-red-600">{errors.utrReference}</p>}
           </div>
 
-          {/* Amount Paid */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1.5">
-              Amount Paid <span className="text-red-500">*</span>
+              Amount paid this UTR <span className="text-red-500">*</span>
             </label>
             <div className="relative">
               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">₹</span>
               <input
                 type="number"
+                min={0}
+                step="0.01"
                 value={formData.amountPaid}
                 onChange={(e) => handleInputChange('amountPaid', parseFloat(e.target.value) || 0)}
-                step="0.01"
-                min="0"
                 className={`w-full pl-8 pr-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E88E5] ${
                   errors.amountPaid ? 'border-red-300 bg-red-50' : 'border-gray-300'
                 }`}
               />
             </div>
-            {errors.amountPaid && (
-              <p className={`mt-1 text-sm ${errors.amountPaid.includes('Warning') ? 'text-amber-600' : 'text-red-600'}`}>
-                {errors.amountPaid}
-              </p>
-            )}
+            <p className="mt-1 text-xs text-slate-500">
+              Already paid ₹{Number(invoice.totalPaid || 0).toLocaleString('en-IN')} · open ₹
+              {openAmount.toLocaleString('en-IN')}
+            </p>
+            {errors.amountPaid && <p className="mt-1 text-sm text-red-600">{errors.amountPaid}</p>}
           </div>
 
-          {/* Remarks */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1.5">
-              Remarks
+              Payment receipt <span className="text-red-500">*</span>
             </label>
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDragging(false);
+                const file = e.dataTransfer.files[0];
+                if (file) handleFileSelect(file);
+              }}
+              className={`rounded-lg border-2 border-dashed p-4 text-center ${
+                isDragging ? 'border-[#1E88E5] bg-blue-50' : 'border-gray-300'
+              }`}
+            >
+              {formData.receiptFile ? (
+                <div className="flex items-center justify-between gap-2 text-sm">
+                  <span className="truncate">{formData.receiptFile.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleInputChange('receiptFile', null)}
+                    className="text-red-600"
+                  >
+                    Remove
+                  </button>
+                </div>
+              ) : (
+                <label className="cursor-pointer text-sm text-[#1E88E5]">
+                  Drop file or browse
+                  <input
+                    type="file"
+                    accept=".pdf,image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) handleFileSelect(file);
+                    }}
+                  />
+                </label>
+              )}
+            </div>
+            {errors.receiptFile && <p className="mt-1 text-sm text-red-600">{errors.receiptFile}</p>}
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1.5">Remarks</label>
             <textarea
               value={formData.remarks}
               onChange={(e) => handleInputChange('remarks', e.target.value)}
-              placeholder="Add any additional notes or comments"
-              rows={3}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E88E5] resize-none"
+              rows={2}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
             />
           </div>
 
-          {/* File Upload */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">
-              Payment Receipt / Proof <span className="text-red-500">*</span>
-            </label>
-            
-            {!formData.receiptFile ? (
-              <div
-                onDragOver={handleDragOver}
-                onDragLeave={handleDragLeave}
-                onDrop={handleDrop}
-                className={`border-2 border-dashed rounded-lg p-6 text-center transition-colors ${
-                  isDragging
-                    ? 'border-[#1E88E5] bg-[#E3F2FD]'
-                    : errors.receiptFile
-                    ? 'border-red-300 bg-red-50'
-                    : 'border-gray-300 hover:border-[#64B5F6] hover:bg-gray-50'
-                }`}
-              >
-                <div className="w-12 h-12 flex items-center justify-center mx-auto mb-3 bg-gray-100 rounded-full">
-                  <i className="ri-upload-cloud-2-line text-2xl text-gray-400"></i>
-                </div>
-                <p className="text-sm text-gray-600 mb-1">
-                  Drag and drop your file here, or
-                </p>
-                <label className="inline-block px-4 py-2 bg-[#1E88E5] text-white text-sm font-medium rounded-lg hover:bg-[#1565C0] transition-colors cursor-pointer whitespace-nowrap">
-                  Browse Files
-                  <input
-                    type="file"
-                    accept=".pdf,.jpg,.jpeg,.png"
-                    onChange={handleFileInputChange}
-                    className="hidden"
-                  />
-                </label>
-                <p className="text-xs text-gray-500 mt-2">
-                  Supported formats: PDF, JPG, PNG (Max 5MB)
-                </p>
-              </div>
-            ) : (
-              <div className="border border-gray-300 rounded-lg p-4 flex items-center justify-between bg-gray-50">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 flex items-center justify-center bg-[#E3F2FD] rounded-lg">
-                    <i className={`text-xl text-[#1E88E5] ${
-                      formData.receiptFile.type === 'application/pdf' ? 'ri-file-pdf-line' : 'ri-image-line'
-                    }`}></i>
-                  </div>
-                  <div>
-                    <p className="text-sm font-medium text-gray-900">{formData.receiptFile.name}</p>
-                    <p className="text-xs text-gray-500">{formatFileSize(formData.receiptFile.size)}</p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={removeFile}
-                  className="w-8 h-8 flex items-center justify-center text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                >
-                  <i className="ri-delete-bin-line"></i>
-                </button>
-              </div>
-            )}
-            
-            {errors.receiptFile && (
-              <p className="mt-1 text-sm text-red-600">{errors.receiptFile}</p>
-            )}
-          </div>
-
-          {/* Action Buttons */}
-          <div className="flex items-center justify-end gap-3 pt-4 border-t">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-5 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors whitespace-nowrap"
-            >
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={onClose} className="rounded-lg border px-4 py-2 text-sm">
               Cancel
             </button>
-            <button
-              type="submit"
-              className="px-5 py-2 text-sm font-medium text-white bg-[#1E88E5] rounded-lg hover:bg-[#1565C0] transition-colors whitespace-nowrap"
-            >
-              Submit Payment
+            <button type="submit" className="rounded-lg bg-[#1E88E5] px-4 py-2 text-sm font-semibold text-white">
+              Save UTR
             </button>
           </div>
         </form>

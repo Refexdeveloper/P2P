@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
-import { accountsApi, poApi } from '../../../services/api';
+import { accountsApi } from '../../../services/api';
 import { useAuth } from '../../../contexts/AuthContext';
 
 interface CreateGRNModalProps {
@@ -220,51 +220,52 @@ export default function CreateGRNModal({
       setLoadingPo(true);
       setLoadError('');
       try {
+        const res = await accountsApi.listPendingGrnPos();
+        const accepted = ((res.data as Record<string, unknown>[]) || []).map((row) =>
+          mapApiPo({
+            id: Number(row.poId),
+            poNumber: String(row.poNumber || ''),
+            vendorName: String(row.vendor || ''),
+            prNumber: String(row.prId || ''),
+            prTitle: String(row.prTitle || ''),
+            department: String(row.department || ''),
+            requester: String(row.requester || ''),
+            paymentTerms: String(row.paymentTerms || ''),
+            deliveryAddress: String(row.deliveryAddress || ''),
+            expectedDeliveryDate: String(row.expectedDeliveryDate || ''),
+            gstPercentage: Number(row.gstPercentage) || 18,
+            subtotal: Number(row.subtotal) || 0,
+            taxAmount: Number(row.taxAmount) || 0,
+            grandTotal: Number(row.grandTotal) || 0,
+            vendorAcceptanceStatus: String(row.vendorAcceptanceStatus || 'accepted'),
+            lineItems: ((row.lineItems as Array<Record<string, unknown>>) || [])
+              .filter((li) => Number(li.pendingQty ?? li.orderedQty) > 0)
+              .map((li) => ({
+                id: Number(li.poLineItemId || li.id) || 0,
+                itemName: String(li.description || ''),
+                description: String(li.description || ''),
+                quantity: Number(li.pendingQty ?? li.orderedQty) || 0,
+                unitPrice: Number(li.unitPrice) || 0,
+                total: Number(li.total) || 0,
+              })),
+          })
+        );
+        if (cancelled) return;
         if (initialPoId || initialPoNumber) {
-          let raw: ApiPo | null = null;
-          if (initialPoId) {
-            const res = await poApi.get(initialPoId);
-            raw = res.data as ApiPo;
-          } else if (initialPoNumber) {
-            const res = await poApi.getByNumber(initialPoNumber);
-            raw = res.data as ApiPo;
+          const mapped =
+            accepted.find((po) => (initialPoId && po.id === initialPoId) || (initialPoNumber && po.poNumber === initialPoNumber)) ||
+            null;
+          if (!mapped) {
+            setLoadError('This PO has no open quantity left for another GRN.');
+            setApprovedPOs([]);
+            setLockedPo(null);
+            return;
           }
-          if (cancelled || !raw) return;
-          const mapped = mapApiPo(raw);
           setLockedPo(mapped);
           setApprovedPOs([mapped]);
           applyPoSelection(mapped);
           setStep(0);
         } else {
-          const res = await accountsApi.listPendingGrnPos();
-          const accepted = ((res.data as Record<string, unknown>[]) || []).map((row) =>
-            mapApiPo({
-              id: Number(row.poId),
-              poNumber: String(row.poNumber || ''),
-              vendorName: String(row.vendor || ''),
-              prNumber: String(row.prId || ''),
-              prTitle: String(row.prTitle || ''),
-              department: String(row.department || ''),
-              requester: String(row.requester || ''),
-              paymentTerms: String(row.paymentTerms || ''),
-              deliveryAddress: String(row.deliveryAddress || ''),
-              expectedDeliveryDate: String(row.expectedDeliveryDate || ''),
-              gstPercentage: Number(row.gstPercentage) || 18,
-              subtotal: Number(row.subtotal) || 0,
-              taxAmount: Number(row.taxAmount) || 0,
-              grandTotal: Number(row.grandTotal) || 0,
-              vendorAcceptanceStatus: String(row.vendorAcceptanceStatus || 'accepted'),
-              lineItems: ((row.lineItems as Array<Record<string, unknown>>) || []).map((li) => ({
-                id: Number(li.poLineItemId || li.id) || 0,
-                itemName: String(li.description || ''),
-                description: String(li.description || ''),
-                quantity: Number(li.orderedQty) || 0,
-                unitPrice: Number(li.unitPrice) || 0,
-                total: Number(li.total) || 0,
-              })),
-            })
-          );
-          if (cancelled) return;
           setApprovedPOs(accepted);
           setLockedPo(null);
           setStep(0);
@@ -353,7 +354,7 @@ export default function CreateGRNModal({
     if (contentStep === 2) {
       lineItems.forEach((item, idx) => {
         if (item.receivedQty < 0) newErrors[`qty_${idx}`] = 'Cannot be negative.';
-        if (item.receivedQty > item.orderedQty) newErrors[`qty_${idx}`] = 'Cannot exceed ordered qty.';
+        if (item.receivedQty > item.orderedQty) newErrors[`qty_${idx}`] = 'Cannot exceed open qty.';
       });
     }
     setErrors(newErrors);
@@ -824,7 +825,7 @@ export default function CreateGRNModal({
                       <div>
                         <p className="text-sm font-semibold text-gray-900">{item.description}</p>
                         <p className="text-xs text-gray-500 mt-0.5">
-                          Ordered: {item.orderedQty} · Unit: {formatCurrency(item.unitPrice)}
+                          Open qty: {item.orderedQty} · Unit: {formatCurrency(item.unitPrice)}
                         </p>
                       </div>
                       <p className="text-sm font-bold text-gray-900">
@@ -973,7 +974,7 @@ export default function CreateGRNModal({
                   <thead className="bg-gray-50">
                     <tr>
                       <th className="px-3 py-2 text-left text-xs text-gray-500">Item</th>
-                      <th className="px-3 py-2 text-left text-xs text-gray-500">Ordered</th>
+                      <th className="px-3 py-2 text-left text-xs text-gray-500">Open qty</th>
                       <th className="px-3 py-2 text-left text-xs text-gray-500">Received</th>
                       <th className="px-3 py-2 text-left text-xs text-gray-500">Condition</th>
                       <th className="px-3 py-2 text-left text-xs text-gray-500">Attachments</th>
