@@ -1,5 +1,5 @@
-import { useState, useMemo, useEffect, useCallback } from 'react';
-import { accountsApi } from '../../../services/api';
+import { Fragment, useState, useMemo, useEffect, useCallback } from 'react';
+import { accountsApi, vendorApi, type VendorRecord } from '../../../services/api';
 import { useAuth } from '../../../contexts/AuthContext';
 
 interface CreateGRNModalProps {
@@ -25,7 +25,9 @@ export interface NewGRNLineItem {
   id: string;
   description: string;
   orderedQty: number;
+  openQty: number;
   receivedQty: number;
+  unit: string;
   unitPrice: number;
   condition: 'Good' | 'Damaged' | 'Pending Inspection';
   remarks: string;
@@ -82,6 +84,9 @@ type ApprovedPo = {
     id: string;
     description: string;
     quantity: number;
+    orderedQty?: number;
+    openQty?: number;
+    unit?: string;
     unitPrice: number;
     total: number;
   }>;
@@ -108,6 +113,9 @@ type ApiPo = {
     description?: string;
     itemName?: string;
     quantity?: number;
+    orderedQty?: number;
+    pendingQty?: number;
+    unit?: string;
     unitPrice?: number;
     total?: number;
   }>;
@@ -135,7 +143,10 @@ function mapApiPo(p: ApiPo): ApprovedPo {
       description: String(li.itemName || li.description || `Item ${idx + 1}`)
         .replace(/<[^>]+>/g, ' ')
         .trim(),
-      quantity: Number(li.quantity) || 0,
+      quantity: Number(li.orderedQty ?? li.quantity) || 0,
+      orderedQty: Number(li.orderedQty ?? li.quantity) || 0,
+      openQty: Number(li.pendingQty ?? li.quantity) || 0,
+      unit: li.unit || 'Nos',
       unitPrice: Number(li.unitPrice) || 0,
       total: Number(li.total) || 0,
     })),
@@ -166,6 +177,7 @@ export default function CreateGRNModal({
   const [receivedDate, setReceivedDate] = useState(new Date().toISOString().split('T')[0]);
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [generalRemarks, setGeneralRemarks] = useState('');
+  const [vendorProfile, setVendorProfile] = useState<VendorRecord | null>(null);
   const [lineItems, setLineItems] = useState<NewGRNLineItem[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [approvedPOs, setApprovedPOs] = useState<ApprovedPo[]>([]);
@@ -180,14 +192,30 @@ export default function CreateGRNModal({
       po.lineItems.map((item) => ({
         id: item.id,
         description: item.description,
-        orderedQty: item.quantity,
-        receivedQty: item.quantity,
+        orderedQty: item.orderedQty ?? item.quantity,
+        openQty: item.openQty ?? item.quantity,
+        receivedQty: item.openQty ?? item.quantity,
+        unit: item.unit || 'Nos',
         unitPrice: item.unitPrice,
         condition: 'Good' as const,
         remarks: '',
         attachments: [],
       }))
     );
+    if (po.vendor) {
+      vendorApi
+        .list(po.vendor)
+        .then((res) => {
+          const hit =
+            (res.data || []).find(
+              (v) => String(v.name || '').trim().toLowerCase() === po.vendor.trim().toLowerCase()
+            ) || res.data?.[0] || null;
+          setVendorProfile(hit);
+        })
+        .catch(() => setVendorProfile(null));
+    } else {
+      setVendorProfile(null);
+    }
   }, []);
 
   const handleReset = useCallback(() => {
@@ -201,6 +229,7 @@ export default function CreateGRNModal({
     setReceivedDate(new Date().toISOString().split('T')[0]);
     setDeliveryAddress('');
     setGeneralRemarks('');
+    setVendorProfile(null);
     setLineItems([]);
     setErrors({});
     setLockedPo(null);
@@ -244,7 +273,10 @@ export default function CreateGRNModal({
                 id: Number(li.poLineItemId || li.id) || 0,
                 itemName: String(li.description || ''),
                 description: String(li.description || ''),
-                quantity: Number(li.pendingQty ?? li.orderedQty) || 0,
+                quantity: Number(li.orderedQty ?? li.quantity) || 0,
+                orderedQty: Number(li.orderedQty ?? li.quantity) || 0,
+                pendingQty: Number(li.pendingQty ?? li.orderedQty) || 0,
+                unit: String(li.unit || 'Nos'),
                 unitPrice: Number(li.unitPrice) || 0,
                 total: Number(li.total) || 0,
               })),
@@ -354,7 +386,7 @@ export default function CreateGRNModal({
     if (contentStep === 2) {
       lineItems.forEach((item, idx) => {
         if (item.receivedQty < 0) newErrors[`qty_${idx}`] = 'Cannot be negative.';
-        if (item.receivedQty > item.orderedQty) newErrors[`qty_${idx}`] = 'Cannot exceed open qty.';
+        if (item.receivedQty > item.openQty) newErrors[`qty_${idx}`] = 'Cannot exceed open qty.';
       });
     }
     setErrors(newErrors);
@@ -481,106 +513,88 @@ export default function CreateGRNModal({
       amount || 0
     );
 
-  const OriginalPoPanel = ({ po }: { po: ApprovedPo }) => (
-    <div className="bg-[#E3F2FD] border border-[#BBDEFB] rounded-xl p-4 mb-5">
-      <div className="flex items-center justify-between gap-2 mb-3">
-        <div className="flex items-center gap-2">
-          <i className="ri-file-list-3-line text-[#1E88E5] text-sm"></i>
-          <span className="text-xs font-bold text-[#1565C0] uppercase tracking-wide">
-            Original PO Data
-          </span>
-        </div>
-        {po.vendorAcceptanceStatus ? (
-          <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 capitalize">
-            Vendor {po.vendorAcceptanceStatus}
-          </span>
-        ) : null}
-      </div>
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm">
-        <div>
-          <p className="text-xs text-gray-500">PO Number</p>
-          <p className="font-bold text-[#1565C0]">{po.poNumber}</p>
-        </div>
-        <div>
-          <p className="text-xs text-gray-500">PR</p>
-          <p className="font-semibold text-gray-900">{po.prId || '—'}</p>
-        </div>
-        <div>
-          <p className="text-xs text-gray-500">Vendor</p>
-          <p className="font-semibold text-gray-900">{po.vendor || '—'}</p>
-        </div>
-        <div>
-          <p className="text-xs text-gray-500">Department</p>
-          <p className="font-medium text-gray-800">{po.department || '—'}</p>
-        </div>
-        <div>
-          <p className="text-xs text-gray-500">Requester</p>
-          <p className="font-medium text-gray-800">{po.requester || '—'}</p>
-        </div>
-        <div>
-          <p className="text-xs text-gray-500">Payment Terms</p>
-          <p className="font-medium text-gray-800">{po.paymentTerms || '—'}</p>
-        </div>
-        <div>
-          <p className="text-xs text-gray-500">Expected Delivery</p>
-          <p className="font-medium text-gray-800">{po.expectedDeliveryDate || '—'}</p>
-        </div>
-        <div>
-          <p className="text-xs text-gray-500">Line Items</p>
-          <p className="font-medium text-gray-800">{po.lineItems.length}</p>
-        </div>
-        <div>
-          <p className="text-xs text-gray-500">Grand Total</p>
-          <p className="font-bold text-gray-900">{formatCurrency(po.grandTotal)}</p>
-        </div>
-        <div className="col-span-2 sm:col-span-3">
-          <p className="text-xs text-gray-500">Title</p>
-          <p className="font-medium text-gray-900">{po.prTitle || '—'}</p>
-        </div>
-        <div className="col-span-2 sm:col-span-3">
-          <p className="text-xs text-gray-500">Delivery Address (from PO)</p>
-          <p className="font-medium text-gray-800">{po.deliveryAddress || '—'}</p>
-        </div>
-      </div>
-      {po.lineItems.length > 0 && (
-        <div className="mt-3 pt-3 border-t border-[#BBDEFB] overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="text-left text-gray-500">
-                <th className="pb-1 pr-2">#</th>
-                <th className="pb-1 pr-2">Item</th>
-                <th className="pb-1 pr-2">Qty</th>
-                <th className="pb-1 pr-2">Unit Price</th>
-                <th className="pb-1">Total</th>
+  const OriginalPoPanel = ({ po }: { po: ApprovedPo }) => {
+    const label = 'w-1/4 bg-gray-50 px-3 py-2 text-xs font-semibold text-gray-500';
+    const value = 'px-3 py-2 font-semibold text-gray-900';
+    return (
+      <div className="mb-4 overflow-hidden rounded-xl border border-gray-200">
+        <table className="w-full text-sm">
+          <tbody>
+            <tr className="border-b">
+              <td className={label}>PO No</td>
+              <td className={value}>{po.poNumber}</td>
+              <td className={label}>Supplier</td>
+              <td className={value}>{po.vendor || '—'}</td>
+            </tr>
+            <tr className="border-b">
+              <td className={label}>Project / PR</td>
+              <td className="px-3 py-2">{po.prTitle || po.prId || '—'}</td>
+              <td className={label}>Supplier PAN</td>
+              <td className="px-3 py-2">{vendorProfile?.panNumber || '—'}</td>
+            </tr>
+            <tr className="border-b">
+              <td className={label}>Department</td>
+              <td className="px-3 py-2">{po.department || '—'}</td>
+              <td className={label}>Supplier category</td>
+              <td className="px-3 py-2">{vendorProfile?.category || '—'}</td>
+            </tr>
+            <tr className="border-b">
+              <td className={label}>Requester</td>
+              <td className="px-3 py-2">{po.requester || '—'}</td>
+              <td className={label}>Payment terms</td>
+              <td className="px-3 py-2">{po.paymentTerms || '—'}</td>
+            </tr>
+            <tr className="border-b">
+              <td className={label}>Expected delivery</td>
+              <td className="px-3 py-2">{po.expectedDeliveryDate || '—'}</td>
+              <td className={label}>Grand total</td>
+              <td className="px-3 py-2 font-semibold">{formatCurrency(po.grandTotal)}</td>
+            </tr>
+            <tr className="border-b">
+              <td className={label}>Delivery address</td>
+              <td className="px-3 py-2" colSpan={3}>{po.deliveryAddress || '—'}</td>
+            </tr>
+            <tr>
+              <td className={label}>Acceptance</td>
+              <td className="px-3 py-2 capitalize" colSpan={3}>
+                {po.vendorAcceptanceStatus ? `Vendor ${po.vendorAcceptanceStatus}` : '—'}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        {po.lineItems.length > 0 ? (
+          <table className="w-full border-t border-gray-200 text-sm">
+            <thead className="bg-gray-50 text-left text-xs font-semibold text-gray-500">
+              <tr>
+                <th className="px-3 py-2">#</th>
+                <th className="px-3 py-2">Item</th>
+                <th className="px-3 py-2">Qty</th>
+                <th className="px-3 py-2">Unit price</th>
+                <th className="px-3 py-2 text-right">Total</th>
               </tr>
             </thead>
             <tbody>
               {po.lineItems.map((li, idx) => (
-                <tr key={li.id} className="border-t border-[#E3F2FD]">
-                  <td className="py-1.5 pr-2 text-gray-500">{idx + 1}</td>
-                  <td
-                    className="py-1.5 pr-2 font-medium text-gray-800 max-w-[220px] truncate"
-                    title={li.description}
-                  >
-                    {li.description}
-                  </td>
-                  <td className="py-1.5 pr-2">{li.quantity}</td>
-                  <td className="py-1.5 pr-2">{formatCurrency(li.unitPrice)}</td>
-                  <td className="py-1.5 font-semibold">{formatCurrency(li.total)}</td>
+                <tr key={li.id} className="border-t border-gray-100">
+                  <td className="px-3 py-2 text-gray-500">{idx + 1}</td>
+                  <td className="px-3 py-2 font-medium text-gray-800">{li.description}</td>
+                  <td className="px-3 py-2">{li.quantity}</td>
+                  <td className="px-3 py-2">{formatCurrency(li.unitPrice)}</td>
+                  <td className="px-3 py-2 text-right font-semibold">{formatCurrency(li.total)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
-      )}
-    </div>
-  );
+        ) : null}
+      </div>
+    );
+  };
 
   if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden">
         <div className="bg-gradient-to-r from-[#1E88E5] to-[#1565C0] px-6 py-5 flex-shrink-0">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
@@ -814,43 +828,93 @@ export default function CreateGRNModal({
             <div>
               <h3 className="text-base font-bold text-gray-900 mb-1">Line Items Receipt</h3>
               <p className="text-sm text-gray-500 mb-5">
-                Quantities are prefilled from the original PO. Attach photos or delivery documents on each line if needed.
+                Original PO details are shown below. Enter received qty on each line. Attachment and remarks are optional.
               </p>
               {selectedPOData && <OriginalPoPanel po={selectedPOData} />}
 
-              <div className="space-y-3">
+              <div className="rounded-xl border border-gray-200">
+                <table className="w-full table-fixed text-sm">
+                  <thead className="bg-gray-50 text-left text-xs text-gray-500">
+                    <tr>
+                      <th className="px-2 py-2">S.N</th>
+                      <th className="px-2 py-2">Indent</th>
+                      <th className="px-2 py-2">Product</th>
+                      <th className="px-2 py-2">Unit</th>
+                      <th className="px-2 py-2">Qty as per PO</th>
+                      <th className="px-2 py-2">Qty received</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lineItems.map((item, idx) => (
+                      <Fragment key={item.id}>
+                      <tr className="border-t align-top">
+                        <td className="px-2 py-2">{idx + 1}</td>
+                        <td className="px-2 py-2 text-xs">{selectedPOData?.prId || '—'}</td>
+                        <td className="px-2 py-2 font-medium">{item.description}</td>
+                        <td className="px-2 py-2">{item.unit}</td>
+                        <td className="px-2 py-2 font-semibold">{item.orderedQty}</td>
+                        <td className="px-2 py-2">
+                          <input
+                            type="number"
+                            min={0}
+                            max={item.openQty}
+                            value={item.receivedQty}
+                            onChange={(e) =>
+                              handleLineItemChange(idx, 'receivedQty', Number(e.target.value))
+                            }
+                            className={`w-24 rounded-lg border px-2 py-1.5 text-sm ${
+                              errors[`qty_${idx}`] ? 'border-red-300' : 'border-gray-200'
+                            }`}
+                          />
+                          {errors[`qty_${idx}`] && (
+                            <p className="mt-1 text-[11px] text-red-500">{errors[`qty_${idx}`]}</p>
+                          )}
+                        </td>
+                      </tr>
+                      <tr className="border-t border-gray-100">
+                        <td className="px-2 pb-3" colSpan={6}>
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <input
+                              type="text"
+                              value={item.remarks}
+                              onChange={(e) => handleLineItemChange(idx, 'remarks', e.target.value)}
+                              className="w-full rounded-lg border border-gray-200 px-2 py-1.5 text-sm"
+                              placeholder="Remarks (optional)"
+                            />
+                            <div>
+                              <label className="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-[#1E88E5]">
+                                <i className="ri-attachment-2" />
+                                Add files (optional)
+                                <input
+                                  type="file"
+                                  multiple
+                                  accept={GRN_LINE_ACCEPT}
+                                  className="hidden"
+                                  onChange={(e) => {
+                                    if (e.target.files) addLineItemFiles(idx, e.target.files);
+                                    e.target.value = '';
+                                  }}
+                                />
+                              </label>
+                              {item.attachments.length ? (
+                                <p className="mt-1 text-[11px] text-slate-500">
+                                  {item.attachments.map((f) => f.name).join(', ')}
+                                </p>
+                              ) : null}
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                      </Fragment>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="hidden space-y-3">
                 {lineItems.map((item, idx) => (
-                  <div key={item.id} className="border border-gray-200 rounded-xl p-4">
-                    <div className="flex items-start justify-between gap-3 mb-3">
-                      <div>
-                        <p className="text-sm font-semibold text-gray-900">{item.description}</p>
-                        <p className="text-xs text-gray-500 mt-0.5">
-                          Open qty: {item.orderedQty} · Unit: {formatCurrency(item.unitPrice)}
-                        </p>
-                      </div>
-                      <p className="text-sm font-bold text-gray-900">
-                        {formatCurrency(item.receivedQty * item.unitPrice)}
-                      </p>
-                    </div>
+                  <div key={`legacy-${item.id}`} className="border border-gray-200 rounded-xl p-4">
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div>
-                        <label className="block text-xs font-semibold text-gray-600 mb-1">Received Qty</label>
-                        <input
-                          type="number"
-                          min={0}
-                          max={item.orderedQty}
-                          value={item.receivedQty}
-                          onChange={(e) =>
-                            handleLineItemChange(idx, 'receivedQty', Number(e.target.value))
-                          }
-                          className={`w-full px-3 py-2 border rounded-lg text-sm ${
-                            errors[`qty_${idx}`] ? 'border-red-300' : 'border-gray-200'
-                          }`}
-                        />
-                        {errors[`qty_${idx}`] && (
-                          <p className="text-xs text-red-500 mt-1">{errors[`qty_${idx}`]}</p>
-                        )}
-                      </div>
                       <div>
                         <label className="block text-xs font-semibold text-gray-600 mb-1">Condition</label>
                         <select
@@ -868,16 +932,6 @@ export default function CreateGRNModal({
                           <option value="Damaged">Damaged</option>
                           <option value="Pending Inspection">Pending Inspection</option>
                         </select>
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-gray-600 mb-1">Remarks</label>
-                        <input
-                          type="text"
-                          value={item.remarks}
-                          onChange={(e) => handleLineItemChange(idx, 'remarks', e.target.value)}
-                          className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm"
-                          placeholder="Optional"
-                        />
                       </div>
                     </div>
                     <div className="mt-3">
@@ -976,7 +1030,7 @@ export default function CreateGRNModal({
                       <th className="px-3 py-2 text-left text-xs text-gray-500">Item</th>
                       <th className="px-3 py-2 text-left text-xs text-gray-500">Open qty</th>
                       <th className="px-3 py-2 text-left text-xs text-gray-500">Received</th>
-                      <th className="px-3 py-2 text-left text-xs text-gray-500">Condition</th>
+                      <th className="px-3 py-2 text-left text-xs text-gray-500">Remarks</th>
                       <th className="px-3 py-2 text-left text-xs text-gray-500">Attachments</th>
                       <th className="px-3 py-2 text-right text-xs text-gray-500">Amount</th>
                     </tr>
@@ -987,7 +1041,7 @@ export default function CreateGRNModal({
                         <td className="px-3 py-2">{item.description}</td>
                         <td className="px-3 py-2">{item.orderedQty}</td>
                         <td className="px-3 py-2 font-semibold">{item.receivedQty}</td>
-                        <td className="px-3 py-2">{item.condition}</td>
+                        <td className="px-3 py-2">{item.remarks || '—'}</td>
                         <td className="px-3 py-2 text-xs text-gray-600">
                           {item.attachments.length
                             ? item.attachments.map((f) => f.name).join(', ')

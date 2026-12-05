@@ -74,6 +74,17 @@ export default function VendorMasterPage() {
     if (editId) {
       vendorApi.get(Number(editId)).then((res) => setEditingVendor(res.data)).catch(() => {});
     }
+    const docsId = Number(searchParams.get('docs') || 0);
+    if (docsId) {
+      vendorApi
+        .get(docsId)
+        .then((res) => {
+          setSearch(res.data.name || '');
+          setExpandedRow(docsId);
+          setVendorDetails((prev) => ({ ...prev, [docsId]: res.data }));
+        })
+        .catch(() => {});
+    }
   }, [searchParams]);
 
   const showToast = (text: string, type: 'success' | 'error') => {

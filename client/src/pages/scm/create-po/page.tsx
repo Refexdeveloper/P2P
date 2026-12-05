@@ -3434,6 +3434,38 @@ export default function CreatePOPage() {
     void loadPoDetailsByNumber(refPoParam.trim());
   }, [isEditMode, pr, refPoParam, referencePoLoaded, loadPoDetailsByNumber]);
 
+  const selectedMasterVendor = useMemo(() => {
+    if (!masterVendors.length) return null;
+    const vendorNameForPo = (
+      isManualPoFlow
+        ? manualVendorName.trim() || importedVendorName.trim() || vendorMeta.name.trim()
+        : importedVendorName.trim() || pr?.recommendedVendor || vendorMeta.name.trim() || ''
+    ).trim();
+    if (!vendorNameForPo) return null;
+    const vendorEmailFromForm = (
+      isManualPoFlow
+        ? manualVendorEmail.trim() || importedVendorEmail.trim() || vendorMeta.email.trim()
+        : importedVendorEmail.trim() || pr?.vendorEmail || vendorMeta.email.trim() || ''
+    ).trim();
+    return matchVendorFromMaster(masterVendors, {
+      id: isManualPoFlow ? manualVendorId : undefined,
+      name: vendorNameForPo,
+      email: vendorEmailFromForm,
+    });
+  }, [
+    masterVendors,
+    isManualPoFlow,
+    manualVendorName,
+    importedVendorName,
+    vendorMeta.name,
+    vendorMeta.email,
+    pr?.recommendedVendor,
+    pr?.vendorEmail,
+    manualVendorEmail,
+    importedVendorEmail,
+    manualVendorId,
+  ]);
+
   const vendorDocWarning = useMemo(() => {
     if (skipApproval || !masterVendors.length) return '';
     const vendorNameForPo = (
@@ -4106,6 +4138,56 @@ export default function CreatePOPage() {
                 <span className="w-full text-xs font-medium text-rose-700">{vendorDocWarning}</span>
               ) : null}
             </div>
+            {selectedMasterVendor ? (
+              <div className="mt-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-700">
+                    Vendor documents
+                    {selectedMasterVendor.documents?.length
+                      ? ` (${selectedMasterVendor.documents.length})`
+                      : ''}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/scm/vendor-master?docs=${selectedMasterVendor.id}`)}
+                    className="rounded-md bg-[#1E88E5] px-2.5 py-1 text-[11px] font-semibold text-white"
+                  >
+                    {selectedMasterVendor.documents?.length ? 'Open documents' : 'Add document'}
+                  </button>
+                </div>
+                {selectedMasterVendor.documents?.length ? (
+                  <ul className="mt-1.5 space-y-1">
+                    {selectedMasterVendor.documents.map((doc) => (
+                      <li key={`${selectedMasterVendor.id}-${doc.docType}`} className="flex items-center justify-between gap-2 text-xs">
+                        <span className="truncate text-slate-600">{doc.fileName || doc.docType}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void vendorApi
+                              .fetchDocumentBlob(selectedMasterVendor.id, doc.docType, doc.uploadedAt || Date.now())
+                              .then((blob) => {
+                                const url = URL.createObjectURL(blob);
+                                const a = document.createElement('a');
+                                a.href = url;
+                                a.download = doc.fileName || 'vendor-document';
+                                a.click();
+                                URL.revokeObjectURL(url);
+                              });
+                          }}
+                          className="shrink-0 font-semibold text-[#1E88E5]"
+                        >
+                          Download
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-1 text-xs text-rose-700">
+                    No KYC or other vendor file yet. Add document opens Vendor Master so the file can be uploaded.
+                  </p>
+                )}
+              </div>
+            ) : null}
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-0 px-3 sm:px-6 lg:px-8">

@@ -390,8 +390,10 @@ export default function TrackPoExpandedRow({ row, colSpan = 10, standalone = fal
   const expandWrapRef = useRef<HTMLDivElement>(null);
   const [panelWidth, setPanelWidth] = useState<number | null>(null);
   const [tab, setTab] = useState<
-    'details' | 'documents' | 'history' | 'acceptance' | 'grn' | 'invoice'
+    'details' | 'documents' | 'vendor' | 'history' | 'acceptance' | 'grn' | 'invoice'
   >('details');
+  const [vendorMaster, setVendorMaster] = useState<VendorRecord | null>(null);
+  const [vendorDocBusy, setVendorDocBusy] = useState('');
   const acceptanceTabAutoOpened = useRef(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -446,6 +448,7 @@ export default function TrackPoExpandedRow({ row, colSpan = 10, standalone = fal
         setInvoice(null);
         setGrnList([]);
         setInvoiceList([]);
+        setVendorMaster(null);
         // Comparison and GRN / invoice fill in when they arrive — the details panel never waits for them
         const cmpReq = row.prId
           ? rfqApi.getComparison(row.prId)
@@ -499,6 +502,29 @@ export default function TrackPoExpandedRow({ row, colSpan = 10, standalone = fal
         const poHist = normalizeHistory(poData?.approvalHistory);
         const prHist = normalizeHistory(prData?.approvalHistory);
         setHistory(poHist.length ? poHist : prHist);
+
+        const vendorName = String(poData?.vendorName || row.vendorName || '').trim();
+        const vendorId = Number(poData?.vendorId || poData?.vendor_id) || 0;
+        if (vendorId) {
+          vendorApi
+            .get(vendorId)
+            .then((res) => {
+              if (!cancelled) setVendorMaster(res.data);
+            })
+            .catch(() => undefined);
+        } else if (vendorName) {
+          vendorApi
+            .list(vendorName)
+            .then((res) => {
+              if (cancelled) return;
+              const hit =
+                (res.data || []).find(
+                  (v) => String(v.name || '').trim().toLowerCase() === vendorName.toLowerCase()
+                ) || res.data?.[0] || null;
+              setVendorMaster(hit);
+            })
+            .catch(() => undefined);
+        }
 
         if (!prData && !poData) {
           setError('Could not load PR / PO details');
@@ -682,6 +708,11 @@ export default function TrackPoExpandedRow({ row, colSpan = 10, standalone = fal
       key: 'documents' as const,
       label: `Documents${documents.length ? ` (${documents.length})` : ''}`,
       icon: 'ri-folder-2-line',
+    },
+    {
+      key: 'vendor' as const,
+      label: `Vendor${vendorMaster?.documents?.length ? ` (${vendorMaster.documents.length})` : ''}`,
+      icon: 'ri-store-2-line',
     },
     ...(showAcceptanceTab
       ? [{ key: 'acceptance' as const, label: 'Vendor Acceptance', icon: 'ri-checkbox-circle-line' }]
@@ -942,6 +973,70 @@ export default function TrackPoExpandedRow({ row, colSpan = 10, standalone = fal
                     Manager &amp; L2 Comments
                   </h4>
                   <ManagerL2CommentsHighlight history={history} />
+                </div>
+              </div>
+            )}
+
+            {!loading && !error && tab === 'vendor' && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <FieldCard label="Vendor" value={vendorMaster?.name || String(po?.vendorName || row.vendorName || '—')} />
+                  <FieldCard label="Vendor code" value={vendorMaster?.vendorCode || '—'} />
+                  <FieldCard label="GSTIN" value={vendorMaster?.gstNumber || '—'} />
+                  <FieldCard label="PAN" value={vendorMaster?.panNumber || '—'} />
+                  <FieldCard label="Email" value={vendorMaster?.email || String(po?.vendorEmail || '—')} />
+                  <FieldCard label="Phone" value={vendorMaster?.phone || '—'} />
+                  <FieldCard label="Category" value={vendorMaster?.category || '—'} />
+                  <FieldCard label="Status" value={vendorMaster?.status || '—'} />
+                </div>
+                {vendorMaster?.address ? (
+                  <p className="rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-700">{vendorMaster.address}</p>
+                ) : null}
+                <div>
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Vendor documents</p>
+                  {!vendorMaster?.documents?.length ? (
+                    <p className="text-sm text-slate-500">No vendor documents on file.</p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {vendorMaster.documents.map((doc) => (
+                        <li
+                          key={`${vendorMaster.id}-${doc.docType}`}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 bg-white px-3 py-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-slate-800">
+                              {vendorDocLabel(doc.docType, doc.fileName)}
+                            </p>
+                            <p className="truncate text-xs text-slate-500">{doc.fileName}</p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={vendorDocBusy === doc.docType}
+                            onClick={() => {
+                              setVendorDocBusy(doc.docType);
+                              void vendorApi
+                                .fetchDocumentBlob(vendorMaster.id, doc.docType, doc.uploadedAt || Date.now())
+                                .then((blob) => {
+                                  const url = URL.createObjectURL(blob);
+                                  const a = document.createElement('a');
+                                  a.href = url;
+                                  a.download = doc.fileName || 'vendor-document';
+                                  a.click();
+                                  URL.revokeObjectURL(url);
+                                })
+                                .catch((err) =>
+                                  setFileError(err instanceof Error ? err.message : 'Could not download document')
+                                )
+                                .finally(() => setVendorDocBusy(''));
+                            }}
+                            className="rounded-lg bg-[#1E88E5] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                          >
+                            {vendorDocBusy === doc.docType ? 'Saving…' : 'Download'}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               </div>
             )}
