@@ -2323,6 +2323,8 @@ export const adminApi = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
+  loginAsUser: (userId: number) =>
+    request<LoginResponse>(`/api/admin/users/${userId}/login`, { method: 'POST' }),
   updateUserPermissions: (userId: number, permissions: string[]) =>
     request<{ data: { permissions: string[] }; message: string }>(`/api/admin/users/${userId}/permissions`, {
       method: 'PUT',

@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, ReactNode, useEffect, useCallback } from 'react';
 import { ensureNavigation } from '../constants/roleNavigation';
-import { authApi, AuthUser, NavItem } from '../services/api';
+import { adminApi, authApi, AuthUser, NavItem } from '../services/api';
 import { clearSsoBounce, goToRefexOne, markLoggingOut } from '../utils/refexOneUrl';
 import { DINESH_DESIGNATION, DINESH_DISPLAY_NAME, MEET_DESIGNATION, getUserDesignation, isDineshUser, isMeetUser, isSrivathsUser } from '../utils/roleDisplay';
 
@@ -46,10 +46,26 @@ interface AuthContextType {
   loginWithRefexOneToken: (accessToken: string, redirectPath?: string) => Promise<void>;
   /** Apply an already-issued P2P JWT (e.g. after RefexOne SAML ACS) */
   completeSessionLogin: (p2pToken: string, redirectPath?: string) => Promise<void>;
+  /** Super Admin: switch session to the selected user */
+  loginAs: (userId: number) => Promise<void>;
+  /** Restore the Super Admin session after login-as */
+  restoreAdminSession: () => Promise<void>;
+  isImpersonating: boolean;
   logout: () => void;
   refreshUser: () => Promise<void>;
   isAuthenticated: boolean;
   isLoading: boolean;
+}
+
+const ADMIN_SESSION_TOKEN_KEY = 'p2p_admin_token';
+const ADMIN_SESSION_USER_KEY = 'p2p_admin_user';
+
+function readImpersonating(): boolean {
+  try {
+    return Boolean(sessionStorage.getItem(ADMIN_SESSION_TOKEN_KEY));
+  } catch {
+    return false;
+  }
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -168,6 +184,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isImpersonating, setIsImpersonating] = useState(readImpersonating);
 
   const persistUser = (mapped: User, newToken?: string) => {
     setUser(mapped);
@@ -309,6 +326,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      setIsImpersonating(readImpersonating());
       setIsLoading(false);
     };
 
@@ -338,6 +356,44 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const loginWithRefexOneToken = async (accessToken: string, redirectPath?: string) => {
     const { token: newToken, user: authUser } = await authApi.loginWithRefexOneToken(accessToken);
     completeLogin(authUser, newToken, redirectPath);
+  };
+
+  const loginAs = async (userId: number) => {
+    const currentToken = localStorage.getItem('p2p_token');
+    const currentUser = localStorage.getItem('p2p_user');
+    if (!currentToken || !user) throw new Error('Not signed in');
+    const { token: newToken, user: authUser } = await adminApi.loginAsUser(userId);
+    try {
+      if (!sessionStorage.getItem(ADMIN_SESSION_TOKEN_KEY)) {
+        sessionStorage.setItem(ADMIN_SESSION_TOKEN_KEY, currentToken);
+        if (currentUser) sessionStorage.setItem(ADMIN_SESSION_USER_KEY, currentUser);
+      }
+    } catch {
+      /* ignore */
+    }
+    setIsImpersonating(true);
+    completeLogin(authUser, newToken);
+  };
+
+  const restoreAdminSession = async () => {
+    let adminToken = '';
+    try {
+      adminToken = sessionStorage.getItem(ADMIN_SESSION_TOKEN_KEY) || '';
+    } catch {
+      adminToken = '';
+    }
+    if (!adminToken) throw new Error('No Super Admin session to restore');
+    localStorage.setItem('p2p_token', adminToken);
+    setToken(adminToken);
+    const res = await authApi.me();
+    try {
+      sessionStorage.removeItem(ADMIN_SESSION_TOKEN_KEY);
+      sessionStorage.removeItem(ADMIN_SESSION_USER_KEY);
+    } catch {
+      /* ignore */
+    }
+    setIsImpersonating(false);
+    completeLogin(res.user, adminToken, '/admin/user-permissions');
   };
 
   const completeSessionLogin = async (p2pToken: string, redirectPath?: string) => {
@@ -370,9 +426,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       sessionStorage.removeItem('p2p_sso_token');
       localStorage.removeItem('p2p_sso_token');
+      sessionStorage.removeItem(ADMIN_SESSION_TOKEN_KEY);
+      sessionStorage.removeItem(ADMIN_SESSION_USER_KEY);
     } catch {
       /* ignore */
     }
+    setIsImpersonating(false);
     goToRefexOne();
   };
 
@@ -385,6 +444,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         loginWithRefexOne,
         loginWithRefexOneToken,
         completeSessionLogin,
+        loginAs,
+        restoreAdminSession,
+        isImpersonating,
         logout,
         refreshUser,
         isAuthenticated: !!user && !!token,

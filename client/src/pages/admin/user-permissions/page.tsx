@@ -17,7 +17,8 @@ function displayPersonName(name: string) {
 }
 
 export default function UserPermissionsPage() {
-  const { refreshUser } = useAuth();
+  const { refreshUser, loginAs, user: currentUser } = useAuth();
+  const [loggingInId, setLoggingInId] = useState<number | null>(null);
   const [users, setUsers] = useState<AdminUserRecord[]>([]);
   const [catalog, setCatalog] = useState<NavItem[]>([]);
   const [roles, setRoles] = useState<AdminRoleRecord[]>([]);
@@ -192,6 +193,17 @@ export default function UserPermissionsPage() {
     }
   };
 
+  const handleLoginAs = async (target: AdminUserRecord) => {
+    if (!target?.id || target.id === currentUser?.id) return;
+    setLoggingInId(target.id);
+    try {
+      await loginAs(target.id);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not log in as this user', 'error');
+      setLoggingInId(null);
+    }
+  };
+
   const handleSave = async () => {
     if (!selectedUserId || !selectedUser || selectedUser.isSuperAdmin || !hasChanges) return;
     setSaving(true);
@@ -284,33 +296,47 @@ export default function UserPermissionsPage() {
           ) : (
             <div className="max-h-[520px] overflow-y-auto divide-y divide-gray-100">
               {pagedUsers.map((u) => (
-                <button
+                <div
                   key={u.id}
-                  type="button"
-                  onClick={() => setSelectedUserId(u.id)}
-                  className={`w-full text-left px-5 py-4 hover:bg-gray-50 transition-colors cursor-pointer ${
+                  className={`flex items-start gap-2 px-4 py-3 hover:bg-gray-50 transition-colors ${
                     selectedUserId === u.id ? 'bg-[#E3F2FD] border-l-4 border-[#1E88E5]' : ''
                   }`}
                 >
-                  <p className="text-sm font-semibold text-gray-900">{displayPersonName(u.name)}</p>
-                  <p className="text-xs text-gray-500 mt-0.5">{u.email}</p>
-                  <div className="flex items-center gap-2 mt-1.5 flex-wrap">
-                    {getUserDesignation(u) ? (
-                      <span className="px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600">
-                        {getUserDesignation(u)}
-                      </span>
-                    ) : null}
-                    {u.source === 'refexone' && (
-                      <span className="px-2 py-0.5 rounded text-xs font-medium bg-indigo-50 text-indigo-600">RefexOne</span>
-                    )}
-                    {u.entityName ? (
-                      <span className="px-2 py-0.5 rounded text-xs font-medium bg-violet-50 text-violet-700">
-                        {u.entityCode || u.entityName}
-                      </span>
-                    ) : null}
-                    <span className="text-xs text-[#1E88E5]">{u.permissions.length} menus</span>
-                  </div>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedUserId(u.id)}
+                    className="min-w-0 flex-1 text-left cursor-pointer"
+                  >
+                    <p className="text-sm font-semibold text-gray-900">{displayPersonName(u.name)}</p>
+                    <p className="text-xs text-gray-500 mt-0.5 truncate">{u.email}</p>
+                    <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+                      {getUserDesignation(u) ? (
+                        <span className="px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600">
+                          {getUserDesignation(u)}
+                        </span>
+                      ) : null}
+                      {u.source === 'refexone' && (
+                        <span className="px-2 py-0.5 rounded text-xs font-medium bg-indigo-50 text-indigo-600">RefexOne</span>
+                      )}
+                      {u.entityName ? (
+                        <span className="px-2 py-0.5 rounded text-xs font-medium bg-violet-50 text-violet-700">
+                          {u.entityCode || u.entityName}
+                        </span>
+                      ) : null}
+                      <span className="text-xs text-[#1E88E5]">{u.permissions.length} menus</span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loggingInId === u.id || u.id === currentUser?.id}
+                    onClick={() => void handleLoginAs(u)}
+                    className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#0f6b7a] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0b5361] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                    title={u.id === currentUser?.id ? 'You are already this user' : `Login as ${displayPersonName(u.name)}`}
+                  >
+                    <i className={loggingInId === u.id ? 'ri-loader-4-line animate-spin' : 'ri-login-box-line'} />
+                    {loggingInId === u.id ? '…' : 'Login'}
+                  </button>
+                </div>
               ))}
             </div>
           )}
@@ -351,24 +377,46 @@ export default function UserPermissionsPage() {
               <i className="ri-shield-star-line text-5xl text-amber-300 mb-4 block"></i>
               <p className="text-gray-700 font-medium">Super Admin has all navigation access</p>
               <p className="text-sm text-gray-500 mt-1">Role and permissions cannot be modified for Super Admin accounts.</p>
+              {selectedUser.id !== currentUser?.id ? (
+                <button
+                  type="button"
+                  disabled={loggingInId === selectedUser.id}
+                  onClick={() => void handleLoginAs(selectedUser)}
+                  className="mt-5 inline-flex items-center gap-2 rounded-lg bg-[#0f6b7a] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#0b5361] disabled:opacity-50 cursor-pointer"
+                >
+                  <i className={loggingInId === selectedUser.id ? 'ri-loader-4-line animate-spin' : 'ri-login-box-line'} />
+                  {loggingInId === selectedUser.id ? 'Logging in…' : 'Login as this user'}
+                </button>
+              ) : null}
             </div>
           ) : (
             <>
               <div className="px-6 py-5 border-b border-gray-100">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="min-w-0">
                     <h2 className="text-base font-bold text-gray-900">{displayPersonName(selectedUser.name)}</h2>
                     <p className="text-xs text-gray-500 mt-0.5">{selectedUser.email}</p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleSave}
-                    disabled={saving || !hasChanges}
-                    className="px-5 py-2.5 bg-[#1E88E5] text-white text-sm font-semibold rounded-lg hover:bg-[#1565C0] disabled:opacity-50 cursor-pointer flex items-center gap-2 shrink-0"
-                  >
-                    <i className="ri-save-line"></i>
-                    {saving ? 'Saving...' : 'Save Changes'}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={loggingInId === selectedUser.id || selectedUser.id === currentUser?.id}
+                      onClick={() => void handleLoginAs(selectedUser)}
+                      className="px-5 py-2.5 bg-[#0f6b7a] text-white text-sm font-semibold rounded-lg hover:bg-[#0b5361] disabled:opacity-50 cursor-pointer flex items-center gap-2"
+                    >
+                      <i className={loggingInId === selectedUser.id ? 'ri-loader-4-line animate-spin' : 'ri-login-box-line'}></i>
+                      {loggingInId === selectedUser.id ? 'Logging in…' : 'Login as this user'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSave}
+                      disabled={saving || !hasChanges}
+                      className="px-5 py-2.5 bg-[#1E88E5] text-white text-sm font-semibold rounded-lg hover:bg-[#1565C0] disabled:opacity-50 cursor-pointer flex items-center gap-2"
+                    >
+                      <i className="ri-save-line"></i>
+                      {saving ? 'Saving...' : 'Save Changes'}
+                    </button>
+                  </div>
                 </div>
 
                 <div className="mt-4 flex flex-wrap items-end gap-4">

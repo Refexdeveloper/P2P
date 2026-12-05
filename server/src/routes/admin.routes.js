@@ -1,6 +1,9 @@
 import { Router } from 'express';
+import jwt from 'jsonwebtoken';
+import pool from '../config/db.js';
 import { authenticate, requireRoles } from '../middleware/auth.js';
-import { SUPER_ADMIN_ROLE } from '../services/permissionService.js';
+import { SUPER_ADMIN_ROLE, enrichAuthUser } from '../services/permissionService.js';
+import { createUserActivityLog } from '../services/userActivityLogService.js';
 import {
   listUsersForAdmin,
   getPermissionCatalog,
@@ -74,6 +77,65 @@ router.put('/users/:id', async (req, res) => {
     res.json({ data, message: 'User updated' });
   } catch (err) {
     res.status(400).json({ message: err.message });
+  }
+});
+
+/** Super Admin: issue a session as the selected user (no password). */
+router.post('/users/:id/login', async (req, res) => {
+  try {
+    const userId = Number(req.params.id);
+    if (!userId) return res.status(400).json({ message: 'User id is required' });
+    if (Number(req.user.id) === userId) {
+      return res.status(400).json({ message: 'You are already logged in as this user' });
+    }
+
+    const [rows] = await pool.query(
+      `SELECT u.*, d.name AS department_name
+       FROM users u
+       LEFT JOIN departments d ON d.id = u.department_id
+       WHERE u.id = ? AND u.is_active = 1
+       LIMIT 1`,
+      [userId]
+    );
+    if (!rows.length) {
+      return res.status(404).json({ message: 'User not found or inactive' });
+    }
+
+    const authUser = await enrichAuthUser(rows[0]);
+    const secret = process.env.JWT_SECRET;
+    if (!secret) {
+      return res.status(500).json({ message: 'JWT_SECRET is not configured on the server' });
+    }
+    const token = jwt.sign(
+      {
+        id: authUser.id,
+        email: authUser.email,
+        name: authUser.name,
+        role: authUser.role,
+        departmentId: authUser.departmentId,
+        departmentName: authUser.departmentName,
+        isSuperAdmin: authUser.isSuperAdmin,
+      },
+      secret,
+      { expiresIn: '24h' }
+    );
+
+    void createUserActivityLog({
+      userId: req.user.id,
+      userEmail: req.user.email,
+      userName: req.user.name,
+      userRole: req.user.role,
+      action: 'impersonate',
+      resource: `/api/admin/users/${userId}/login`,
+      description: `Super Admin logged in as ${authUser.email}`,
+      ipAddress: req?.ip || req?.socket?.remoteAddress,
+      userAgent: req?.get?.('user-agent'),
+      meta: { targetUserId: authUser.id, targetEmail: authUser.email, targetRole: authUser.role },
+    });
+
+    res.json({ token, user: authUser });
+  } catch (err) {
+    res.status(400).json({ message: err.message || 'Could not log in as this user' });
   }
 });
 

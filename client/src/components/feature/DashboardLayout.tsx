@@ -2,6 +2,7 @@ import { ReactNode, useEffect, useState } from 'react';
 import Sidebar from './Sidebar';
 import TopBar from './TopBar';
 import { PM_PAGE_BG } from '../../constants/pmTheme';
+import { useAuth } from '../../contexts/AuthContext';
 
 interface DashboardLayoutProps {
   children: ReactNode;
@@ -9,6 +10,8 @@ interface DashboardLayoutProps {
 
 export default function DashboardLayout({ children }: DashboardLayoutProps) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const { user, isImpersonating, restoreAdminSession } = useAuth();
+  const [returning, setReturning] = useState(false);
 
   // Lock document scroll — only the main pane scrolls (prevents white gap below long pages)
   useEffect(() => {
@@ -49,6 +52,27 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
 
       <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
         <TopBar onMenuClick={() => setMobileNavOpen(true)} />
+        {isImpersonating ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-3 py-2 sm:px-4">
+            <p className="text-xs font-medium text-amber-900 sm:text-sm">
+              Logged in as <span className="font-bold">{user?.name || user?.email || 'user'}</span>
+              {user?.email ? ` (${user.email})` : ''}
+            </p>
+            <button
+              type="button"
+              disabled={returning}
+              onClick={() => {
+                setReturning(true);
+                void restoreAdminSession()
+                  .catch(() => undefined)
+                  .finally(() => setReturning(false));
+              }}
+              className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
+            >
+              {returning ? 'Returning…' : 'Return to Super Admin'}
+            </button>
+          </div>
+        ) : null}
         <main
           className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden"
           style={{ background: PM_PAGE_BG }}
