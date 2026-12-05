@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import pool from '../config/db.js';
+import { assertDepartmentBudget, commitDepartmentBudget } from './budgetService.js';
 import {
   getPreferredPoApproverEmail,
   getPreferredScmManagerEmail,
@@ -676,7 +677,36 @@ export async function actOnPoValueApproval(user, poId, { action, remarks } = {})
       };
     }
 
-    // All value levels done → SCM sign
+    // All value levels done → SCM sign. Manual POs (no PR) commit department budget here.
+    if (!po.pr_id) {
+      let departmentId = null;
+      try {
+        const ctx = po.manual_context_json
+          ? typeof po.manual_context_json === 'string'
+            ? JSON.parse(po.manual_context_json)
+            : po.manual_context_json
+          : {};
+        departmentId = Number(ctx?.prDetails?.departmentId || ctx?.departmentId) || null;
+      } catch {
+        departmentId = null;
+      }
+      if (departmentId) {
+        await commitDepartmentBudget(departmentId, Number(po.grand_total) || amount, conn);
+      }
+    } else {
+      const [prDept] = await conn.query(
+        `SELECT department_id, total_amount FROM purchase_requests WHERE id = ?`,
+        [po.pr_id]
+      );
+      if (prDept[0]?.department_id) {
+        await assertDepartmentBudget(
+          prDept[0].department_id,
+          Number(po.grand_total) || amount,
+          conn
+        );
+      }
+    }
+
     await conn.query(
       `UPDATE purchase_orders
        SET status = 'pending_approval',

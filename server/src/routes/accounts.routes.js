@@ -11,6 +11,8 @@ import {
   listGrns,
   submitGrn,
   listInvoices,
+  listOpenInvoicePos,
+  createPoInvoice,
   uploadInvoiceDocument,
   verifyInvoice,
   managerApproveInvoice,
@@ -123,6 +125,24 @@ router.get(
     }
   }
 );
+
+router.get('/invoices/open-pos', invoiceEntryAccess, async (req, res) => {
+  try {
+    const data = await listOpenInvoicePos(req.user);
+    res.json({ data });
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
+
+router.post('/invoices', invoiceEntryAccess, async (req, res) => {
+  try {
+    const data = await createPoInvoice(req.user, req.body || {});
+    res.json({ data, message: data.message || 'Invoice saved' });
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
 
 router.get('/invoices', invoiceReadAccess, async (req, res) => {
   try {

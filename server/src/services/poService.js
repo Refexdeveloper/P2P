@@ -1242,7 +1242,25 @@ export async function getPoCreateContext(user, prId) {
   );
   const quote = subRows[0] || {};
 
-  const lineItems = await lookupUnitsFromItemMaster(pr.lineItems || []);
+  const lineItemsRaw = await lookupUnitsFromItemMaster(pr.lineItems || []);
+  const orderedByKey = await getPrLineOrderedQtyByKey(prId, null);
+  const lineItems = lineItemsRaw
+    .map((li) => {
+      const key = lineMatchKey(li);
+      const prQuantity = Number(li.quantity) || 0;
+      const orderedQty = key ? Number(orderedByKey.get(key) || 0) : 0;
+      const remainingQty = Math.max(0, Math.round((prQuantity - orderedQty) * 1000) / 1000);
+      return {
+        ...li,
+        prQuantity,
+        orderedQty,
+        remainingQty,
+        // Default qty for a new / next PO is only what is still open on the PR.
+        quantity: remainingQty,
+        unitCost: li.unitCost,
+      };
+    })
+    .filter((li) => Number(li.remainingQty) > 0.0001);
 
   // Any SCM Buyer / Manager / Super Admin can open a draft after send-back.
   // Requester may open draft on their own PR only.
@@ -1285,6 +1303,7 @@ export async function getPoCreateContext(user, prId) {
       quotedPrice: Number(quote.quoted_price) || pr.totalAmount,
     },
     draftPoId: Number(draftRows[0]?.id || 0) || null,
+    hasOpenPrQty: lineItems.length > 0,
   };
 }
 
@@ -1892,6 +1911,26 @@ function lineMatchKey(item = {}) {
   return name || desc || '';
 }
 
+/** Sum ordered qty on active POs for a PR, keyed like lineMatchKey (optionally exclude one PO). */
+async function getPrLineOrderedQtyByKey(prId, excludePoId = null) {
+  const [rows] = await pool.query(
+    `SELECT pli.item_name, pli.description, pli.quantity
+     FROM po_line_items pli
+     JOIN purchase_orders po ON po.id = pli.po_id
+     WHERE po.pr_id = ?
+       AND po.status NOT IN ('cancelled', 'rejected')
+       ${excludePoId ? 'AND po.id <> ?' : ''}`,
+    excludePoId ? [prId, excludePoId] : [prId]
+  );
+  const used = new Map();
+  for (const r of rows || []) {
+    const key = lineMatchKey(r);
+    if (!key) continue;
+    used.set(key, (used.get(key) || 0) + (Number(r.quantity) || 0));
+  }
+  return used;
+}
+
 /**
  * Ensure sum of PO line qtys across active POs for this PR does not exceed PR line qty.
  * Match by item name / description (case-insensitive).
@@ -1908,22 +1947,7 @@ async function assertPrLineQtyNotExceeded(prId, incomingLineItems = [], excludeP
   }
   if (!prQtyByKey.size) return;
 
-  const [rows] = await pool.query(
-    `SELECT pli.item_name, pli.description, pli.quantity, po.id AS po_id
-     FROM po_line_items pli
-     JOIN purchase_orders po ON po.id = pli.po_id
-     WHERE po.pr_id = ?
-       AND po.status NOT IN ('cancelled', 'rejected')
-       ${excludePoId ? 'AND po.id <> ?' : ''}`,
-    excludePoId ? [prId, excludePoId] : [prId]
-  );
-
-  const used = new Map();
-  for (const r of rows || []) {
-    const key = lineMatchKey(r);
-    if (!key || !prQtyByKey.has(key)) continue;
-    used.set(key, (used.get(key) || 0) + (Number(r.quantity) || 0));
-  }
+  const used = await getPrLineOrderedQtyByKey(prId, excludePoId);
   for (const item of incomingLineItems || []) {
     const key = lineMatchKey(item);
     if (!key || !prQtyByKey.has(key)) continue;
@@ -2688,6 +2712,9 @@ async function resolveDraftSaveContent({ prId, existing, body }) {
 }
 
 async function persistDraftLineItems(conn, poId, lineItems) {
+  const [poRows] = await conn.query(`SELECT pr_id FROM purchase_orders WHERE id = ?`, [poId]);
+  const prId = Number(poRows[0]?.pr_id) || 0;
+  if (prId) await assertPrLineQtyNotExceeded(prId, lineItems, poId);
   await conn.query(`DELETE FROM po_line_items WHERE po_id = ?`, [poId]);
   for (const item of lineItems) {
     const total = lineItemTotal(item.quantity, item.unitPrice);
@@ -5021,6 +5048,9 @@ export async function updatePurchaseOrder(user, poId, body) {
       ]
     );
 
+    if (existing.pr_id) {
+      await assertPrLineQtyNotExceeded(existing.pr_id, lineItems, poId);
+    }
     await conn.query(`DELETE FROM po_line_items WHERE po_id = ?`, [poId]);
     for (const item of lineItems) {
       const total = lineItemTotal(item.quantity, item.unitPrice);

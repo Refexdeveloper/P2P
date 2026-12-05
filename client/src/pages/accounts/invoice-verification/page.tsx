@@ -94,6 +94,24 @@ export default function InvoiceVerificationPage() {
     invoiceDate: new Date().toISOString().slice(0, 10),
     dueDate: '',
     remarks: '',
+    amount: '',
+    file: null as File | null,
+  });
+  const [openPos, setOpenPos] = useState<
+    Array<{
+      poId: number;
+      poNumber: string;
+      vendorName: string;
+      poGrandTotal: number;
+      invoicedAmount: number;
+      remainingAmount: number;
+    }>
+  >([]);
+  const [newInvoice, setNewInvoice] = useState({
+    poId: '',
+    invoiceNumber: '',
+    invoiceDate: new Date().toISOString().slice(0, 10),
+    amount: '',
     file: null as File | null,
   });
   const [uploading, setUploading] = useState(false);
@@ -106,8 +124,12 @@ export default function InvoiceVerificationPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await accountsApi.listInvoices();
+      const [res, openRes] = await Promise.all([
+        accountsApi.listInvoices(),
+        accountsApi.listOpenInvoicePos().catch(() => ({ data: [] })),
+      ]);
       setInvoices(((res.data as Record<string, unknown>[]) || []).map(mapApiInvoice));
+      setOpenPos(openRes.data || []);
     } catch (err) {
       setInvoices([]);
       showToast(err instanceof Error ? err.message : 'Failed to load invoices');
@@ -150,6 +172,7 @@ export default function InvoiceVerificationPage() {
         invoiceDate: invoice.invoiceDate || new Date().toISOString().slice(0, 10),
         dueDate: invoice.dueDate || '',
         remarks: '',
+        amount: '',
         file: null,
       });
       setUploadModal(invoice);
@@ -196,10 +219,46 @@ export default function InvoiceVerificationPage() {
     }
   };
 
+  const handleCreateInvoice = async () => {
+    const amount = Number(newInvoice.amount);
+    if (!newInvoice.poId || !newInvoice.invoiceNumber.trim() || !(amount > 0) || !newInvoice.file) {
+      showToast('PO, invoice number, amount, and file are required');
+      return;
+    }
+    setUploading(true);
+    try {
+      const fileData = await fileToBase64(newInvoice.file);
+      const res = await accountsApi.createInvoice({
+        poId: Number(newInvoice.poId),
+        invoiceNumber: newInvoice.invoiceNumber.trim(),
+        invoiceDate: newInvoice.invoiceDate,
+        invoiceGrandTotal: amount,
+        invoiceSubtotal: amount,
+        invoiceTax: 0,
+        fileName: newInvoice.file.name,
+        fileData,
+      });
+      setNewInvoice({
+        poId: '',
+        invoiceNumber: '',
+        invoiceDate: new Date().toISOString().slice(0, 10),
+        amount: '',
+        file: null,
+      });
+      showToast(res.message || 'Invoice saved');
+      await load();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not save invoice');
+    } finally {
+      setUploading(false);
+    }
+  };
+
   const handleUploadSubmit = async () => {
     if (!uploadModal?.id) return;
-    if (!uploadForm.invoiceNumber.trim() || !uploadForm.file) {
-      showToast('Invoice number and file are required');
+    const amount = Number(uploadForm.amount);
+    if (!uploadForm.invoiceNumber.trim() || !uploadForm.file || !(amount > 0)) {
+      showToast('Invoice number, amount, and file are required');
       return;
     }
     setUploading(true);
@@ -212,9 +271,9 @@ export default function InvoiceVerificationPage() {
         remarks: uploadForm.remarks,
         fileName: uploadForm.file.name,
         fileData,
-        invoiceGrandTotal: uploadModal.poGrandTotal,
-        invoiceSubtotal: uploadModal.invoiceSubtotal || uploadModal.poGrandTotal,
-        invoiceTax: uploadModal.invoiceGST,
+        invoiceGrandTotal: amount,
+        invoiceSubtotal: amount,
+        invoiceTax: 0,
       });
       setUploadModal(null);
       showToast('Invoice uploaded — original PO/GRN shown for verification');
@@ -252,6 +311,60 @@ export default function InvoiceVerificationPage() {
             Refresh
           </button>
         </header>
+
+        <div className="rounded-2xl border border-white/80 bg-white p-4 shadow-lg shadow-slate-200/40">
+          <h2 className="text-sm font-semibold text-slate-800">Add invoice</h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Invoice amount unlocks with GRN progress. Example: PO ₹100 with GRN ₹50 → invoice up to ₹50 until GRN is complete.
+          </p>
+          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+            <select
+              value={newInvoice.poId}
+              onChange={(e) => setNewInvoice((f) => ({ ...f, poId: e.target.value }))}
+              className="h-10 rounded-lg border border-slate-200 px-2 text-sm"
+            >
+              <option value="">Select PO</option>
+              {openPos.map((po) => (
+                <option key={po.poId} value={po.poId}>
+                  {po.poNumber} · unlocked ₹{po.remainingAmount.toLocaleString('en-IN')} / PO ₹
+                  {po.poGrandTotal.toLocaleString('en-IN')}
+                </option>
+              ))}
+            </select>
+            <input
+              value={newInvoice.invoiceNumber}
+              onChange={(e) => setNewInvoice((f) => ({ ...f, invoiceNumber: e.target.value }))}
+              placeholder="Invoice number"
+              className="h-10 rounded-lg border border-slate-200 px-3 text-sm"
+            />
+            <input
+              type="number"
+              min={0}
+              step="0.01"
+              value={newInvoice.amount}
+              onChange={(e) => setNewInvoice((f) => ({ ...f, amount: e.target.value }))}
+              placeholder="Amount (₹)"
+              className="h-10 rounded-lg border border-slate-200 px-3 text-sm"
+            />
+            <input
+              type="file"
+              accept=".pdf,image/*"
+              onChange={(e) => setNewInvoice((f) => ({ ...f, file: e.target.files?.[0] || null }))}
+              className="h-10 text-sm"
+            />
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={() => void handleCreateInvoice()}
+              className="h-10 rounded-lg bg-[#1E88E5] text-sm font-semibold text-white disabled:opacity-60"
+            >
+              {uploading ? 'Saving…' : 'Save invoice'}
+            </button>
+          </div>
+          {openPos.length === 0 ? (
+            <p className="mt-2 text-xs text-slate-500">No PO has an open amount right now.</p>
+          ) : null}
+        </div>
 
         <InvoiceStatsCards invoices={invoices} filter={statusFilter} onFilter={setStatusFilter} />
 
@@ -375,6 +488,18 @@ export default function InvoiceVerificationPage() {
                   />
                 </label>
               </div>
+              <label className="block text-sm font-medium text-gray-700">
+                Invoice amount (₹) *
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={uploadForm.amount}
+                  onChange={(e) => setUploadForm((f) => ({ ...f, amount: e.target.value }))}
+                  className="mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 text-sm"
+                  placeholder={`Up to ${uploadModal.poGrandTotal}`}
+                />
+              </label>
               <label className="block text-sm font-medium text-gray-700">
                 Invoice file (PDF/image) *
                 <input

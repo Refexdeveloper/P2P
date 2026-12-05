@@ -678,11 +678,13 @@ export default function GRNPage() {
           vendorAcceptanceStatus: String(row.vendorAcceptanceStatus || 'accepted'),
           vendorAcceptedAt: row.vendorAcceptedAt ? String(row.vendorAcceptedAt) : null,
           vendorAcceptanceRemarks: String(row.remarks || ''),
-          lineItems: ((row.lineItems as Array<Record<string, unknown>>) || []).map((li) => ({
+          lineItems: ((row.lineItems as Array<Record<string, unknown>>) || [])
+            .filter((li) => Number(li.pendingQty ?? li.orderedQty) > 0)
+            .map((li) => ({
             id: li.id as string | number,
             itemName: String(li.description || ''),
             description: String(li.description || ''),
-            quantity: Number(li.orderedQty) || 0,
+            quantity: Number(li.pendingQty ?? li.orderedQty) || 0,
             unitPrice: Number(li.unitPrice) || 0,
             total: Number(li.total) || 0,
           })),

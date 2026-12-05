@@ -401,6 +401,12 @@ export default function TrackPoExpandedRow({ row, colSpan = 10, standalone = fal
   const [history, setHistory] = useState<ApprovalHistoryEntry[]>([]);
   const [grn, setGrn] = useState<FulfillmentGrn | null>(null);
   const [invoice, setInvoice] = useState<FulfillmentInvoice | null>(null);
+  const [grnList, setGrnList] = useState<
+    Array<{ id: number; grnNumber?: string; status?: string; receivedValue?: number; receivedDate?: string }>
+  >([]);
+  const [invoiceList, setInvoiceList] = useState<
+    Array<{ id: number; invoiceNumber?: string; status?: string; invoiceGrandTotal?: number; invoiceDate?: string }>
+  >([]);
   const [filePreview, setFilePreview] = useState<FilePreview | null>(null);
   const [fileError, setFileError] = useState('');
   const [openingKey, setOpeningKey] = useState('');
@@ -438,6 +444,8 @@ export default function TrackPoExpandedRow({ row, colSpan = 10, standalone = fal
         setComparison(null);
         setGrn(null);
         setInvoice(null);
+        setGrnList([]);
+        setInvoiceList([]);
         // Comparison and GRN / invoice fill in when they arrive — the details panel never waits for them
         const cmpReq = row.prId
           ? rfqApi.getComparison(row.prId)
@@ -454,9 +462,18 @@ export default function TrackPoExpandedRow({ row, colSpan = 10, standalone = fal
             .fulfillment(row.poId)
             .then((res) => {
               if (cancelled) return;
-              const data = (res as { data: { grn?: unknown; invoice?: unknown } }).data;
+              const data = (res as {
+                data: {
+                  grn?: unknown;
+                  invoice?: unknown;
+                  grns?: unknown[];
+                  invoices?: unknown[];
+                };
+              }).data;
               setGrn((data?.grn as FulfillmentGrn | null) || null);
               setInvoice((data?.invoice as FulfillmentInvoice | null) || null);
+              setGrnList((data?.grns as typeof grnList) || []);
+              setInvoiceList((data?.invoices as typeof invoiceList) || []);
             })
             .catch(() => undefined);
         }
@@ -1095,6 +1112,19 @@ export default function TrackPoExpandedRow({ row, colSpan = 10, standalone = fal
 
             {!loading && !error && tab === 'grn' && grn && (
               <div className="space-y-4">
+                {grnList.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {grnList.map((item) => (
+                      <span
+                        key={item.id}
+                        className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-700"
+                      >
+                        {item.grnNumber || `GRN ${item.id}`} · {item.status || '—'} ·{' '}
+                        {formatCurrency(Number(item.receivedValue || 0))}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <FieldCard label="GRN Number" value={grn.grnNumber} />
                   <FieldCard label="Status" value={grn.status} />
@@ -1177,6 +1207,19 @@ export default function TrackPoExpandedRow({ row, colSpan = 10, standalone = fal
 
             {!loading && !error && tab === 'invoice' && invoice && (
               <div className="space-y-4">
+                {invoiceList.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {invoiceList.map((item) => (
+                      <span
+                        key={item.id}
+                        className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-700"
+                      >
+                        {item.invoiceNumber || `Invoice ${item.id}`} · {item.status || '—'} ·{' '}
+                        {formatCurrency(Number(item.invoiceGrandTotal || 0))}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <FieldCard label="Invoice number" value={invoice.invoiceNumber} />
                   <FieldCard label="Status" value={invoice.status} />

@@ -2264,7 +2264,10 @@ export default function CreatePOPage() {
         lineItems: prData.lineItems.map((li) => ({
           id: li.id,
           description: li.description,
-          quantity: li.quantity,
+          quantity: Number((li as { remainingQty?: number }).remainingQty ?? li.quantity) || 0,
+          prQuantity: Number((li as { prQuantity?: number }).prQuantity ?? li.quantity) || 0,
+          orderedQty: Number((li as { orderedQty?: number }).orderedQty) || 0,
+          remainingQty: Number((li as { remainingQty?: number }).remainingQty ?? li.quantity) || 0,
           unitPrice: li.unitCost,
           category: li.category,
           unit: li.unit || li.uom || 'Nos',
@@ -3405,16 +3408,22 @@ export default function CreatePOPage() {
     if (!pr.lineItems?.length) return;
     if (prLineItemsHydratedRef.current || userEditedDraftRef.current) return;
     prLineItemsHydratedRef.current = true;
-    const mapped = pr.lineItems.map((item) => ({
-      id: item.id,
-      itemName: plainTextFromHtml(item.description || ''),
-      description: item.description || '',
-      quantity: item.quantity,
-      unitPrice: item.unitPrice,
-      taxPercentage: 18,
-      total: calcLineTotal(item.quantity, item.unitPrice),
-      unit: item.unit || 'Nos',
-    }));
+    const mapped = pr.lineItems
+      .map((item) => {
+        const qty =
+          Number((item as { remainingQty?: number }).remainingQty ?? item.quantity) || 0;
+        return {
+          id: item.id,
+          itemName: plainTextFromHtml(item.description || ''),
+          description: item.description || '',
+          quantity: qty,
+          unitPrice: item.unitPrice,
+          taxPercentage: 18,
+          total: calcLineTotal(qty, item.unitPrice),
+          unit: item.unit || 'Nos',
+        };
+      })
+      .filter((item) => item.quantity > 0);
     lineItemsDraftRef.current = mapped;
     setLineItems(mapped);
   }, [pr, isEditMode, fromCsvParam, refPoParam, applyCsvImportPayload]);

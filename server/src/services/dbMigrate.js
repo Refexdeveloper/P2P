@@ -600,6 +600,21 @@ const MIGRATIONS = [
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_pr_matrix_active (is_active, priority)
   )`,
+  // RMC: Invoice approval matrix scaffold — keep simple Accounts → Manager flow until rows are uploaded
+  `CREATE TABLE IF NOT EXISTS invoice_value_approval_matrix (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(200) NOT NULL DEFAULT 'Invoice rule',
+    priority INT NOT NULL DEFAULT 100,
+    amount_min DECIMAL(15, 2) NOT NULL DEFAULT 0,
+    amount_max DECIMAL(15, 2) NULL,
+    level_no TINYINT NOT NULL DEFAULT 1,
+    approver_emails JSON NULL,
+    approver_roles JSON NULL,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_inv_val_matrix_active (is_active, priority, level_no)
+  )`,
   `ALTER TABLE purchase_requests ADD COLUMN po_release_category VARCHAR(64) NULL`,
   `ALTER TABLE purchase_requests ADD COLUMN approval_mode ENUM('matrix', 'manual') NOT NULL DEFAULT 'manual'`,
   `ALTER TABLE purchase_requests ADD COLUMN tm_pump_conversion TINYINT(1) NOT NULL DEFAULT 0`,

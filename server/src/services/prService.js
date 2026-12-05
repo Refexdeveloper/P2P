@@ -1,4 +1,5 @@
 import pool from '../config/db.js';
+import { assertDepartmentBudget, commitDepartmentBudget } from './budgetService.js';
 import {
   queuePrRaisedNotification,
   queuePrApprovalPendingNotification,
@@ -2819,6 +2820,23 @@ export async function processApproval(user, prId, action, remarks, options = {})
       return updatedPr;
     } else {
       throw new Error('Invalid action');
+    }
+
+    if (action === 'approve') {
+      const budgetAmount = Number(pr.total_amount) || 0;
+      const lockingBudget =
+        newStatus === PR_STATUS.APPROVED || newStatus === PR_STATUS.AWAITING_INVOICE;
+      const alreadyLocked = [
+        PR_STATUS.APPROVED,
+        PR_STATUS.AWAITING_INVOICE,
+        PR_STATUS.PENDING_SCM_PO,
+        PR_STATUS.PENDING_BUSINESS_APPROVAL,
+      ].includes(pr.status);
+      if (lockingBudget && !alreadyLocked) {
+        await commitDepartmentBudget(pr.department_id, budgetAmount, conn);
+      } else {
+        await assertDepartmentBudget(pr.department_id, budgetAmount, conn);
+      }
     }
 
     await conn.query(

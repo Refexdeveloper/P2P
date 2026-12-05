@@ -168,6 +168,138 @@ async function loadPoBundle(poId) {
   return { po: poRows[0], lineItems };
 }
 
+function roundQty(n) {
+  return Math.round((Number(n) || 0) * 1000) / 1000;
+}
+
+function roundMoney(n) {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
+
+/** Statuses where more goods can still be receipted against open quantity. */
+const GRN_RECEIPT_STATUSES = new Set([
+  'awaiting_grn',
+  'grn_completed',
+  'invoice_entry',
+  'pending_accounts_approval',
+  'approved_for_payment',
+]);
+
+/** Statuses where more invoices can be added until the PO amount is fully billed. */
+const INVOICE_OPEN_STATUSES = new Set([
+  'awaiting_grn',
+  'grn_completed',
+  'invoice_entry',
+  'pending_accounts_approval',
+  'approved_for_payment',
+]);
+
+async function receivedQtyByPoLine(poId, db = pool) {
+  const [rows] = await db.query(
+    `SELECT gli.po_line_item_id, COALESCE(SUM(gli.received_qty), 0) AS received
+     FROM grn_line_items gli
+     JOIN grn_headers g ON g.id = gli.grn_id
+     WHERE g.po_id = ? AND g.status <> 'rejected' AND gli.po_line_item_id IS NOT NULL
+     GROUP BY gli.po_line_item_id`,
+    [poId]
+  );
+  const map = new Map();
+  for (const row of rows) map.set(Number(row.po_line_item_id), roundQty(row.received));
+  return map;
+}
+
+async function billedInvoiceTotal(poId, excludeInvoiceId = null, db = pool) {
+  const params = [poId];
+  let extra = '';
+  if (excludeInvoiceId) {
+    extra = ' AND id <> ?';
+    params.push(excludeInvoiceId);
+  }
+  const [rows] = await db.query(
+    `SELECT COALESCE(SUM(invoice_grand_total), 0) AS billed
+     FROM invoices
+     WHERE po_id = ?
+       AND status NOT IN ('rejected', 'awaiting_upload')${extra}`,
+    params
+  );
+  return roundMoney(rows[0]?.billed);
+}
+
+/**
+ * Invoiceable amount tracks GRN progress: partial receipts unlock proportional PO grand total;
+ * only when every line qty is fully received (or WO) can the full PO amount be invoiced.
+ */
+async function invoiceBillableCap(poId, po, db = pool) {
+  const poTotal = roundMoney(po.grand_total ?? po.po_grand_total);
+  if (String(po.purchase_type || '') === 'work_order') return poTotal;
+  const [lines] = await db.query(
+    `SELECT id, quantity, unit_price FROM po_line_items WHERE po_id = ?`,
+    [poId]
+  );
+  if (!lines.length) return 0;
+  const receivedMap = await receivedQtyByPoLine(poId, db);
+  let orderedVal = 0;
+  let receivedVal = 0;
+  let qtyOpen = false;
+  for (const li of lines) {
+    const ordered = roundQty(li.quantity);
+    const price = Number(li.unit_price) || 0;
+    const got = Math.min(ordered, receivedMap.get(Number(li.id)) || 0);
+    if (ordered - got > 0.0001) qtyOpen = true;
+    orderedVal += ordered * price;
+    receivedVal += got * price;
+  }
+  if (!qtyOpen) return poTotal;
+  if (orderedVal <= 0) return 0;
+  if (receivedVal <= 0) return 0;
+  return roundMoney(Math.min(poTotal, poTotal * (receivedVal / orderedVal)));
+}
+
+async function paidAgainstInvoice(invoiceId, db = pool) {
+  const [rows] = await db.query(
+    `SELECT COALESCE(SUM(amount_paid), 0) AS paid FROM payments WHERE invoice_id = ?`,
+    [invoiceId]
+  );
+  return roundMoney(rows[0]?.paid);
+}
+
+/** Drop legacy no-file shells so they never block multi-invoice or clutter the list. */
+async function purgePlaceholderInvoices(poId, db = pool) {
+  await db.query(
+    `DELETE FROM invoices
+     WHERE po_id = ?
+       AND status = 'awaiting_upload'
+       AND (invoice_file_path IS NULL OR invoice_file_path = '')`,
+    [poId]
+  );
+}
+
+function assertInvoiceWithinCap(billableCap, billed, incoming, { poTotal = null, receivedHint = null } = {}) {
+  const amount = roundMoney(incoming);
+  if (!(amount > 0)) throw new Error('Invoice amount must be greater than 0');
+  const cap = roundMoney(billableCap);
+  const used = roundMoney(billed);
+  const remaining = roundMoney(cap - used);
+  if (amount - remaining > 0.5) {
+    const poPart =
+      poTotal != null
+        ? ` PO ₹${roundMoney(poTotal).toFixed(2)}.`
+        : '';
+    const grnPart =
+      receivedHint != null
+        ? ` Goods received so far unlock ₹${roundMoney(receivedHint).toFixed(2)}.`
+        : '';
+    throw new Error(
+      `Invoice ₹${amount.toFixed(2)} exceeds the open invoiceable amount ₹${Math.max(0, remaining).toFixed(2)} (unlocked ₹${cap.toFixed(2)}, already invoiced ₹${used.toFixed(2)}).${grnPart}${poPart} Raise more GRN to unlock the rest.`
+    );
+  }
+  return { amount, remaining: roundMoney(remaining - amount), cap, used };
+}
+
+function assertInvoiceWithinPo(poTotal, billed, incoming) {
+  return assertInvoiceWithinCap(poTotal, billed, incoming, { poTotal });
+}
+
 async function loadInvoiceRelatedFiles(prId) {
   const id = Number(prId) || 0;
   if (!id) return { prAttachments: [], quotationFiles: [] };
@@ -243,11 +375,14 @@ async function loadInvoiceRelatedFiles(prId) {
   return { prAttachments, quotationFiles };
 }
 
-function mapInvoiceRow(row, lineItems = [], payment = null, relatedFiles = null) {
+function mapInvoiceRow(row, lineItems = [], payment = null, relatedFiles = null, paymentMeta = null) {
   const history = parseHistory(row.approval_history);
   const isSass = isSassPurchaseType(row.purchase_type);
-  const poMatch = Number(row.invoice_grand_total) > 0
-    ? Math.abs(Number(row.invoice_grand_total) - Number(row.po_grand_total)) < 1
+  const invoiceGrand = Number(row.invoice_grand_total) || Number(row.po_grand_total) || 0;
+  const totalPaid = roundMoney(paymentMeta?.totalPaid ?? (payment ? Number(payment.amount_paid) || 0 : 0));
+  const amountDue = roundMoney(Math.max(0, invoiceGrand - totalPaid));
+  const poMatch = invoiceGrand > 0
+    ? Math.abs(invoiceGrand - Number(row.po_grand_total)) < 1
     : true;
   const grnMatch = isSass
     ? true
@@ -256,6 +391,14 @@ function mapInvoiceRow(row, lineItems = [], payment = null, relatedFiles = null)
       : true;
   const prAttachments = relatedFiles?.prAttachments || [];
   const quotationFiles = relatedFiles?.quotationFiles || [];
+  const paymentStatus =
+    row.status === 'paid' || amountDue <= 0.5
+      ? 'Paid'
+      : row.status === 'approved_for_payment'
+        ? totalPaid > 0
+          ? 'Pending Payment'
+          : 'Pending Payment'
+        : undefined;
 
   return {
     id: row.id,
@@ -286,9 +429,12 @@ function mapInvoiceRow(row, lineItems = [], payment = null, relatedFiles = null)
     lineItems,
     invoiceSubtotal: Number(row.invoice_subtotal) || 0,
     invoiceGST: Number(row.invoice_tax) || 0,
-    invoiceGrandTotal: Number(row.invoice_grand_total) || Number(row.po_grand_total) || 0,
+    invoiceGrandTotal: invoiceGrand,
     poGrandTotal: Number(row.po_grand_total) || 0,
     grnReceivedValue: Number(row.grn_received_value) || 0,
+    totalPaid,
+    amountDue,
+    payments: paymentMeta?.payments || [],
     matchStatus: {
       poMatch,
       grnMatch,
@@ -308,12 +454,7 @@ function mapInvoiceRow(row, lineItems = [], payment = null, relatedFiles = null)
     isSass,
     prAttachments,
     quotationFiles,
-    paymentStatus:
-      row.status === 'paid'
-        ? 'Paid'
-        : row.status === 'approved_for_payment'
-          ? 'Pending Payment'
-          : undefined,
+    paymentStatus,
     paymentDetails: payment
       ? {
           paymentDate: payment.payment_date ? formatDate(payment.payment_date) : '',
@@ -344,10 +485,8 @@ export async function listPendingGrnPos(user = null) {
      LEFT JOIN purchase_requests pr ON pr.id = po.pr_id
      LEFT JOIN departments d ON d.id = pr.department_id
      LEFT JOIN users u ON u.id = pr.requester_id
-     LEFT JOIN grn_headers g ON g.po_id = po.id
      WHERE po.purchase_type = 'purchase_order'
-       AND po.status = 'awaiting_grn'
-       AND g.id IS NULL`;
+       AND po.status IN ('awaiting_grn', 'grn_completed', 'invoice_entry', 'pending_accounts_approval', 'approved_for_payment')`;
 
   if (user?.role === 'Requester') {
     sql += ` AND pr.requester_id = ?`;
@@ -365,6 +504,25 @@ export async function listPendingGrnPos(user = null) {
        FROM po_line_items WHERE po_id = ? ORDER BY id ASC`,
       [row.id]
     );
+    const receivedMap = await receivedQtyByPoLine(row.id);
+    const mappedLines = lineItems.map((li, idx) => {
+      const qty = roundQty(li.quantity);
+      const already = receivedMap.get(Number(li.id)) || 0;
+      const pendingQty = roundQty(Math.max(0, qty - already));
+      const unitPrice = Number(li.unit_price) || 0;
+      return {
+        id: String(li.id || idx + 1),
+        poLineItemId: li.id,
+        description: String(li.item_name || li.description || `Item ${idx + 1}`),
+        orderedQty: qty,
+        receivedQty: already,
+        pendingQty,
+        unitPrice,
+        total: Number(li.total) || qty * unitPrice,
+        condition: 'Pending Inspection',
+      };
+    });
+    if (!mappedLines.some((li) => li.pendingQty > 0.0001)) continue;
     result.push({
       poId: row.id,
       poNumber: row.po_number,
@@ -386,21 +544,7 @@ export async function listPendingGrnPos(user = null) {
       remarks: row.vendor_acceptance_remarks || '',
       status: 'Pending Receipt',
       awaitingEntry: true,
-      lineItems: lineItems.map((li, idx) => {
-        const qty = Number(li.quantity) || 0;
-        const unitPrice = Number(li.unit_price) || 0;
-        return {
-          id: String(li.id || idx + 1),
-          poLineItemId: li.id,
-          description: String(li.item_name || li.description || `Item ${idx + 1}`),
-          orderedQty: qty,
-          receivedQty: 0,
-          pendingQty: qty,
-          unitPrice,
-          total: Number(li.total) || qty * unitPrice,
-          condition: 'Pending Inspection',
-        };
-      }),
+      lineItems: mappedLines,
     });
   }
   return result;
@@ -506,7 +650,7 @@ export async function listGrns(user = null) {
 }
 
 /**
- * Submit GRN → create invoice base entry → update PO status to invoice_entry
+ * Record one goods receipt. A PO stays open for more GRNs until every line's received qty matches the ordered qty.
  */
 export async function submitGrn(user, body) {
   const poId = Number(body.poId);
@@ -516,35 +660,70 @@ export async function submitGrn(user, body) {
   if (po.purchase_type === 'work_order') {
     throw new Error('GRN applies to Purchase Orders only — Work Orders skip GRN');
   }
-  if (po.status !== 'awaiting_grn') {
-    throw new Error('PO is not awaiting GRN');
+  if (!GRN_RECEIPT_STATUSES.has(String(po.status || ''))) {
+    throw new Error('PO is not open for GRN');
   }
-
-  const [existing] = await pool.query(`SELECT id FROM grn_headers WHERE po_id = ? LIMIT 1`, [poId]);
-  if (existing.length) throw new Error('GRN already exists for this PO');
 
   const items = Array.isArray(body.lineItems) ? body.lineItems : [];
   if (!items.length) throw new Error('At least one line item is required');
 
+  const poLineById = new Map(lineItems.map((li) => [Number(li.id), li]));
+  const alreadyReceived = await receivedQtyByPoLine(poId);
   let receivedValue = 0;
-  let totalOrdered = 0;
   let totalReceived = 0;
+  const byLine = new Map();
   for (const item of items) {
-    const ordered = Number(item.orderedQty) || 0;
-    const received = Number(item.receivedQty) || 0;
-    const unitPrice = Number(item.unitPrice) || 0;
-    totalOrdered += ordered;
-    totalReceived += received;
-    receivedValue += received * unitPrice;
+    const poLineId = Number(item.poLineItemId || item.id) || 0;
+    const poLine = poLineById.get(poLineId);
+    if (!poLine) throw new Error('GRN line does not match a PO line');
+    const ordered = roundQty(poLine.quantity);
+    const already = alreadyReceived.get(poLineId) || 0;
+    const openQty = roundQty(Math.max(0, ordered - already));
+    const received = roundQty(item.receivedQty);
+    if (received < 0) throw new Error('Received qty cannot be negative');
+    const prev = byLine.get(poLineId);
+    const nextReceived = roundQty((prev?.received || 0) + received);
+    if (nextReceived - openQty > 0.0001) {
+      const label = String(poLine.item_name || poLine.description || 'line').slice(0, 80);
+      throw new Error(
+        `Received qty for "${label}" exceeds open qty (${nextReceived} > ${openQty}). Already received ${already} of ${ordered}.`
+      );
+    }
+    const unitPrice = Number(poLine.unit_price) || Number(item.unitPrice) || 0;
+    if (prev) {
+      prev.received = nextReceived;
+      if (Array.isArray(item.attachments) && item.attachments.length) {
+        prev.attachments = [...(prev.attachments || []), ...item.attachments];
+      }
+    } else {
+      byLine.set(poLineId, {
+        poLineId,
+        description: String(poLine.item_name || poLine.description || item.description || 'Item'),
+        ordered,
+        received,
+        unitPrice,
+        condition: item.condition || 'Good',
+        attachments: item.attachments,
+      });
+    }
   }
-  receivedValue = Math.round(receivedValue * 100) / 100;
+  const normalized = [...byLine.values()];
+  for (const item of normalized) {
+    totalReceived += item.received;
+    receivedValue += item.received * item.unitPrice;
+  }
+  if (totalReceived <= 0) throw new Error('Enter a received quantity on at least one line');
+  receivedValue = roundMoney(receivedValue);
 
-  const grnStatus =
-    totalReceived <= 0
-      ? 'draft'
-      : totalReceived >= totalOrdered
-        ? 'fully_received'
-        : 'partially_received';
+  let stillOpen = false;
+  for (const li of lineItems) {
+    const ordered = roundQty(li.quantity);
+    const already = alreadyReceived.get(Number(li.id)) || 0;
+    const thisReceipt = normalized.find((n) => n.poLineId === Number(li.id));
+    const next = roundQty(already + (thisReceipt?.received || 0));
+    if (ordered - next > 0.0001) stillOpen = true;
+  }
+  const grnStatus = stillOpen ? 'partially_received' : 'fully_received';
 
   const grnNumber = body.grnNumber?.trim() || (await nextDocNumber('GRN', 'grn_headers', 'grn_number'));
   const receiptDate = body.receivedDate || new Date().toISOString().slice(0, 10);
@@ -575,70 +754,53 @@ export async function submitGrn(user, body) {
     );
     const grnId = grnResult.insertId;
 
-    for (const item of items) {
-      const ordered = Number(item.orderedQty) || 0;
-      const received = Number(item.receivedQty) || 0;
-      const unitPrice = Number(item.unitPrice) || 0;
+    for (const item of normalized) {
+      if (item.received <= 0) continue;
       const [lineResult] = await conn.query(
         `INSERT INTO grn_line_items
          (grn_id, po_line_item_id, description, ordered_qty, received_qty, unit_price, line_total, condition_label)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           grnId,
-          item.poLineItemId || item.id || null,
-          String(item.description || '').trim() || 'Item',
-          ordered,
-          received,
-          unitPrice,
-          Math.round(received * unitPrice * 100) / 100,
+          item.poLineId,
+          item.description,
+          item.ordered,
+          item.received,
+          item.unitPrice,
+          roundMoney(item.received * item.unitPrice),
           item.condition || 'Good',
         ]
       );
       await saveGrnLineAttachments(conn, lineResult.insertId, item.attachments);
     }
 
-    const history = [
-      {
-        action: 'Invoice base created from GRN',
-        performedBy: user.name,
-        role: user.grantedFromRole || user.role,
-        date: formatDateTime(new Date()),
-        notes: `GRN ${grnNumber} submitted — awaiting invoice upload`,
-      },
-    ];
-
-    const [invResult] = await conn.query(
-      `INSERT INTO invoices
-       (invoice_number, po_id, grn_id, pr_id, status, vendor_name,
-        invoice_subtotal, invoice_tax, invoice_grand_total, po_grand_total, grn_received_value,
-        approval_history, created_by)
-       VALUES (?, ?, ?, ?, 'awaiting_upload', ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        null,
-        poId,
-        grnId,
-        po.pr_id || null,
-        po.vendor_name,
-        Number(po.subtotal) || 0,
-        Number(po.tax_amount) || 0,
-        Number(po.grand_total) || 0,
-        Number(po.grand_total) || 0,
-        receivedValue,
-        JSON.stringify(history),
-        user.id,
-      ]
-    );
-
-    await conn.query(
-      `UPDATE purchase_orders SET status = 'invoice_entry', updated_at = NOW() WHERE id = ?`,
-      [poId]
-    );
+    const earlyReceipt = po.status === 'awaiting_grn' || po.status === 'grn_completed';
+    let poStatus = po.status;
+    if (!stillOpen && earlyReceipt) {
+      poStatus = 'invoice_entry';
+      await conn.query(
+        `UPDATE purchase_orders SET status = 'invoice_entry', updated_at = NOW() WHERE id = ?`,
+        [poId]
+      );
+    } else if (stillOpen && po.status === 'grn_completed') {
+      poStatus = 'awaiting_grn';
+      await conn.query(
+        `UPDATE purchase_orders SET status = 'awaiting_grn', updated_at = NOW() WHERE id = ?`,
+        [poId]
+      );
+    }
 
     if (po.pr_id) {
       await conn.query(
         `INSERT INTO pr_approvals (pr_id, stage, approver_id, action, remarks)
          VALUES (?, 'GRN_SUBMITTED', ?, 'verified', ?)`,
-        [po.pr_id, user.id, `GRN ${grnNumber} submitted — invoice base #${invResult.insertId} created`]
+        [
+          po.pr_id,
+          user.id,
+          stillOpen
+            ? `GRN ${grnNumber} partial receipt — open quantity remains`
+            : `GRN ${grnNumber} completed the PO quantity — open for invoices`,
+        ]
       );
     }
 
@@ -647,11 +809,13 @@ export async function submitGrn(user, body) {
     return {
       grnId,
       grnNumber,
-      invoiceId: invResult.insertId,
       poId,
       poNumber: po.po_number,
-      poStatus: 'invoice_entry',
-      message: 'GRN submitted — invoice base entry created for Accounts',
+      poStatus,
+      fullyReceived: !stillOpen,
+      message: stillOpen
+        ? `GRN ${grnNumber} saved. Open quantity remains — raise another GRN until the PO quantity is complete.`
+        : `GRN ${grnNumber} saved. PO quantity is complete — invoices can be uploaded until the PO amount is complete.`,
     };
   } catch (err) {
     await conn.rollback();
@@ -661,13 +825,150 @@ export async function submitGrn(user, body) {
   }
 }
 
+export async function listOpenInvoicePos(user = null) {
+  const params = [];
+  let sql = `
+    SELECT po.id, po.po_number, po.vendor_name, po.grand_total, po.status, po.purchase_type,
+           pr.pr_number, pr.requester_id
+     FROM purchase_orders po
+     LEFT JOIN purchase_requests pr ON pr.id = po.pr_id
+     WHERE po.status IN ('awaiting_grn', 'grn_completed', 'invoice_entry', 'pending_accounts_approval', 'approved_for_payment')
+       AND COALESCE(po.purchase_type, 'purchase_order') <> 'sass'`;
+  if (user?.role === 'Requester') {
+    sql += ` AND pr.requester_id = ?`;
+    params.push(user.id);
+  }
+  sql += ` ORDER BY po.updated_at DESC, po.id DESC LIMIT 200`;
+  const [rows] = await pool.query(sql, params);
+  const result = [];
+  for (const row of rows) {
+    await purgePlaceholderInvoices(row.id);
+    const billed = await billedInvoiceTotal(row.id);
+    const poTotal = roundMoney(row.grand_total);
+    const unlocked = await invoiceBillableCap(row.id, row);
+    const remaining = roundMoney(unlocked - billed);
+    if (remaining <= 0.5) continue;
+    result.push({
+      poId: row.id,
+      poNumber: row.po_number,
+      prNumber: row.pr_number || '',
+      vendorName: row.vendor_name || '',
+      status: row.status,
+      purchaseType: row.purchase_type || 'purchase_order',
+      poGrandTotal: poTotal,
+      unlockedAmount: unlocked,
+      invoicedAmount: billed,
+      remainingAmount: remaining,
+    });
+  }
+  return result;
+}
+
+export async function createPoInvoice(user, body = {}) {
+  const poId = Number(body.poId);
+  if (!poId) throw new Error('poId is required');
+  const { po } = await loadPoBundle(poId);
+  await assertInvoiceEntryAccess(user, poId);
+  if (isSassPurchaseType(po.purchase_type)) {
+    throw new Error('Cloud subscription invoices use the subscription invoice step');
+  }
+  if (!INVOICE_OPEN_STATUSES.has(String(po.status || ''))) {
+    throw new Error('This PO is not open for another invoice');
+  }
+  const invoiceNumber = String(body.invoiceNumber || '').trim();
+  if (!invoiceNumber) throw new Error('Invoice number is required');
+  if (!body.fileName || !body.fileData) throw new Error('Invoice file is required');
+
+  await purgePlaceholderInvoices(poId);
+  const subtotal = roundMoney(body.invoiceSubtotal);
+  const tax = roundMoney(body.invoiceTax);
+  const grand = roundMoney(body.invoiceGrandTotal) || roundMoney(subtotal + tax);
+  const billed = await billedInvoiceTotal(poId);
+  const unlocked = await invoiceBillableCap(poId, po);
+  const checked = assertInvoiceWithinCap(unlocked, billed, grand, {
+    poTotal: po.grand_total,
+    receivedHint: unlocked,
+  });
+
+  const history = [
+    {
+      action: 'Invoice uploaded',
+      performedBy: user?.name || 'User',
+      role: user?.grantedFromRole || user?.role || '',
+      date: formatDateTime(new Date()),
+      notes: body.remarks || `Invoice ${invoiceNumber}`,
+    },
+  ];
+
+  const [result] = await pool.query(
+    `INSERT INTO invoices
+     (invoice_number, po_id, grn_id, pr_id, status, vendor_name, invoice_date, due_date,
+      invoice_subtotal, invoice_tax, invoice_grand_total, po_grand_total, grn_received_value,
+      approval_history, created_by, submitted_at, vendor_invoice_mode)
+     VALUES (?, ?, NULL, ?, 'pending_verification', ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, NOW(), 'manual')`,
+    [
+      invoiceNumber,
+      poId,
+      po.pr_id || null,
+      po.vendor_name,
+      body.invoiceDate || new Date().toISOString().slice(0, 10),
+      body.dueDate || null,
+      subtotal || grand,
+      tax,
+      checked.amount,
+      roundMoney(po.grand_total),
+      JSON.stringify(history),
+      user?.id || null,
+    ]
+  );
+  const invoiceId = result.insertId;
+  let fileName = '';
+  let filePath = '';
+  try {
+    const saved = await saveBase64File(
+      INVOICE_DIR,
+      `inv_${invoiceId}`,
+      body.fileName,
+      body.fileData,
+      'invoices'
+    );
+    fileName = saved.fileName;
+    filePath = saved.filePath;
+    await pool.query(
+      `UPDATE invoices SET invoice_file_name = ?, invoice_file_path = ?, updated_at = NOW() WHERE id = ?`,
+      [fileName, filePath, invoiceId]
+    );
+  } catch (err) {
+    await pool.query(`DELETE FROM invoices WHERE id = ?`, [invoiceId]);
+    throw err;
+  }
+
+  if (['awaiting_grn', 'grn_completed'].includes(String(po.status || ''))) {
+    await pool.query(
+      `UPDATE purchase_orders SET status = 'invoice_entry', updated_at = NOW() WHERE id = ?`,
+      [poId]
+    );
+  }
+
+  const invoice = await getInvoiceById(invoiceId);
+  const remaining = checked.remaining;
+  return {
+    ...invoice,
+    remainingAmount: remaining,
+    message:
+      remaining <= 0.5
+        ? `Invoice ${invoiceNumber} saved. Unlocked GRN value is fully invoiced — raise more GRN to unlock the rest of the PO.`
+        : `Invoice ${invoiceNumber} saved. ₹${remaining.toFixed(2)} still open against goods received so far.`,
+  };
+}
+
 export async function listInvoices(user, { forPayment = false } = {}) {
   let statusFilter = '';
   const params = [];
   if (forPayment) {
     statusFilter = `AND i.status IN ('approved_for_payment', 'paid')`;
   } else if (user.role === 'Accounts Manager') {
-    statusFilter = `AND i.status IN ('awaiting_upload', 'pending_verification', 'pending_manager_approval', 'approved_for_payment', 'on_hold', 'discrepancy', 'paid')`;
+    statusFilter = `AND i.status IN ('pending_verification', 'pending_manager_approval', 'approved_for_payment', 'on_hold', 'discrepancy', 'paid')`;
   }
 
   let requesterFilter = '';
@@ -675,6 +976,9 @@ export async function listInvoices(user, { forPayment = false } = {}) {
     requesterFilter = ` AND pr.requester_id = ?`;
     params.push(user.id);
   }
+
+  // Hide legacy awaiting_upload shells with no file (purged on next invoice create too).
+  const placeholderFilter = ` AND NOT (i.status = 'awaiting_upload' AND (i.invoice_file_path IS NULL OR i.invoice_file_path = ''))`;
 
   const [rows] = await pool.query(
     `SELECT i.*, po.po_number, po.vendor_email, po.payment_terms, po.status AS po_status,
@@ -687,7 +991,7 @@ export async function listInvoices(user, { forPayment = false } = {}) {
      LEFT JOIN purchase_requests pr ON pr.id = po.pr_id
      LEFT JOIN departments d ON d.id = pr.department_id
      LEFT JOIN users u ON u.id = pr.requester_id
-     WHERE 1=1 ${statusFilter}${requesterFilter}
+     WHERE 1=1 ${statusFilter}${requesterFilter}${placeholderFilter}
      ORDER BY i.id DESC`,
     params
   );
@@ -730,21 +1034,37 @@ export async function listInvoices(user, { forPayment = false } = {}) {
     });
 
     let payment = null;
+    let paymentMeta = { totalPaid: 0, payments: [] };
     if (row.status === 'paid' || row.status === 'approved_for_payment') {
       const [payRows] = await pool.query(
         `SELECT p.*, u.name AS uploaded_by_name
          FROM payments p
          LEFT JOIN users u ON u.id = p.uploaded_by
          WHERE p.invoice_id = ?
-         ORDER BY p.id DESC LIMIT 1`,
+         ORDER BY p.id ASC`,
         [row.id]
       );
-      payment = payRows[0] || null;
+      payment = payRows.length ? payRows[payRows.length - 1] : null;
+      const totalPaid = roundMoney(
+        payRows.reduce((sum, p) => sum + (Number(p.amount_paid) || 0), 0)
+      );
+      paymentMeta = {
+        totalPaid,
+        payments: payRows.map((p) => ({
+          id: p.id,
+          paymentDate: p.payment_date ? formatDate(p.payment_date) : '',
+          paymentMode: p.payment_mode,
+          utrReference: p.utr_reference || '',
+          amountPaid: Number(p.amount_paid) || 0,
+          remarks: p.remarks || '',
+          uploadedBy: p.uploaded_by_name || '',
+        })),
+      };
     }
 
     const prRecordId = Number(row.pr_record_id || row.po_pr_id || row.pr_id) || 0;
     const relatedFiles = await loadInvoiceRelatedFiles(prRecordId);
-    result.push(mapInvoiceRow(row, lineItems, payment, relatedFiles));
+    result.push(mapInvoiceRow(row, lineItems, payment, relatedFiles, paymentMeta));
   }
   return result;
 }
@@ -775,9 +1095,23 @@ export async function uploadInvoiceDocument(user, invoiceId, body) {
     },
   ];
 
-  const subtotal = Number(body.invoiceSubtotal ?? inv.invoice_subtotal) || Number(inv.po_grand_total) || 0;
+  const subtotal = Number(body.invoiceSubtotal ?? inv.invoice_subtotal) || 0;
   const tax = Number(body.invoiceTax ?? inv.invoice_tax) || 0;
-  const grand = Number(body.invoiceGrandTotal ?? inv.invoice_grand_total) || subtotal + tax;
+  const grand = Number(body.invoiceGrandTotal) > 0
+    ? Number(body.invoiceGrandTotal)
+    : subtotal + tax || Number(inv.invoice_grand_total) || 0;
+  const [poAmtRows] = await pool.query(
+    `SELECT grand_total, purchase_type, subtotal FROM purchase_orders WHERE id = ?`,
+    [inv.po_id]
+  );
+  const poRow = poAmtRows[0] || {};
+  const poTotal = Number(poRow.grand_total) || Number(inv.po_grand_total) || 0;
+  const billedOthers = await billedInvoiceTotal(inv.po_id, inv.id);
+  const unlocked = await invoiceBillableCap(inv.po_id, { ...poRow, grand_total: poTotal });
+  assertInvoiceWithinCap(unlocked, billedOthers, grand, {
+    poTotal,
+    receivedHint: unlocked,
+  });
 
   await pool.query(
     `UPDATE invoices SET
@@ -1026,13 +1360,26 @@ export async function uploadPayment(user, invoiceId, body) {
   const [rows] = await pool.query(`SELECT * FROM invoices WHERE id = ?`, [invoiceId]);
   if (!rows.length) throw new Error('Invoice not found');
   const inv = rows[0];
-  if (inv.status !== 'approved_for_payment' && inv.status !== 'paid') {
+  if (!['approved_for_payment', 'paid'].includes(String(inv.status || ''))) {
     throw new Error('Invoice must be approved for payment first');
   }
 
-  const amount = Number(body.amountPaid);
-  if (!amount || amount <= 0) throw new Error('Payment amount is required');
+  const amount = roundMoney(body.amountPaid);
+  if (!(amount > 0)) throw new Error('Payment amount is required');
   if (!body.utrReference?.trim()) throw new Error('UTR / reference is required');
+
+  const alreadyPaid = await paidAgainstInvoice(invoiceId);
+  const invoiceTotal = roundMoney(inv.invoice_grand_total);
+  const openOnInvoice = roundMoney(invoiceTotal - alreadyPaid);
+  if (openOnInvoice <= 0.5) {
+    throw new Error('This invoice is already fully paid');
+  }
+  if (amount - openOnInvoice > 0.5) {
+    throw new Error(
+      `Payment ₹${amount.toFixed(2)} exceeds the open invoice balance ₹${openOnInvoice.toFixed(2)} (invoice ₹${invoiceTotal.toFixed(2)}, already paid ₹${alreadyPaid.toFixed(2)}).`
+    );
+  }
+  const invoiceFullyPaid = roundMoney(openOnInvoice - amount) <= 0.5;
 
   const { fileName, filePath } = body.fileName && body.fileData
     ? await saveBase64File(PAYMENT_DIR, `pay_${invoiceId}`, body.fileName, body.fileData, 'invoices')
@@ -1041,11 +1388,13 @@ export async function uploadPayment(user, invoiceId, body) {
   const history = [
     ...parseHistory(inv.approval_history),
     {
-      action: 'Payment uploaded',
+      action: invoiceFullyPaid ? 'Payment completed' : 'Partial payment uploaded',
       performedBy: user.name,
       role: user.grantedFromRole || user.role,
       date: formatDateTime(new Date()),
-      notes: body.remarks || `UTR ${body.utrReference}`,
+      notes:
+        body.remarks ||
+        `UTR ${body.utrReference} · ₹${amount.toFixed(2)}${invoiceFullyPaid ? '' : ` · remaining ₹${roundMoney(openOnInvoice - amount).toFixed(2)}`}`,
     },
   ];
 
@@ -1072,17 +1421,50 @@ export async function uploadPayment(user, invoiceId, body) {
       ]
     );
     await conn.query(
-      `UPDATE invoices SET status = 'paid', approval_history = ?, updated_at = NOW() WHERE id = ?`,
-      [JSON.stringify(history), invoiceId]
+      `UPDATE invoices SET status = ?, approval_history = ?, updated_at = NOW() WHERE id = ?`,
+      [invoiceFullyPaid ? 'paid' : 'approved_for_payment', JSON.stringify(history), invoiceId]
     );
-    await conn.query(`UPDATE purchase_orders SET status = 'paid', updated_at = NOW() WHERE id = ?`, [
+
+    const [paySumRows] = await conn.query(
+      `SELECT COALESCE(SUM(p.amount_paid), 0) AS paid
+       FROM payments p
+       JOIN invoices i ON i.id = p.invoice_id
+       WHERE i.po_id = ? AND i.status NOT IN ('rejected', 'awaiting_upload')`,
+      [inv.po_id]
+    );
+    const [poAmt] = await conn.query(
+      `SELECT grand_total, purchase_type FROM purchase_orders WHERE id = ?`,
+      [inv.po_id]
+    );
+    const [poLines] = await conn.query(
+      `SELECT id, quantity FROM po_line_items WHERE po_id = ?`,
+      [inv.po_id]
+    );
+    const receivedMap = await receivedQtyByPoLine(inv.po_id, conn);
+    const skipGrn = String(poAmt[0]?.purchase_type || '') === 'work_order';
+    const qtyOpen =
+      !skipGrn &&
+      poLines.some((li) => {
+        const ordered = roundQty(li.quantity);
+        const got = receivedMap.get(Number(li.id)) || 0;
+        return ordered - got > 0.0001;
+      });
+    const amountDone = roundMoney(paySumRows[0]?.paid) + 0.5 >= roundMoney(poAmt[0]?.grand_total);
+    const nextPoStatus = amountDone && !qtyOpen ? 'paid' : qtyOpen ? 'awaiting_grn' : 'invoice_entry';
+    await conn.query(`UPDATE purchase_orders SET status = ?, updated_at = NOW() WHERE id = ?`, [
+      nextPoStatus,
       inv.po_id,
     ]);
     if (inv.pr_id) {
       await conn.query(
         `INSERT INTO pr_approvals (pr_id, stage, approver_id, action, remarks)
-         VALUES (?, 'PAYMENT_COMPLETED', ?, 'approve', ?)`,
-        [inv.pr_id, user.id, `Payment ${body.utrReference.trim()} recorded`]
+         VALUES (?, ?, ?, 'approve', ?)`,
+        [
+          inv.pr_id,
+          invoiceFullyPaid ? 'PAYMENT_COMPLETED' : 'PAYMENT_PARTIAL',
+          user.id,
+          `Payment ${body.utrReference.trim()} · ₹${amount.toFixed(2)}`,
+        ]
       );
     }
     await conn.commit();
@@ -1093,7 +1475,14 @@ export async function uploadPayment(user, invoiceId, body) {
     conn.release();
   }
 
-  return getInvoiceById(invoiceId);
+  const invoice = await getInvoiceById(invoiceId);
+  return {
+    ...invoice,
+    remainingAmount: invoiceFullyPaid ? 0 : roundMoney(openOnInvoice - amount),
+    message: invoiceFullyPaid
+      ? 'Payment recorded — invoice fully paid'
+      : `Partial payment recorded — ₹${roundMoney(openOnInvoice - amount).toFixed(2)} still open on this invoice`,
+  };
 }
 
 export async function getInvoiceById(invoiceId) {
@@ -1526,5 +1915,35 @@ export async function getPoFulfillmentSummary(poId) {
     }
   }
 
-  return { grn, invoice };
+  const [allGrnRows] = await pool.query(
+    `SELECT id, grn_number, status, receipt_date, received_value
+     FROM grn_headers WHERE po_id = ? AND status <> 'rejected' ORDER BY id ASC`,
+    [id]
+  );
+  const [allInvRows] = await pool.query(
+    `SELECT id, invoice_number, status, invoice_grand_total, invoice_date
+     FROM invoices WHERE po_id = ? AND status <> 'rejected' ORDER BY id ASC`,
+    [id]
+  );
+
+  return {
+    grn,
+    invoice,
+    grns: allGrnRows.map((row) => ({
+      id: row.id,
+      grnNumber: row.grn_number,
+      status: GRN_STATUS_UI[row.status] || row.status,
+      statusRaw: row.status,
+      receivedDate: row.receipt_date ? formatDate(row.receipt_date) : '',
+      receivedValue: Number(row.received_value) || 0,
+    })),
+    invoices: allInvRows.map((row) => ({
+      id: row.id,
+      invoiceNumber: row.invoice_number || `DRAFT-${row.id}`,
+      status: INVOICE_STATUS_UI[row.status] || row.status,
+      statusRaw: row.status,
+      invoiceGrandTotal: Number(row.invoice_grand_total) || 0,
+      invoiceDate: row.invoice_date ? formatDate(row.invoice_date) : '',
+    })),
+  };
 }
