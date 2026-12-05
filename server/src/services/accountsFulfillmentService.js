@@ -500,7 +500,7 @@ export async function listPendingGrnPos(user = null) {
   const result = [];
   for (const row of rows) {
     const [lineItems] = await pool.query(
-      `SELECT id, item_name, description, quantity, unit_price, total
+      `SELECT id, item_name, description, quantity, unit, unit_price, total
        FROM po_line_items WHERE po_id = ? ORDER BY id ASC`,
       [row.id]
     );
@@ -514,6 +514,7 @@ export async function listPendingGrnPos(user = null) {
         id: String(li.id || idx + 1),
         poLineItemId: li.id,
         description: String(li.item_name || li.description || `Item ${idx + 1}`),
+        unit: li.unit || 'Nos',
         orderedQty: qty,
         receivedQty: already,
         pendingQty,

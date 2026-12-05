@@ -685,6 +685,7 @@ export default function GRNPage() {
             itemName: String(li.description || ''),
             description: String(li.description || ''),
             quantity: Number(li.pendingQty ?? li.orderedQty) || 0,
+            unit: String(li.unit || 'Nos'),
             unitPrice: Number(li.unitPrice) || 0,
             total: Number(li.total) || 0,
           })),

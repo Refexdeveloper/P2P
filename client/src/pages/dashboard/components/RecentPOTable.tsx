@@ -165,7 +165,6 @@ export default function RecentPOTable({
                     <TrackPoExpandedRow
                       colSpan={headers.length}
                       publicInsights={publicView}
-                      hideHistory
                       row={{
                         prId: Number(po.prId) || 0,
                         poId: po.poId,

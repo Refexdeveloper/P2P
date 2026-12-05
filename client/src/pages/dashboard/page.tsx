@@ -3,6 +3,7 @@ import DashboardLayout from '../../components/feature/DashboardLayout';
 import KPIWidgets from './components/KPIWidgets';
 import RecentPOTable from './components/RecentPOTable';
 import TopVendorsTable from './components/TopVendorsTable';
+import ReleasedVendorBoard from './components/ReleasedVendorBoard';
 import DashboardFilters, { DashboardFiltersValue, EMPTY_DASHBOARD_FILTERS } from './components/DashboardFilters';
 import BuyerInsightCharts from './components/BuyerInsightCharts';
 import { useAuth } from '../../contexts/AuthContext';
@@ -13,6 +14,7 @@ import '../../styles/dashboard-fx.css';
 
 type Insights = Awaited<ReturnType<typeof poApi.cfoInsights>>['data'];
 type CfoOrders = Awaited<ReturnType<typeof poApi.cfoOrders>>['data'];
+type VendorBoard = Awaited<ReturnType<typeof poApi.cfoVendorBoard>>['data'];
 
 const ORDERS_PAGE_SIZE = 10;
 
@@ -97,6 +99,8 @@ export default function Dashboard({
   const [categories, setCategories] = useState<string[]>([]);
   const [plants, setPlants] = useState<string[]>([]);
   const [orders, setOrders] = useState<CfoOrders>({ orders: [], pagination: { page: 1, pageSize: ORDERS_PAGE_SIZE, total: 0, totalPages: 1 } });
+  const [vendorBoard, setVendorBoard] = useState<VendorBoard>({ vendors: [] });
+  const [vendorBoardLoading, setVendorBoardLoading] = useState(false);
   const [ordersPage, setOrdersPage] = useState(1);
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [showTables, setShowTables] = useState(true);
@@ -207,6 +211,32 @@ export default function Dashboard({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ordersFilterKey, ordersPage]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setVendorBoardLoading(true);
+    poApi
+      .cfoVendorBoard({
+        department: filters.department,
+        category: filters.category,
+        plant: filters.plant,
+        dateFrom: filters.dateFrom,
+        dateTo: filters.dateTo,
+      })
+      .then((res) => {
+        if (!cancelled && res.data) setVendorBoard(res.data);
+      })
+      .catch(() => {
+        if (!cancelled) setVendorBoard({ vendors: [] });
+      })
+      .finally(() => {
+        if (!cancelled) setVendorBoardLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters.department, filters.category, filters.plant, filters.dateFrom, filters.dateTo]);
 
   useEffect(() => {
     localStorage.setItem(CUSTOMIZE_KEY, JSON.stringify(hidden));
@@ -492,6 +522,9 @@ export default function Dashboard({
             </div>
             <div className="mb-4">
               <TopVendorsTable vendors={filteredVendors} />
+            </div>
+            <div className="mb-4">
+              <ReleasedVendorBoard vendors={vendorBoard.vendors} loading={vendorBoardLoading} />
             </div>
           </>
         ) : null}

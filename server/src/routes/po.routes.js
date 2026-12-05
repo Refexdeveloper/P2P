@@ -40,6 +40,7 @@ import {
   assertVendorAcceptanceActor,
   getCfoPoInsights,
   listCfoPurchaseOrders,
+  listReleasedVendorBoard,
   assertRequesterPoDocumentAccess,
 } from '../services/poService.js';
 import { getConsolidatedPoReport } from '../services/poReportService.js';
@@ -194,6 +195,22 @@ router.get(
   async (req, res) => {
     try {
       const data = await getCfoPoInsights(req.user, cfoQueryFilters(req.query));
+      res.json({ data });
+    } catch (err) {
+      res.status(500).json({ message: err.message });
+    }
+  }
+);
+
+router.get(
+  '/stats/cfo/vendors',
+  requireRolesOrPermissions(
+    ['CFO', 'Super Admin', 'SCM Manager', 'Accounts Payable', 'Accounts Manager'],
+    ['nav.cfo_insights', 'nav.accounts_dashboard']
+  ),
+  async (req, res) => {
+    try {
+      const data = await listReleasedVendorBoard(req.user, cfoQueryFilters(req.query));
       res.json({ data });
     } catch (err) {
       res.status(500).json({ message: err.message });

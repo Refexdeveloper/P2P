@@ -6032,6 +6032,138 @@ async function buildCfoPoFilterSql(user, filters = {}) {
   return { scope, joinSql, whereSql, queryParams, department, category, plant, dateFrom, dateTo };
 }
 
+const RELEASED_PO_STATUSES = [
+  'approved',
+  'sent_to_vendor',
+  'awaiting_grn',
+  'grn_completed',
+  'invoice_entry',
+  'pending_accounts_approval',
+  'approved_for_payment',
+  'paid',
+];
+
+/** Released-PO vendors with documents, POs, and invoices for the dashboard accordion. */
+export async function listReleasedVendorBoard(user = null, filters = {}) {
+  const { joinSql, whereSql, queryParams } = await buildCfoPoFilterSql(user, filters);
+  const statusList = RELEASED_PO_STATUSES.map((s) => `'${s}'`).join(', ');
+  const [poRows] = await pool.query(
+    `SELECT po.id, po.po_number, po.vendor_id, po.vendor_name, po.grand_total, po.status,
+            COALESCE(po.po_date, po.created_at) AS po_date,
+            COALESCE(NULLIF(TRIM(e_list.name), ''), NULLIF(TRIM(po.entity), ''), '—') AS entity_name
+     FROM purchase_orders po
+     LEFT JOIN entity_masters e_list ON e_list.id = po.entity_id
+     ${joinSql}
+     WHERE po.status IN (${statusList})${whereSql}
+     ORDER BY po.vendor_name ASC, po.id DESC`,
+    queryParams
+  );
+
+  const groups = new Map();
+  for (const row of poRows) {
+    const name = String(row.vendor_name || '').trim() || 'Unknown vendor';
+    const key = `${Number(row.vendor_id) || 0}|${name.toLowerCase()}`;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        vendorId: Number(row.vendor_id) || null,
+        vendorName: name,
+        entity: row.entity_name || '—',
+        poCount: 0,
+        poAmount: 0,
+        purchaseOrders: [],
+        invoices: [],
+        documents: [],
+        vendor: null,
+      });
+    }
+    const group = groups.get(key);
+    group.poCount += 1;
+    group.poAmount += Number(row.grand_total) || 0;
+    group.purchaseOrders.push({
+      poId: Number(row.id),
+      poNumber: row.po_number,
+      poDate: formatDate(row.po_date),
+      amount: Number(row.grand_total) || 0,
+      status: row.status,
+      entity: row.entity_name || '—',
+    });
+  }
+
+  const poIds = poRows.map((r) => Number(r.id)).filter(Boolean);
+  if (poIds.length) {
+    const [invRows] = await pool.query(
+      `SELECT i.id, i.po_id, i.invoice_number, i.status, i.invoice_grand_total, i.invoice_date, po.vendor_name, po.vendor_id
+       FROM invoices i
+       JOIN purchase_orders po ON po.id = i.po_id
+       WHERE i.po_id IN (${poIds.map(() => '?').join(',')})
+         AND i.status <> 'rejected'
+         AND NOT (i.status = 'awaiting_upload' AND (i.invoice_file_path IS NULL OR i.invoice_file_path = ''))
+       ORDER BY i.id DESC`,
+      poIds
+    );
+    for (const inv of invRows) {
+      const name = String(inv.vendor_name || '').trim() || 'Unknown vendor';
+      const key = `${Number(inv.vendor_id) || 0}|${name.toLowerCase()}`;
+      const group = groups.get(key);
+      if (!group) continue;
+      group.invoices.push({
+        id: Number(inv.id),
+        poId: Number(inv.po_id),
+        invoiceNumber: inv.invoice_number || `INV-${inv.id}`,
+        status: inv.status,
+        amount: Number(inv.invoice_grand_total) || 0,
+        invoiceDate: inv.invoice_date ? formatDate(inv.invoice_date) : '',
+      });
+    }
+  }
+
+  for (const group of groups.values()) {
+    let vendorId = group.vendorId;
+    if (!vendorId) {
+      const [found] = await pool.query(
+        `SELECT id FROM vendors WHERE LOWER(TRIM(name)) = LOWER(?) ORDER BY id DESC LIMIT 1`,
+        [group.vendorName]
+      );
+      vendorId = Number(found[0]?.id) || null;
+      group.vendorId = vendorId;
+    }
+    if (!vendorId) continue;
+    const [vendorRows] = await pool.query(
+      `SELECT id, vendor_code, name, gst_number, pan_number, email, phone, address, category, status
+       FROM vendors WHERE id = ?`,
+      [vendorId]
+    );
+    if (vendorRows[0]) {
+      group.vendor = {
+        id: vendorRows[0].id,
+        vendorCode: vendorRows[0].vendor_code || '',
+        name: vendorRows[0].name,
+        gstNumber: vendorRows[0].gst_number || '',
+        panNumber: vendorRows[0].pan_number || '',
+        email: vendorRows[0].email || '',
+        phone: vendorRows[0].phone || '',
+        address: vendorRows[0].address || '',
+        category: vendorRows[0].category || '',
+        status: vendorRows[0].status || '',
+      };
+    }
+    const [docs] = await pool.query(
+      `SELECT id, doc_type, file_name, uploaded_at FROM vendor_documents WHERE vendor_id = ? ORDER BY id ASC`,
+      [vendorId]
+    );
+    group.documents = docs.map((d) => ({
+      id: d.id,
+      docType: d.doc_type,
+      fileName: d.file_name,
+      uploadedAt: d.uploaded_at ? formatDateTime(d.uploaded_at) : '',
+    }));
+  }
+
+  return {
+    vendors: [...groups.values()].sort((a, b) => b.poAmount - a.poAmount),
+  };
+}
+
 export async function getCfoPoInsights(user = null, filters = {}) {
   const excludedSql = sqlInList(CFO_PO_EXCLUDED_STATUSES);
   const pendingSql = sqlInList(CFO_PO_PENDING_STATUSES);

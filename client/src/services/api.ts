@@ -815,6 +815,59 @@ export const poApi = {
       };
     }>(`/api/po/stats/cfo/orders${q ? `?${q}` : ''}`);
   },
+  cfoVendorBoard: (params?: {
+    department?: string;
+    category?: string;
+    plant?: string;
+    dateFrom?: string;
+    dateTo?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    Object.entries(params || {}).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && String(value) !== '') qs.set(key, String(value));
+    });
+    const q = qs.toString();
+    return request<{
+      data: {
+        vendors: Array<{
+          vendorId: number | null;
+          vendorName: string;
+          entity: string;
+          poCount: number;
+          poAmount: number;
+          purchaseOrders: Array<{
+            poId: number;
+            poNumber: string;
+            poDate: string;
+            amount: number;
+            status: string;
+            entity: string;
+          }>;
+          invoices: Array<{
+            id: number;
+            poId: number;
+            invoiceNumber: string;
+            status: string;
+            amount: number;
+            invoiceDate: string;
+          }>;
+          documents: Array<{ id: number; docType: string; fileName: string; uploadedAt: string }>;
+          vendor: {
+            id: number;
+            vendorCode: string;
+            name: string;
+            gstNumber: string;
+            panNumber: string;
+            email: string;
+            phone: string;
+            address: string;
+            category: string;
+            status: string;
+          } | null;
+        }>;
+      };
+    }>(`/api/po/stats/cfo/vendors${q ? `?${q}` : ''}`);
+  },
   cfoInsights: (params?: {
     department?: string;
     category?: string;
