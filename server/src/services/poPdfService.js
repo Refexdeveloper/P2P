@@ -14,8 +14,46 @@ import {
   buildSignatureRenderOptions,
   buildSignatureRenderOptionsAsync,
   getDefaultMugeshSignatureDataUrl,
+  getDefaultSusmithaSignatureDataUrl,
+  getDefaultRequesterPoSignerSignatureDataUrl,
 } from './signatureService.js';
+import { isSusmithaActor } from '../templates/emailUtils.js';
 import { parseAnnexureIi, serializeAnnexureIi } from '../utils/annexureIi.js';
+
+const MUGESH_PO_DESIGNATION = 'IT Infrastructure Head';
+const SUSMITHA_EMAIL = 'susmitha.s@refex.co.in';
+const MUGESH_EMAIL = 'mugesh.m@refex.co.in';
+
+function requesterPoSignatoryHint(po, options = {}) {
+  const email = String(
+    options?.signature?.email ||
+      po?.signerEmail ||
+      po?.signer_email ||
+      po?.signatureEmail ||
+      ''
+  )
+    .trim()
+    .toLowerCase();
+  const name = String(
+    options?.signature?.name || po?.signatureName || po?.signature_name || po?.signerName || ''
+  ).trim();
+  if (isSusmithaActor({ email, name })) {
+    return {
+      name: name || 'Susmitha S',
+      designation: String(options?.signature?.designation || po?.signerDesignation || po?.signer_designation || '').trim(),
+      email: SUSMITHA_EMAIL,
+      imageDataUrl: getDefaultSusmithaSignatureDataUrl(),
+    };
+  }
+  return {
+    name: name || 'Mugesh M',
+    designation:
+      String(options?.signature?.designation || po?.signerDesignation || po?.signer_designation || '').trim() ||
+      MUGESH_PO_DESIGNATION,
+    email: MUGESH_EMAIL,
+    imageDataUrl: getDefaultMugeshSignatureDataUrl(),
+  };
+}
 
 function withResolvedSignature(po, options = {}) {
   // Never inject a signature onto unsigned / pending-approval drafts
@@ -39,8 +77,11 @@ function withResolvedSignature(po, options = {}) {
     resolved = { ...options, signature };
   }
   if (!isRequesterCreatedPo(po)) return resolved;
-  const mugeshApproved = String(po?.poSignStep || po?.po_sign_step || '') === 'signed';
-  const mugeshImage = mugeshApproved ? getDefaultMugeshSignatureDataUrl() : null;
+  const approved = String(po?.poSignStep || po?.po_sign_step || '') === 'signed';
+  const signatory = requesterPoSignatoryHint(po, resolved);
+  const signedImage =
+    (approved && (resolved.signature?.imageDataUrl || signatory.imageDataUrl)) ||
+    (approved ? getDefaultRequesterPoSignerSignatureDataUrl(signatory) : null);
   resolved = { ...resolved, mugeshApproval: true };
   if (resolved.signature) {
     return {
@@ -48,9 +89,9 @@ function withResolvedSignature(po, options = {}) {
       mugeshApproval: true,
       signature: {
         ...resolved.signature,
-        name: 'Mugesh M',
-        designation: resolved.signature.designation || MUGESH_PO_DESIGNATION,
-        imageDataUrl: mugeshImage || undefined,
+        name: signatory.name,
+        designation: resolved.signature.designation || signatory.designation,
+        imageDataUrl: signedImage || undefined,
         dsc: undefined,
       },
     };
@@ -58,14 +99,14 @@ function withResolvedSignature(po, options = {}) {
   return {
     ...resolved,
     mugeshApproval: true,
-    signature: mugeshApproved
+    signature: approved
       ? {
-          name: 'Mugesh M',
-          designation: MUGESH_PO_DESIGNATION,
-          imageDataUrl: mugeshImage || undefined,
+          name: signatory.name,
+          designation: signatory.designation,
+          imageDataUrl: signedImage || undefined,
         }
       : undefined,
-    signatory: { name: 'Mugesh M', designation: MUGESH_PO_DESIGNATION },
+    signatory: { name: signatory.name, designation: signatory.designation },
   };
 }
 
@@ -76,16 +117,18 @@ function isRequesterCreatedPo(po) {
   );
 }
 
-const MUGESH_PO_DESIGNATION = 'IT Infrastructure Head';
-
-async function mugeshSignatoryPreview() {
+async function requesterPoSignatoryPreview(po, options = {}) {
+  const hint = requesterPoSignatoryHint(po, options);
   const [rows] = await pool.query(
-    `SELECT name, designation FROM users WHERE LOWER(email) = 'mugesh.m@refex.co.in' LIMIT 1`
+    `SELECT name, designation FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1`,
+    [hint.email]
   );
   const row = rows[0];
   return {
-    name: 'Mugesh M',
-    designation: String(row?.designation || '').trim() || MUGESH_PO_DESIGNATION,
+    name: String(row?.name || '').trim() || hint.name,
+    designation: String(row?.designation || '').trim() || hint.designation,
+    email: hint.email,
+    imageDataUrl: hint.imageDataUrl,
   };
 }
 
@@ -97,9 +140,11 @@ async function withResolvedSignatureAsync(po, options = {}) {
     if (signature) resolved = { ...base, signature };
   }
   if (!isRequesterCreatedPo(po)) return resolved;
-  const preview = await mugeshSignatoryPreview();
-  const mugeshApproved = String(po?.poSignStep || po?.po_sign_step || '') === 'signed';
-  const mugeshImage = mugeshApproved ? getDefaultMugeshSignatureDataUrl() : null;
+  const preview = await requesterPoSignatoryPreview(po, resolved);
+  const approved = String(po?.poSignStep || po?.po_sign_step || '') === 'signed';
+  const signedImage =
+    (approved && (resolved.signature?.imageDataUrl || preview.imageDataUrl)) ||
+    (approved ? getDefaultRequesterPoSignerSignatureDataUrl(preview) : null);
   resolved = { ...resolved, mugeshApproval: true };
   if (resolved.signature) {
     return {
@@ -107,9 +152,9 @@ async function withResolvedSignatureAsync(po, options = {}) {
       mugeshApproval: true,
       signature: {
         ...resolved.signature,
-        name: 'Mugesh M',
+        name: preview.name,
         designation: resolved.signature.designation || preview.designation,
-        imageDataUrl: mugeshImage || undefined,
+        imageDataUrl: signedImage || undefined,
         dsc: undefined,
       },
     };
@@ -117,11 +162,11 @@ async function withResolvedSignatureAsync(po, options = {}) {
   return {
     ...resolved,
     mugeshApproval: true,
-    signature: mugeshApproved
+    signature: approved
       ? {
-          name: 'Mugesh M',
+          name: preview.name,
           designation: preview.designation,
-          imageDataUrl: mugeshImage || undefined,
+          imageDataUrl: signedImage || undefined,
         }
       : undefined,
     signatory: preview,

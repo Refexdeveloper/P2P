@@ -418,6 +418,7 @@ const EMAIL_NAV_CODES: Record<string, string[]> = {
   'srivaths.varadharajan@refex.co.in': ['nav.tasks', 'nav.cfo_insights'],
   'dinesh@refex.co.in': ['nav.cfo_insights', 'nav.tasks'],
   'tapas.s@refex.co.in': ['nav.accounts_dashboard', 'nav.invoice_verification', 'nav.payment'],
+  'susmitha.s@refex.co.in': ['nav.po_approval', 'nav.tasks'],
 };
 
 export function ensureNavigation(
@@ -548,7 +549,8 @@ export function ensureNavigation(
     merged = getDefaultNavigationForRole('CFO');
   }
 
-  if (String(email || '').trim().toLowerCase() === 'mugesh.m@refex.co.in') {
+  const emailLower = String(email || '').trim().toLowerCase();
+  if (emailLower === 'mugesh.m@refex.co.in' || emailLower === 'susmitha.s@refex.co.in') {
     if (!merged.some((n) => n.code === 'nav.po_approval') && NAV_BY_CODE['nav.po_approval']) {
       merged = [...merged, NAV_BY_CODE['nav.po_approval']];
     }

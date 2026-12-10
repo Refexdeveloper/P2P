@@ -72,6 +72,7 @@ export function escapeHtml(value) {
 
 /** Friendly role labels for emails (keep system role codes unchanged) */
 const MUGESH_EMAIL = 'mugesh.m@refex.co.in';
+export const SUSMITHA_EMAIL = 'susmitha.s@refex.co.in';
 const SRIVATHS_EMAIL = 'srivaths.varadharajan@refex.co.in';
 const MEET_EMAIL = 'meet.g@refex.co.in';
 
@@ -92,6 +93,20 @@ export function isMugeshActor(actorOrEmail) {
   if (email && (email === MUGESH_EMAIL || email.includes('mugesh.m@'))) return true;
   if (name && (name === 'mugesh' || name.startsWith('mugesh ') || name.startsWith('mugesh.'))) return true;
   return false;
+}
+
+export function isSusmithaActor(actorOrEmail) {
+  const { email, name } = actorEmailAndName(actorOrEmail);
+  if (email && (email === SUSMITHA_EMAIL || email.includes('susmitha.s@'))) return true;
+  if (name && (name === 'susmitha' || name.startsWith('susmitha ') || name.startsWith('susmitha.'))) {
+    return true;
+  }
+  return false;
+}
+
+/** Mugesh or Susmitha — requester-created PO sign / upload approvers */
+export function isRequesterPoSignerActor(actorOrEmail) {
+  return isMugeshActor(actorOrEmail) || isSusmithaActor(actorOrEmail);
 }
 
 export function isMeetActor(actorOrEmail) {

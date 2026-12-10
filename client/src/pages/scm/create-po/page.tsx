@@ -1111,6 +1111,11 @@ const SCM_PO_APPROVERS = [
   { name: 'Rajeev V', email: 'rajeev.v@refex.co.in' },
 ] as const;
 
+const REQUESTER_PO_SIGNERS = [
+  { name: 'Mugesh', email: 'mugesh.m@refex.co.in' },
+  { name: 'Susmitha S', email: 'susmitha.s@refex.co.in' },
+] as const;
+
 function isRgmlEntityCode(code?: string | null, name?: string | null) {
   const c = String(code || '').trim().toUpperCase();
   const n = String(name || '').trim().toLowerCase();
@@ -1277,6 +1282,9 @@ export default function CreatePOPage() {
   const [cancelError, setCancelError] = useState('');
   const cancelFileRef = useRef<HTMLInputElement>(null);
   const [scmManager, setScmManager] = useState<{ name: string; email: string } | null>(null);
+  const [requesterPoSigner, setRequesterPoSigner] = useState<{ name: string; email: string }>(
+    REQUESTER_PO_SIGNERS[0]
+  );
   const requesterSendsToMugesh = user?.role === 'Requester';
   const [activeTab, setActiveTab] = useState<'details' | 'lineItems' | 'terms' | 'preview'>('details');
   const [draftSaved, setDraftSaved] = useState(false);
@@ -4107,6 +4115,7 @@ export default function CreatePOPage() {
         // Omit DRAFT-* so the server assigns if somehow still a draft.
         poNumber: isDraftLikePoNumber(poNumber) ? undefined : poNumber.trim() || undefined,
         scmManagerEmail: user?.role === 'Requester' ? undefined : scmManager?.email || undefined,
+        requesterPoSignerEmail: user?.role === 'Requester' ? requesterPoSigner.email : undefined,
       };
 
       if (isManualPoFlow) {
@@ -4193,7 +4202,7 @@ export default function CreatePOPage() {
           alert(
             updateRes.message ||
               (user?.role === 'Requester'
-                ? `${saved?.poNumber || poNumber || docLabel} sent to Mugesh for sign and upload`
+                ? `${saved?.poNumber || poNumber || docLabel} sent to ${requesterPoSigner.name} for sign and upload`
                 : `${saved?.poNumber || poNumber || docLabel} ${isRejectedEdit ? 'resent' : 'sent'} to SCM Manager (${mgr}) for sign / approval`)
           );
           navigate('/scm/create-po');
@@ -4222,7 +4231,7 @@ export default function CreatePOPage() {
         alert(
           res.message ||
             (user?.role === 'Requester'
-              ? `${data.poNumber || docLabel} sent to Mugesh for sign and upload`
+              ? `${data.poNumber || docLabel} sent to ${requesterPoSigner.name} for sign and upload`
               : `${data.poNumber || docLabel} sent to SCM Manager (${mgr}) for sign / approval`)
         );
       }
@@ -4338,7 +4347,7 @@ export default function CreatePOPage() {
               <h1 className="text-lg font-bold text-gray-900">{poNumber}</h1>
               <p className="text-sm text-gray-500">
                 {user?.role === 'Requester'
-                  ? 'Refex PO document — sent to Mugesh for sign and upload'
+                  ? `Refex PO document — sent to ${requesterPoSigner.name} for sign and upload`
                   : 'Refex PO document — sent for SCM Manager approval'}
               </p>
             </div>
@@ -4499,11 +4508,13 @@ export default function CreatePOPage() {
     }
   };
 
-  const nextApproverName = requesterSendsToMugesh ? 'Mugesh' : scmManager?.name || 'Rajeev V';
+  const nextApproverName = requesterSendsToMugesh
+    ? requesterPoSigner.name
+    : scmManager?.name || 'Rajeev V';
   const nextApproverEmail = requesterSendsToMugesh
-    ? 'mugesh.m@refex.co.in'
+    ? requesterPoSigner.email
     : scmManager?.email || '';
-  const nextApproverRole = requesterSendsToMugesh ? 'Mugesh' : 'SCM Manager';
+  const nextApproverRole = requesterSendsToMugesh ? 'PO Approver' : 'SCM Manager';
 
   return (
     <DashboardLayout>
@@ -5062,7 +5073,7 @@ export default function CreatePOPage() {
                             ? 'Imported number'
                             : poNumber.toUpperCase().startsWith('DRAFT-')
                               ? requesterSendsToMugesh
-                                ? 'Draft — edit or auto-assign on send to Mugesh'
+                                ? 'Draft — edit or auto-assign on send for PO approval'
                                 : 'Draft — edit or auto-assign on send to SCM Manager'
                               : 'PO / WO number'
                         }
@@ -5072,7 +5083,7 @@ export default function CreatePOPage() {
                       <p className="text-[11px] text-gray-500 mt-1">
                         {poNumber.toUpperCase().startsWith('DRAFT-')
                           ? requesterSendsToMugesh
-                            ? 'Draft number — you can edit the official PO/WO number before sending to Mugesh'
+                            ? 'Draft number — you can edit the official PO/WO number before sending for PO approval'
                             : 'Draft number — you can edit the official PO/WO number before / when sending to SCM Manager'
                           : importedPoNumber.trim()
                             ? 'Imported / historical number'
@@ -6244,7 +6255,7 @@ export default function CreatePOPage() {
                             ? 'Admin edit — saves document changes without changing approval status'
                           : poEditStatus === 'draft'
                             ? requesterSendsToMugesh
-                              ? 'Saving will send this draft to Mugesh for sign and upload'
+                              ? `Saving will send this draft to ${requesterPoSigner.name} for sign and upload`
                               : `Saving will send this draft to SCM Manager${scmManager?.name ? ` (${scmManager.name})` : ''} for approval`
                             : 'Updated PO stays pending until you sign from PO Approval'
                         : isManualMode
@@ -6252,7 +6263,7 @@ export default function CreatePOPage() {
                           : skipApproval
                             ? 'Create PO without manager approval (legacy import)'
                             : requesterSendsToMugesh
-                              ? 'PO will be sent to Mugesh for sign and upload'
+                              ? `PO will be sent to ${requesterPoSigner.name} for sign and upload`
                               : `PO will be sent to SCM Manager${scmManager?.name ? ` — ${scmManager.name}` : ''} for approval`}
                     </p>
                   </div>
@@ -6507,12 +6518,25 @@ export default function CreatePOPage() {
                   {nextApproverRole}
                 </p>
                 {requesterSendsToMugesh ? (
-                  <>
-                    <p className="text-base font-bold text-gray-900">{nextApproverName}</p>
-                    {nextApproverEmail ? (
-                      <p className="text-sm text-[#1565C0] mt-0.5 break-all">{nextApproverEmail}</p>
-                    ) : null}
-                  </>
+                  <label className="block">
+                    <span className="sr-only">PO approver</span>
+                    <select
+                      value={requesterPoSigner.email}
+                      onChange={(e) => {
+                        const picked = REQUESTER_PO_SIGNERS.find((row) => row.email === e.target.value);
+                        if (picked) setRequesterPoSigner({ name: picked.name, email: picked.email });
+                      }}
+                      disabled={submitting}
+                      className="w-full px-3.5 py-2.5 border border-[#64B5F6] rounded-lg text-sm font-bold text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#1E88E5]"
+                    >
+                      {REQUESTER_PO_SIGNERS.map((row) => (
+                        <option key={row.email} value={row.email}>
+                          {row.name} — {row.email}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-sm text-[#1565C0] mt-1.5 break-all">{nextApproverEmail}</p>
+                  </label>
                 ) : (
                   <label className="block">
                     <span className="sr-only">SCM Manager approver</span>
@@ -6581,7 +6605,7 @@ export default function CreatePOPage() {
               <h3 className="text-xl font-bold text-white">{docLabel} Created!</h3>
               <p className="text-emerald-100 text-sm mt-1">
                 {requesterSendsToMugesh
-                  ? 'Sent to Mugesh for sign and upload'
+                  ? `Sent to ${requesterPoSigner.name} for sign and upload`
                   : 'Sent for SCM Manager approval'}
               </p>
             </div>

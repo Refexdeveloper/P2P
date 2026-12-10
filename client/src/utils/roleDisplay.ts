@@ -6,6 +6,7 @@ const ROLE_DISPLAY_NAMES: Record<string, string> = {
 };
 
 const MUGESH_EMAIL = 'mugesh.m@refex.co.in';
+const SUSMITHA_EMAIL = 'susmitha.s@refex.co.in';
 const SRIVATHS_EMAIL = 'srivaths.varadharajan@refex.co.in';
 const SRIVATHS_DESIGNATION = 'Group CTO';
 const DINESH_EMAIL = 'dinesh@refex.co.in';
@@ -42,6 +43,29 @@ export function isMugeshUser(userOrEmail?: { email?: string | null; name?: strin
   const name = personName(userOrEmail);
   if (!email && name && (name === 'mugesh' || name.startsWith('mugesh '))) return true;
   return false;
+}
+
+/** True when this user is Susmitha (requester PO sign / upload approver). */
+export function isSusmithaUser(
+  userOrEmail?: { email?: string | null; name?: string | null } | string | null
+): boolean {
+  if (!userOrEmail) return false;
+  const email = personEmail(userOrEmail);
+  if (email && (email === SUSMITHA_EMAIL || email.includes('susmitha.s@'))) return true;
+  if (typeof userOrEmail === 'string') {
+    const s = userOrEmail.trim().toLowerCase();
+    return s === 'susmitha' || s.startsWith('susmitha ') || s.startsWith('susmitha.');
+  }
+  const name = personName(userOrEmail);
+  if (!email && name && (name === 'susmitha' || name.startsWith('susmitha '))) return true;
+  return false;
+}
+
+/** Mugesh or Susmitha — requester-created PO approval queue. */
+export function isRequesterPoSignerUser(
+  userOrEmail?: { email?: string | null; name?: string | null } | string | null
+): boolean {
+  return isMugeshUser(userOrEmail) || isSusmithaUser(userOrEmail);
 }
 
 /** True when this login is Meet — designation is COO-RGML. */

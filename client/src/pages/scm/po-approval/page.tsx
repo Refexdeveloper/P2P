@@ -14,7 +14,7 @@ import { PM_BTN_PRIMARY, PM_BTN_SECONDARY } from '../../../constants/pmTheme';
 import AnimatedKpiCard, { type KpiVariant } from '../../../components/feature/AnimatedKpiCard';
 import '../../../styles/dashboard-fx.css';
 import { useAuth } from '../../../contexts/AuthContext';
-import { isMugeshUser } from '../../../utils/roleDisplay';
+import { isRequesterPoSignerUser } from '../../../utils/roleDisplay';
 import meetSignature from '../../../assets/signatures/meet_g_default.png';
 
 const formatCurrency = (amount: number) =>
@@ -601,7 +601,7 @@ function ExpandedRow({ po, poId, onApprove, onReject, onSendBack, onEdit, onView
 export default function POApprovalPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const mugeshMode = isMugeshUser(user);
+  const mugeshMode = isRequesterPoSignerUser(user);
   const meetMode = String(user?.email || '').trim().toLowerCase() === 'meet.g@refex.co.in';
   const [searchParams] = useSearchParams();
   const [poList, setPoList] = useState<POData[]>([]);

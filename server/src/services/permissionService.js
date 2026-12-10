@@ -1,5 +1,5 @@
 import pool from '../config/db.js';
-import { isMugeshActor, isSrivathsActor } from '../templates/emailUtils.js';
+import { isMugeshActor, isSrivathsActor, isSusmithaActor } from '../templates/emailUtils.js';
 
 export const SUPER_ADMIN_ROLE = 'Super Admin';
 
@@ -10,11 +10,12 @@ const EMAIL_ROLE_OVERRIDES = {
   'meet.g@refex.co.in': 'SCM Manager',
 };
 
-/** Per-user nav override. Dinesh: insights only. Tapas: accounts module. */
+/** Per-user nav override. Dinesh: insights only. Tapas: accounts module. Susmitha: PO Approval. */
 const EMAIL_NAV_PERMISSIONS = {
   'srivaths.varadharajan@refex.co.in': ['nav.cfo_insights', 'nav.tasks'],
   'dinesh@refex.co.in': ['nav.cfo_insights', 'nav.tasks'],
   'tapas.s@refex.co.in': ['nav.accounts_dashboard', 'nav.invoice_verification', 'nav.payment'],
+  'susmitha.s@refex.co.in': ['nav.po_approval', 'nav.tasks'],
 };
 
 export function getEmailNavPermissionOverride(email) {
@@ -28,7 +29,7 @@ export function resolveUserDisplayRole(userRow = {}) {
   if (isSrivathsActor({ email, name })) return 'Group CTO';
   if (email === 'dinesh@refex.co.in') return 'Group Chief Executive Officer';
   if (email === 'meet.g@refex.co.in') return 'COO-RGML';
-  if (isMugeshActor({ email, name })) return '';
+  if (isMugeshActor({ email, name }) || isSusmithaActor({ email, name })) return '';
   const role = String(userRow.role || '').trim();
   if (role === 'HOD Approver') return 'L1 Manager';
   if (role === 'PR Manager') return 'L2 Manager';

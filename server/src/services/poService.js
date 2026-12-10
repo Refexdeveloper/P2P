@@ -12,8 +12,13 @@ import { generatePoPdf, PO_UPLOAD_DIR, resolvePoDocumentPath, ensurePoPdf } from
 import { sendPoVendorNotification, queuePoWorkflowNotification, queueApproverActionConfirmationForUser } from './emailService.js';
 import { formatDate, formatDateTime, PR_STATUS, REQUESTER_PO_DOCUMENT_STATUSES } from '../utils/constants.js';
 import { getL1ManagerForEmail, ensureHodApproverUser, lookupEmployeeDesignation } from './refexOneService.js';
-import { SASS_MUGESH_EMAIL } from './sassWorkflow.js';
-import { isMugeshActor } from '../templates/emailUtils.js';
+import { SASS_MUGESH_EMAIL, SASS_MUGESH_NAME } from './sassWorkflow.js';
+import { ensureApproverUser } from './refexOneService.js';
+import {
+  isSusmithaActor,
+  isRequesterPoSignerActor,
+  SUSMITHA_EMAIL,
+} from '../templates/emailUtils.js';
 import { getLetterheadByType, alignPoTypeWithPurchaseType, mergeQuoteNoIntoPoContent } from './poLetterheadService.js';
 import {
   getActiveLetterheadBranding,
@@ -44,7 +49,41 @@ import {
 import { getWhatsAppPublicBaseUrl } from './whatsappService.js';
 import { parseAnnexureIi, serializeAnnexureIi } from '../utils/annexureIi.js';
 import { wrapPortalUrlWithSso } from './refexOneSamlService.js';
-import { buildSignatureRenderOptions, getDefaultMugeshSignatureDataUrl, parseDataUrlImage, saveSignatureFile } from './signatureService.js';
+import {
+  buildSignatureRenderOptions,
+  getDefaultMugeshSignatureDataUrl,
+  getDefaultSusmithaSignatureDataUrl,
+  getDefaultRequesterPoSignerSignatureDataUrl,
+  parseDataUrlImage,
+  saveSignatureFile,
+} from './signatureService.js';
+
+const SUSMITHA_PO_NAME = 'Susmitha S';
+
+function normalizeRequesterPoSignerEmail(raw) {
+  const email = String(raw || '')
+    .trim()
+    .toLowerCase();
+  if (email === String(SUSMITHA_EMAIL).toLowerCase() || email.includes('susmitha.s@')) {
+    return String(SUSMITHA_EMAIL).toLowerCase();
+  }
+  return String(SASS_MUGESH_EMAIL).toLowerCase();
+}
+
+function requesterPoSignerDisplay(signer) {
+  if (isSusmithaActor(signer)) {
+    return {
+      name: String(signer?.name || '').trim() || SUSMITHA_PO_NAME,
+      designation: String(signer?.designation || '').trim(),
+      defaultSignature: getDefaultSusmithaSignatureDataUrl,
+    };
+  }
+  return {
+    name: 'Mugesh M',
+    designation: String(signer?.designation || '').trim() || 'IT Infrastructure Head',
+    defaultSignature: getDefaultMugeshSignatureDataUrl,
+  };
+}
 
 function todayYmd() {
   const d = new Date();
@@ -2500,12 +2539,35 @@ async function resolveRequesterPoL1(requesterId) {
 }
 
 async function resolveMugeshSigner() {
+  return resolveRequesterPoSigner(SASS_MUGESH_EMAIL);
+}
+
+async function resolveRequesterPoSigner(preferredEmail) {
+  const email = normalizeRequesterPoSignerEmail(preferredEmail);
+  const isSusmitha = email === String(SUSMITHA_EMAIL).toLowerCase();
+  const meta = isSusmitha
+    ? { email: SUSMITHA_EMAIL, name: SUSMITHA_PO_NAME }
+    : { email: SASS_MUGESH_EMAIL, name: SASS_MUGESH_NAME };
+  const userId = await ensureApproverUser(meta, 'CFO');
+  if (isSusmitha) {
+    try {
+      const { syncEmailNavPermissions } = await import('./permissionService.js');
+      await syncEmailNavPermissions(userId, meta.email);
+    } catch (err) {
+      console.warn('Susmitha PO Approval nav sync skipped:', err?.message || err);
+    }
+  }
   const [rows] = await pool.query(
-    `SELECT id, name, email, designation FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1`,
-    [SASS_MUGESH_EMAIL]
+    `SELECT id, name, email, designation FROM users WHERE id = ? LIMIT 1`,
+    [userId]
   );
-  if (!rows[0]) throw new Error('Mugesh is not configured as a user');
-  return rows[0];
+  if (rows[0]) return rows[0];
+  const [byEmail] = await pool.query(
+    `SELECT id, name, email, designation FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1`,
+    [meta.email]
+  );
+  if (!byEmail[0]) throw new Error(`${meta.name} is not configured as a user`);
+  return byEmail[0];
 }
 
 async function designationForUser(userRow) {
@@ -2526,10 +2588,17 @@ async function designationForUser(userRow) {
   return lookedUp.slice(0, 150);
 }
 
-async function assignRequesterPoMugesh(conn, poRow, actor) {
+async function assignRequesterPoMugesh(conn, poRow, actor, body = {}) {
   const prRow = await loadPrPoCreation(poRow.pr_id);
   if (!prIsRequesterPo(prRow)) return null;
-  const mugesh = await resolveMugeshSigner();
+  const preferredEmail =
+    body?.requesterPoSignerEmail ||
+    body?.requester_po_signer_email ||
+    body?.poSignerEmail ||
+    body?.signerEmail ||
+    SASS_MUGESH_EMAIL;
+  const mugesh = await resolveRequesterPoSigner(preferredEmail);
+  const display = requesterPoSignerDisplay(mugesh);
   const dueDate = new Date();
   dueDate.setDate(dueDate.getDate() + 2);
   const due = dueDate.toISOString().split('T')[0];
@@ -2548,19 +2617,20 @@ async function assignRequesterPoMugesh(conn, poRow, actor) {
      VALUES (?, 'PO_MUGESH_SIGN', 'CFO', ?, 'pending', ?)`,
     [poRow.pr_id, mugesh.id, due]
   );
-  return { mugesh, actor };
+  return { mugesh, actor, display };
 }
 
 function notifyRequesterPoMugesh(po, mugesh, actor) {
   if (!mugesh?.email) return;
+  const display = requesterPoSignerDisplay(mugesh);
   queuePoWorkflowNotification(po, {
     action: 'assign',
-    stageLabel: 'Mugesh Sign & Upload',
+    stageLabel: `${display.name} Sign & Upload`,
     recipientEmails: [mugesh.email],
-    recipientName: mugesh.name || 'Mugesh',
+    recipientName: display.name,
     actorName: actor?.name || 'Requester',
     actorRole: actor?.role || 'Requester',
-    remarks: `${po.poNumber || 'PO'} sent to Mugesh for sign and upload`,
+    remarks: `${po.poNumber || 'PO'} sent to ${display.name} for sign and upload`,
     portalUrl: poPortalUrl('/scm/po-approval'),
     ctaLabel: 'Sign & Upload',
     bccOps: false,
@@ -2837,7 +2907,7 @@ export async function createPurchaseOrder(user, prId, body) {
 
     let requesterSign = null;
     if (!skipApproval && requesterCreates) {
-      requesterSign = await assignRequesterPoMugesh(conn, { id: poId, pr_id: prId }, user);
+      requesterSign = await assignRequesterPoMugesh(conn, { id: poId, pr_id: prId }, user, body);
     } else if (!skipApproval) {
       const dueDate = new Date();
       dueDate.setDate(dueDate.getDate() + 2);
@@ -2876,7 +2946,7 @@ export async function createPurchaseOrder(user, prId, body) {
         skipApproval
           ? `Legacy/old PO ${poNumber} imported — created only (no approval workflow)`
           : requesterSign
-            ? `PO ${poNumber} created and sent to Mugesh for sign and upload`
+            ? `PO ${poNumber} created and sent to ${requesterSign.display?.name || requesterSign.mugesh?.name || 'approver'} for sign and upload`
             : `PO ${poNumber} created and sent for SCM Manager approval`,
       ]
     );
@@ -3870,11 +3940,25 @@ export async function listPurchaseOrders(
 
   // Cloud Subscription shells are not real POs — never list in SCM PO queues
   sql += ` AND COALESCE(po.purchase_type, 'purchase_order') <> 'sass'`;
-  if (isMugeshActor(user)) {
+  if (isRequesterPoSignerActor(user)) {
     sql += ` AND EXISTS (
       SELECT 1 FROM purchase_requests pr_own
       WHERE pr_own.id = po.pr_id AND pr_own.po_creation_by = 'requester'
-    ) AND COALESCE(po.po_sign_step, '') IN ('mugesh', 'signed')`;
+    ) AND COALESCE(po.po_sign_step, '') IN ('mugesh', 'signed')
+    AND (
+      po.signer_id = ?
+      OR EXISTS (
+        SELECT 1 FROM workflow_tasks wt
+        WHERE wt.pr_id = po.pr_id
+          AND wt.task_type = 'PO_MUGESH_SIGN'
+          AND wt.assigned_user_id = ?
+          AND (
+            wt.status = 'pending'
+            OR COALESCE(po.po_sign_step, '') = 'signed'
+          )
+      )
+    )`;
+    params.push(user.id, user.id);
   } else if (user.role === 'SCM Buyer' || user.role === 'SCM Manager') {
     sql += ` AND NOT EXISTS (
       SELECT 1 FROM purchase_requests pr_hide
@@ -6100,7 +6184,7 @@ export async function updatePurchaseOrder(user, poId, body) {
     }
 
     if (canRequesterRevise) {
-      requesterL1Assigned = await assignRequesterPoMugesh(conn, existing, user);
+      requesterL1Assigned = await assignRequesterPoMugesh(conn, existing, user, body);
     } else if (canBuyerRevise) {
       // Clear prior reject/sign state when reopening rejected or send-back draft
       await conn.query(
@@ -6395,20 +6479,31 @@ export async function decideRequesterPoL1(user, poId, action, remarks) {
 }
 
 export async function sendBackMugeshPoToRequester(user, poId, remarks) {
-  if (!isMugeshActor(user) && user.role !== 'Super Admin') {
-    throw new Error('Only Mugesh can send this PO back');
+  if (!isRequesterPoSignerActor(user) && user.role !== 'Super Admin') {
+    throw new Error('Only the assigned PO signer can send this PO back');
   }
   const [rows] = await pool.query(`SELECT * FROM purchase_orders WHERE id = ?`, [poId]);
   if (!rows.length) throw new Error('PO not found');
   const po = rows[0];
   if (po.status !== 'pending_approval' || String(po.po_sign_step || '') !== 'mugesh') {
-    throw new Error('PO is not waiting for Mugesh sign and upload');
+    throw new Error('PO is not waiting for sign and upload');
   }
   const prRow = po.pr_id ? await loadPrPoCreation(po.pr_id) : null;
   if (!prIsRequesterPo(prRow)) {
-    throw new Error('Send back from Mugesh is only for a requester-created PO');
+    throw new Error('Send back is only for a requester-created PO');
   }
   if (!remarks?.trim()) throw new Error('Send-back remarks are required');
+  const [taskRows] = await pool.query(
+    `SELECT assigned_user_id FROM workflow_tasks
+     WHERE pr_id = ? AND task_type = 'PO_MUGESH_SIGN' AND status = 'pending'
+     ORDER BY id DESC LIMIT 1`,
+    [po.pr_id]
+  );
+  const assignedId = Number(taskRows[0]?.assigned_user_id || 0);
+  if (user.role !== 'Super Admin' && assignedId && assignedId !== Number(user.id)) {
+    throw new Error('This PO is assigned to another approver');
+  }
+  const actorDisplay = requesterPoSignerDisplay(user);
 
   await pool.query(
     `UPDATE purchase_orders SET
@@ -6456,11 +6551,11 @@ export async function sendBackMugeshPoToRequester(user, poId, remarks) {
   if (reqRows[0]?.email) {
     queuePoWorkflowNotification(updated, {
       action: 'sendback',
-      stageLabel: 'Mugesh Sign — Sent Back',
+      stageLabel: `${actorDisplay.name} Sign — Sent Back`,
       recipientEmails: [reqRows[0].email],
       recipientName: reqRows[0].name || updated.requester || 'Requester',
-      actorName: 'Mugesh M',
-      actorRole: 'IT Infrastructure Head',
+      actorName: actorDisplay.name,
+      actorRole: actorDisplay.designation || user.role,
       remarks: remarks.trim(),
       portalUrl: poPortalUrl(`/scm/create-po?poId=${poId}&from=tasks`),
       ctaLabel: 'Revise PO',
@@ -6473,35 +6568,56 @@ export async function sendBackMugeshPoToRequester(user, poId, remarks) {
 }
 
 export async function uploadMugeshSignedPo(user, poId, body = {}) {
-  if (!isMugeshActor(user) && user.role !== 'Super Admin') {
-    throw new Error('Only Mugesh can sign and upload this PO');
+  if (!isRequesterPoSignerActor(user) && user.role !== 'Super Admin') {
+    throw new Error('Only the assigned PO signer can sign and upload this PO');
   }
   const [rows] = await pool.query(`SELECT * FROM purchase_orders WHERE id = ?`, [poId]);
   if (!rows.length) throw new Error('PO not found');
   const po = rows[0];
   if (po.status !== 'pending_approval' || String(po.po_sign_step || '') !== 'mugesh') {
-    throw new Error('PO is not waiting for Mugesh sign and upload');
+    throw new Error('PO is not waiting for sign and upload');
   }
-  const fileData = body.fileData || body.file_data || body.signatureImage || getDefaultMugeshSignatureDataUrl();
-  if (!fileData) throw new Error('Default Mugesh signature is not configured');
-  const parsed = parseDataUrlImage(String(fileData));
+  const [taskRows] = await pool.query(
+    `SELECT assigned_user_id FROM workflow_tasks
+     WHERE pr_id = ? AND task_type = 'PO_MUGESH_SIGN' AND status = 'pending'
+     ORDER BY id DESC LIMIT 1`,
+    [po.pr_id]
+  );
+  const assignedId = Number(taskRows[0]?.assigned_user_id || 0);
+  if (user.role !== 'Super Admin' && assignedId && assignedId !== Number(user.id)) {
+    throw new Error('This PO is assigned to another approver');
+  }
 
-  const signerId = isMugeshActor(user) ? user.id : (await resolveMugeshSigner()).id;
+  let signerId = isRequesterPoSignerActor(user) ? user.id : assignedId;
+  if (!signerId) {
+    signerId = (await resolveMugeshSigner()).id;
+  }
   const [signerRows] = await pool.query(
     `SELECT id, name, email, designation FROM users WHERE id = ? LIMIT 1`,
     [signerId]
   );
   const signer = signerRows[0];
   if (!signer) throw new Error('Signer user was not found');
-  const designation = (await designationForUser(signer)) || 'IT Infrastructure Head';
-  const signatureImagePath = await saveSignatureFile(parsed.buffer, parsed.ext, `mugesh_${poId}_${Date.now()}`);
+  const display = requesterPoSignerDisplay(signer);
+  const defaultSig = display.defaultSignature() || getDefaultRequesterPoSignerSignatureDataUrl(signer);
+  const fileData = body.fileData || body.file_data || body.signatureImage || defaultSig;
+  if (!fileData) throw new Error(`Default signature for ${display.name} is not configured`);
+  const parsed = parseDataUrlImage(String(fileData));
+
+  const lookedUpDesignation = await designationForUser(signer);
+  const designation = lookedUpDesignation || display.designation || '';
+  const signatureImagePath = await saveSignatureFile(
+    parsed.buffer,
+    parsed.ext,
+    `po_signer_${poId}_${Date.now()}`
+  );
 
   await pool.query(
     `UPDATE purchase_orders SET
        status = 'pending_buyer_verify',
        po_sign_step = 'signed',
        signer_id = ?,
-       signature_name = 'Mugesh M',
+       signature_name = ?,
        signature_image_path = ?,
        signature_image_data = ?,
        signer_designation = ?,
@@ -6511,9 +6627,10 @@ export async function uploadMugeshSignedPo(user, poId, body = {}) {
      WHERE id = ?`,
     [
       signer.id,
+      display.name,
       signatureImagePath,
       parsed.buffer,
-      designation || 'IT Infrastructure Head',
+      designation || null,
       String(body.remarks || '').trim() || null,
       poId,
     ]
@@ -6547,7 +6664,8 @@ export async function uploadMugeshSignedPo(user, poId, body = {}) {
         ...updated,
         poCreationBy: 'requester',
         poSignStep: 'signed',
-        signatureName: 'Mugesh M',
+        signatureName: display.name,
+        signerEmail: signer.email,
         signatureImagePath,
         signatureImageData: parsed.buffer,
       },
@@ -6555,8 +6673,9 @@ export async function uploadMugeshSignedPo(user, poId, body = {}) {
         fileName: `${safeNo}_signed.pdf`,
         signed: true,
         signature: {
-          name: 'Mugesh M',
-          designation: designation || 'IT Infrastructure Head',
+          name: display.name,
+          designation: designation || display.designation,
+          email: signer.email,
           imageDataUrl: parsed.dataUrl,
           date: updated.signedAt || '',
         },
@@ -6569,7 +6688,7 @@ export async function uploadMugeshSignedPo(user, poId, body = {}) {
     updated.pdfPath = fileName;
     updated.signedPdfPath = fileName;
   } catch (pdfErr) {
-    console.warn(`Mugesh signed PDF failed for ${updated?.poNumber || poId}:`, pdfErr.message);
+    console.warn(`PO signer PDF failed for ${updated?.poNumber || poId}:`, pdfErr.message);
   }
   const requesterId = await getPoRequesterId(po);
   if (po.pr_id && requesterId) {
@@ -6596,8 +6715,8 @@ export async function uploadMugeshSignedPo(user, poId, body = {}) {
         stageLabel: 'Buyer Final Verify',
         recipientEmails: [reqRows[0].email],
         recipientName: reqRows[0].name || updated.requester || 'Requester',
-        actorName: 'Mugesh M',
-        actorRole: designation || user.role,
+        actorName: display.name,
+        actorRole: designation || display.designation || user.role,
         remarks: String(body.remarks || '').trim() || 'Signed PO is ready for buyer final verification',
         portalUrl: poPortalUrl('/scm/buyer-final-verify'),
         ctaLabel: 'Open Buyer Final Verify',

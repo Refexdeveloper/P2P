@@ -14,6 +14,7 @@ export const SIGNATURE_UPLOAD_DIR = path.join(__dirname, '../../uploads/signatur
 export const SIGNATURE_SEED_DIR = path.join(__dirname, '../../assets/signatures');
 export const DEFAULT_SCM_MANAGER_SIGNATURE_FILE = 'rajeev_v_default.png';
 export const DEFAULT_MUGESH_SIGNATURE_FILE = 'mugesh_m_default.png';
+export const DEFAULT_SUSMITHA_SIGNATURE_FILE = 'susmitha_s_default.png';
 export const DEFAULT_MEET_SIGNATURE_FILE = 'meet_g_default.png';
 
 function ensureDir(dir) {
@@ -112,6 +113,28 @@ export async function ensureDefaultScmManagerSignatureFile() {
 
 export function getDefaultMugeshSignatureDataUrl() {
   return signatureFileToDataUrl(DEFAULT_MUGESH_SIGNATURE_FILE);
+}
+
+export function getDefaultSusmithaSignatureDataUrl() {
+  return signatureFileToDataUrl(DEFAULT_SUSMITHA_SIGNATURE_FILE);
+}
+
+/** Default seal/signature image for requester-PO Mugesh / Susmitha approvers. */
+export function getDefaultRequesterPoSignerSignatureDataUrl(actorOrEmail) {
+  const email = String(
+    typeof actorOrEmail === 'string' ? actorOrEmail : actorOrEmail?.email || ''
+  )
+    .trim()
+    .toLowerCase();
+  const name = String(
+    typeof actorOrEmail === 'string' ? '' : actorOrEmail?.name || actorOrEmail?.signatureName || ''
+  )
+    .trim()
+    .toLowerCase();
+  if (email.includes('susmitha.s@') || name.includes('susmitha')) {
+    return getDefaultSusmithaSignatureDataUrl();
+  }
+  return getDefaultMugeshSignatureDataUrl();
 }
 
 export function getDefaultMeetSignatureDataUrl() {
