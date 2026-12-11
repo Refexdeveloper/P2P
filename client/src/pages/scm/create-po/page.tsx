@@ -1457,6 +1457,71 @@ export default function CreatePOPage() {
     [loadLetterhead]
   );
 
+  type TypeChangePending =
+    | { kind: 'document'; nextDoc: 'purchase_order' | 'work_order' }
+    | { kind: 'poType'; nextType: PoType };
+
+  const [typeChangePending, setTypeChangePending] = useState<TypeChangePending | null>(null);
+
+  const requestDocumentTypeChange = useCallback(
+    (nextDoc: 'purchase_order' | 'work_order') => {
+      if (nextDoc === documentType) return;
+      setTypeChangePending({ kind: 'document', nextDoc });
+    },
+    [documentType]
+  );
+
+  const requestPoTypeChange = useCallback(
+    (nextType: PoType) => {
+      if (nextType === poType) return;
+      setTypeChangePending({ kind: 'poType', nextType });
+    },
+    [poType]
+  );
+
+  const cancelTypeChange = useCallback(() => {
+    setTypeChangePending(null);
+  }, []);
+
+  const confirmTypeChange = useCallback(() => {
+    if (!typeChangePending) return;
+    const pending = typeChangePending;
+    setTypeChangePending(null);
+    if (pending.kind === 'document') {
+      const nextDoc = pending.nextDoc;
+      const nextType = alignPoTypeWithDocument(poType, nextDoc);
+      setDocumentType(nextDoc);
+      prevDocumentTypeRef.current = nextDoc;
+      applyPoTypeTemplate(nextType, nextDoc);
+      return;
+    }
+    applyPoTypeTemplate(pending.nextType, documentType);
+  }, [typeChangePending, poType, documentType, applyPoTypeTemplate]);
+
+  const typeChangeFromLabel = useMemo(() => {
+    if (!typeChangePending) return '';
+    if (typeChangePending.kind === 'document') {
+      return documentType === 'work_order' ? 'Work Order' : 'Purchase Order';
+    }
+    return (
+      PO_TYPE_OPTIONS_BY_DOC[documentType].find((o) => o.id === poType)?.label ||
+      PO_TYPE_LABELS[poType] ||
+      poType
+    );
+  }, [typeChangePending, documentType, poType]);
+
+  const typeChangeToLabel = useMemo(() => {
+    if (!typeChangePending) return '';
+    if (typeChangePending.kind === 'document') {
+      return typeChangePending.nextDoc === 'work_order' ? 'Work Order' : 'Purchase Order';
+    }
+    return (
+      PO_TYPE_OPTIONS_BY_DOC[documentType].find((o) => o.id === typeChangePending.nextType)?.label ||
+      PO_TYPE_LABELS[typeChangePending.nextType] ||
+      typeChangePending.nextType
+    );
+  }, [typeChangePending, documentType]);
+
   const selectedLetterhead = useMemo(
     () => letterheadOptions.find((o) => o.id === letterheadId) || null,
     [letterheadOptions, letterheadId]
@@ -5846,13 +5911,7 @@ export default function CreatePOPage() {
                       <button
                     key={opt.id}
                         type="button"
-                    onClick={() => {
-                      const nextDoc = opt.id;
-                      const nextType = alignPoTypeWithDocument(poType, nextDoc);
-                      setDocumentType(nextDoc);
-                      prevDocumentTypeRef.current = nextDoc;
-                      applyPoTypeTemplate(nextType, nextDoc);
-                    }}
+                    onClick={() => requestDocumentTypeChange(opt.id)}
                     className={`flex-1 min-w-[160px] px-4 py-3 rounded-xl text-left border transition-colors cursor-pointer ${
                       documentType === opt.id
                         ? 'bg-[#1E88E5] text-white border-[#1E88E5] shadow-sm'
@@ -5897,7 +5956,7 @@ export default function CreatePOPage() {
                         <button
                           key={option.id}
                           type="button"
-                        onClick={() => applyPoTypeTemplate(option.id, documentType)}
+                        onClick={() => requestPoTypeChange(option.id)}
                           className={`px-4 py-2 text-sm font-medium rounded-lg cursor-pointer transition-colors ${
                             poType === option.id
                               ? 'bg-white text-[#1565C0] shadow-sm'
@@ -6436,6 +6495,46 @@ export default function CreatePOPage() {
               >
                 {cancelSubmitting ? 'Cancelling...' : 'Confirm Cancel'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Confirm: Document / PO Type change (terms & annexure reload) ── */}
+      {typeChangePending && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="bg-gradient-to-br from-amber-500 to-orange-600 px-6 py-5">
+              <h3 className="text-lg font-bold text-white">Change type?</h3>
+              <p className="text-amber-100 text-sm mt-1">
+                Your current terms and annexure edits may be lost
+              </p>
+            </div>
+            <div className="p-6 space-y-4">
+              <p className="text-sm text-gray-700 leading-relaxed">
+                You are changing from <strong>{typeChangeFromLabel}</strong> to{' '}
+                <strong>{typeChangeToLabel}</strong>.
+              </p>
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                If you proceed, letterhead, terms, and annexure will reload from the new type master.
+                Unsaved edits on this tab may be replaced.
+              </div>
+              <div className="flex gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={cancelTypeChange}
+                  className="flex-1 py-2.5 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 text-sm font-medium"
+                >
+                  Don&apos;t change
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmTypeChange}
+                  className="flex-1 py-2.5 bg-[#1E88E5] text-white rounded-lg hover:bg-[#1565C0] text-sm font-bold"
+                >
+                  OK, change type
+                </button>
+              </div>
             </div>
           </div>
         </div>
