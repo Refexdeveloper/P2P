@@ -1277,13 +1277,21 @@ function normalizeAnnexureIiBodyHtml(html) {
       ? [...firstRow[1].matchAll(/<(?:td|th)\b/gi)].length
       : 0;
 
+    const colClass =
+      cellCount === 3
+        ? ' annexure-ii-table-3col'
+        : cellCount === 4
+          ? ' annexure-ii-table-4col'
+          : cellCount === 5
+            ? ' annexure-ii-table-5col'
+            : '';
     if (/class\s*=/i.test(a)) {
       a = a.replace(/class\s*=\s*("|')([^"']*)\1/i, (_cm, q, cls) => {
-        const next = `${cls} annexure-ii-table${cellCount === 3 ? ' annexure-ii-table-3col' : ''}`.replace(/\s+/g, ' ').trim();
+        const next = `${cls} annexure-ii-table${colClass}`.replace(/\s+/g, ' ').trim();
         return `class=${q}${next}${q}`;
       });
     } else {
-      a = ` class="annexure-ii-table${cellCount === 3 ? ' annexure-ii-table-3col' : ''}"${a}`;
+      a = ` class="annexure-ii-table${colClass}"${a}`;
     }
 
     // Strip leftover inline widths on cells so fixed layout can use % cols.
@@ -1318,6 +1326,27 @@ function normalizeAnnexureIiBodyHtml(html) {
         `<col class="col-sno" style="width:8%" />` +
         `<col class="col-head" style="width:22%" />` +
         `<col class="col-desc" style="width:70%" />` +
+        `</colgroup>` +
+        cleanedInner;
+    } else if (cellCount === 4) {
+      // Scope matrix: Sl.No | Description | Owner | OE
+      cleanedInner =
+        `<colgroup>` +
+        `<col style="width:8%" />` +
+        `<col style="width:54%" />` +
+        `<col style="width:19%" />` +
+        `<col style="width:19%" />` +
+        `</colgroup>` +
+        cleanedInner;
+    } else if (cellCount === 5) {
+      // Tech spec: Sr No | Equipment | Units | Requirement | Vendor
+      cleanedInner =
+        `<colgroup>` +
+        `<col style="width:7%" />` +
+        `<col style="width:22%" />` +
+        `<col style="width:10%" />` +
+        `<col style="width:28%" />` +
+        `<col style="width:33%" />` +
         `</colgroup>` +
         cleanedInner;
     }
@@ -1449,6 +1478,38 @@ function resolveAnnexureIiTitleBar(row = {}) {
 /** Long WO default Annexure II uses the Annexure I table. III / IV and other headings stay as text. */
 function isDefaultAnnexureIiTableRow(row = {}) {
   return /^ANNEXURE-II$/i.test(resolveAnnexureIiTitleBar(row));
+}
+
+/**
+ * Scope matrix / tech-spec tables (and image-only uploads) need the full-page Annexure II
+ * card — nesting them in S.NO | HEADERS | DESCRIPTION squeezes columns on Long WO.
+ */
+function annexureIiRowNeedsFullBleed(row = {}) {
+  const desc = String(row.description || row.html || '');
+  if (/<table\b/i.test(desc)) return true;
+  const hasInlineImg = /<img\b|<figure\b/i.test(desc);
+  const hasGalleryImg =
+    Array.isArray(row.images) && row.images.some((img) => String(img?.src || img?.url || '').trim());
+  if (!(hasInlineImg || hasGalleryImg)) return false;
+  const withoutMedia = desc
+    .replace(/<figure\b[\s\S]*?<\/figure>/gi, '')
+    .replace(/<img\b[^>]*\/?>/gi, '');
+  return annexureHtmlIsEmpty(withoutMedia) || plainAnnexureText(withoutMedia).length < 40;
+}
+
+/** Split Long WO Annexure II: clause text → 3-col shell; tables/images → full-bleed pages. */
+function partitionAnnexureIiRowsForLongWo(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  const tableRows = [];
+  const textRows = [];
+  for (const row of list) {
+    if (isDefaultAnnexureIiTableRow(row) && !annexureIiRowNeedsFullBleed(row)) {
+      tableRows.push(row);
+    } else {
+      textRows.push(row);
+    }
+  }
+  return { tableRows, textRows };
 }
 
 function annexureIiItemHtml(row, opts = {}) {
@@ -1600,8 +1661,9 @@ function annexureIiPagesHtml(po, docLabel = 'Purchase Order', forPdf) {
   if (!rows.length) return '';
 
   const longWo = isLongWoDocument(po);
-  const tableRows = longWo ? rows.filter((row) => isDefaultAnnexureIiTableRow(row)) : [];
-  const textRows = longWo ? rows.filter((row) => !isDefaultAnnexureIiTableRow(row)) : rows;
+  const { tableRows, textRows } = longWo
+    ? partitionAnnexureIiRowsForLongWo(rows)
+    : { tableRows: [], textRows: rows };
 
   const tableSheet = tableRows.length
     ? wrapSheet(
@@ -1888,10 +1950,9 @@ export function buildPoPdfParts(poInput, options = {}) {
     (row) => !annexureIiRowIsEmpty(row)
   );
   const longWo = isLongWoDocument(po);
-  const annexureIiTableSource = longWo ? annexureIi.filter((row) => isDefaultAnnexureIiTableRow(row)) : [];
-  const annexureIiTextSource = longWo
-    ? annexureIi.filter((row) => !isDefaultAnnexureIiTableRow(row))
-    : annexureIi;
+  const { tableRows: annexureIiTableSource, textRows: annexureIiTextSource } = longWo
+    ? partitionAnnexureIiRowsForLongWo(annexureIi)
+    : { tableRows: [], textRows: annexureIi };
   const longWoAnnexureIi = annexureIiTableSource.length > 0;
 
   return {

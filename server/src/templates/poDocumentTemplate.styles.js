@@ -973,6 +973,62 @@ export const PO_STYLES = `
   .annexure-ii-body table.annexure-ii-table-3col th:nth-child(3) {
     width: 70% !important;
   }
+  /* Scope matrix: Sl.No | Description | Owner | OE */
+  .annexure-ii-body table.annexure-ii-table-4col td:first-child,
+  .annexure-ii-body table.annexure-ii-table-4col th:first-child {
+    width: 8% !important;
+    text-align: center;
+    font-weight: 700;
+  }
+  .annexure-ii-body table.annexure-ii-table-4col td:nth-child(2),
+  .annexure-ii-body table.annexure-ii-table-4col th:nth-child(2) {
+    width: 54% !important;
+  }
+  .annexure-ii-body table.annexure-ii-table-4col td:nth-child(3),
+  .annexure-ii-body table.annexure-ii-table-4col th:nth-child(3),
+  .annexure-ii-body table.annexure-ii-table-4col td:nth-child(4),
+  .annexure-ii-body table.annexure-ii-table-4col th:nth-child(4) {
+    width: 19% !important;
+    text-align: center;
+  }
+  /* Tech spec: Sr No | Equipment | Units | Requirement | Vendor */
+  .annexure-ii-body table.annexure-ii-table-5col td:first-child,
+  .annexure-ii-body table.annexure-ii-table-5col th:first-child {
+    width: 7% !important;
+    text-align: center;
+    font-weight: 700;
+  }
+  .annexure-ii-body table.annexure-ii-table-5col td:nth-child(2),
+  .annexure-ii-body table.annexure-ii-table-5col th:nth-child(2) {
+    width: 22% !important;
+  }
+  .annexure-ii-body table.annexure-ii-table-5col td:nth-child(3),
+  .annexure-ii-body table.annexure-ii-table-5col th:nth-child(3) {
+    width: 10% !important;
+    text-align: center;
+  }
+  .annexure-ii-body table.annexure-ii-table-5col td:nth-child(4),
+  .annexure-ii-body table.annexure-ii-table-5col th:nth-child(4) {
+    width: 28% !important;
+  }
+  .annexure-ii-body table.annexure-ii-table-5col td:nth-child(5),
+  .annexure-ii-body table.annexure-ii-table-5col th:nth-child(5) {
+    width: 33% !important;
+  }
+  /* Safety: never squeeze a matrix table inside Long WO S.NO/HEADERS/DESCRIPTION shell */
+  table.annexure-table td > table,
+  table.annexure-table td table.annexure-ii-table {
+    width: 100% !important;
+    max-width: 100% !important;
+    table-layout: fixed !important;
+    border-collapse: collapse !important;
+  }
+  table.annexure-table td > table td,
+  table.annexure-table td > table th {
+    word-break: break-word !important;
+    overflow-wrap: anywhere !important;
+    white-space: normal !important;
+  }
   .annexure-ii-body table td p,
   .annexure-ii-body table th p {
     margin: 3px 0;
