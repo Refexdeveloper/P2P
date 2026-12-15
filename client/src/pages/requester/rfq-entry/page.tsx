@@ -3,8 +3,10 @@ import { Link, useNavigate } from 'react-router-dom';
 import DashboardLayout from '../../../components/feature/DashboardLayout';
 import RfqListExpandedRow from '../../../components/feature/RfqListExpandedRow';
 import { taskApi, rfqApi } from '../../../services/api';
-import { PM_PAGE_BG } from '../../../constants/pmTheme';
 import { formatMoney } from '../../../constants/currency';
+import '../../../styles/dashboard-fx.css';
+import '../../../styles/match-fx.css';
+import '../../../styles/rfq-fx.css';
 
 interface RequesterTask {
   id: string;
@@ -42,7 +44,7 @@ function routeBadge(task: RequesterTask): { label: string; className: string } |
   if (vendor === 'it' || vendor === 'it_vendor' || vendor === 'it_vendor_selection') {
     return {
       label: 'IT Vendor Selection',
-      className: 'bg-sky-100 text-sky-800',
+      className: 'bg-[#dff3f6] text-[#0b5361]',
     };
   }
   if (vendor === 'own') {
@@ -56,7 +58,7 @@ function routeBadge(task: RequesterTask): { label: string; className: string } |
 
 const softWash = {
   background:
-    'radial-gradient(120% 90% at 100% 0%, rgba(30, 136, 229, 0.10) 0%, rgba(255,255,255,0) 55%)',
+    'radial-gradient(120% 90% at 100% 0%, rgba(23, 162, 180, 0.10) 0%, rgba(255,255,255,0) 55%)',
 } as const;
 
 export default function RequesterRfqTaskListPage() {
@@ -142,15 +144,23 @@ export default function RequesterRfqTaskListPage() {
 
   return (
     <DashboardLayout>
-      <div className="min-h-full" style={{ background: PM_PAGE_BG }}>
-        <div className="p-5 sm:p-6">
-          <div className="mb-5">
-            <h1 className="text-xl font-bold text-[#2C3E50]">Reginold RFQ Entry</h1>
-            <p className="mt-1 text-sm text-slate-500">
-              IT Vendor Selection and New Joiners land here. Open one PR, or select related routes and Group them into one vendor quote.
-            </p>
+      <div className="tasks-fx min-h-full">
+        <section className="tfx-hero tfx-hero--plain rfe-hero">
+          <div className="tfx-bubbles" aria-hidden="true">
+            <i /><i /><i /><i /><i /><i /><i />
           </div>
-
+          <div className="tfx-hero-content">
+            <div className="min-w-0">
+              <h1>
+                <span className="tfx-shimmer">Reginold RFQ Entry</span>
+              </h1>
+              <p>
+                IT Vendor Selection and New Joiners land here. Open one PR, or group related PRs into one vendor quote.
+              </p>
+            </div>
+          </div>
+        </section>
+        <div className="rfe-body relative z-[4] -mt-16">
           {error && (
             <div className="mb-4 rounded-xl border border-rose-100 bg-rose-50 px-3.5 py-3 text-sm text-rose-700">
               {error}
@@ -159,7 +169,7 @@ export default function RequesterRfqTaskListPage() {
 
           {/* Group bar — always visible inside RFQ Entry */}
           {!loading && tasks.length > 0 ? (
-            <div className="mb-4 rounded-2xl border border-[#90CAF9]/70 bg-white p-3.5 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:p-4">
+            <div className="mb-4 rounded-2xl border border-[#a9dbe2]/70 bg-white p-3.5 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:p-4">
               <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
                 <div className="min-w-0 flex-1" ref={pickerRef}>
                   <label className="mb-1.5 block text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
@@ -168,11 +178,11 @@ export default function RequesterRfqTaskListPage() {
                   <button
                     type="button"
                     onClick={() => setPickerOpen((o) => !o)}
-                    className="flex w-full items-center justify-between gap-2 rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-left text-sm font-medium text-slate-800 hover:border-[#90CAF9]"
+                    className="flex w-full items-center justify-between gap-2 rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-left text-sm font-medium text-slate-800 hover:border-[#a9dbe2]"
                     aria-expanded={pickerOpen}
                   >
                     <span className="min-w-0 truncate">
-                      <i className="ri-route-line mr-1.5 text-[#1E88E5]" />
+                      <i className="ri-route-line mr-1.5 text-[#0f6b7a]" />
                       {pickerLabel}
                     </span>
                     <i className={`ri-arrow-${pickerOpen ? 'up' : 'down'}-s-line shrink-0 text-lg text-slate-500`} />
@@ -184,7 +194,7 @@ export default function RequesterRfqTaskListPage() {
                           <button
                             type="button"
                             onClick={toggleSelectAll}
-                            className="text-xs font-semibold text-[#1E88E5] hover:underline"
+                            className="text-xs font-semibold text-[#0f6b7a] hover:underline"
                           >
                             {allSelected ? 'Clear all' : 'Select all'}
                           </button>
@@ -198,19 +208,19 @@ export default function RequesterRfqTaskListPage() {
                           return (
                             <label
                               key={task.id}
-                              className={`flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2 hover:bg-[#E3F2FD]/60 ${
-                                selected ? 'bg-[#E3F2FD]/40' : ''
+                              className={`flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-2 hover:bg-[#e6f6f8]/60 ${
+                                selected ? 'bg-[#e6f6f8]/40' : ''
                               }`}
                             >
                               <input
                                 type="checkbox"
                                 checked={selected}
                                 onChange={() => toggleSelect(task.prId)}
-                                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#1E88E5] focus:ring-[#1E88E5]"
+                                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#0f6b7a] focus:ring-[#0f6b7a]"
                               />
                               <span className="min-w-0">
                                 <span className="flex flex-wrap items-center gap-1.5">
-                                  <span className="text-xs font-bold text-[#1E88E5]">{task.prNumber}</span>
+                                  <span className="text-xs font-bold text-[#0f6b7a]">{task.prNumber}</span>
                                   {badge ? (
                                     <span
                                       className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${badge.className}`}
@@ -271,9 +281,9 @@ export default function RequesterRfqTaskListPage() {
           <div className="relative overflow-hidden rounded-2xl border border-transparent bg-[#F8FAFC]/90 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:rounded-[18px]">
             <div className="pointer-events-none absolute inset-0" style={softWash} />
 
-            <div className="relative z-[1] flex flex-wrap items-center justify-between gap-3 border-b border-slate-100/80 bg-gradient-to-r from-white to-[#E3F2FD]/40 px-4 py-4 sm:px-5">
+            <div className="relative z-[1] flex flex-wrap items-center justify-between gap-3 border-b border-slate-100/80 bg-gradient-to-r from-white to-[#e6f6f8]/40 px-4 py-4 sm:px-5">
               <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#E3F2FD] text-[#1E88E5]">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#e6f6f8] text-[#0f6b7a]">
                   <i className="ri-file-edit-line text-lg"></i>
                 </div>
                 <div>
@@ -283,7 +293,7 @@ export default function RequesterRfqTaskListPage() {
                   <h2 className="text-sm font-semibold text-[#2C3E50] sm:text-base">Pending RFQ Tasks</h2>
                 </div>
               </div>
-              <span className="rounded-full bg-[#E3F2FD] px-3 py-1 text-xs font-semibold text-[#1E88E5]">
+              <span className="rounded-full bg-[#e6f6f8] px-3 py-1 text-xs font-semibold text-[#0f6b7a]">
                 {tasks.length} task{tasks.length !== 1 ? 's' : ''}
               </span>
             </div>
@@ -292,7 +302,7 @@ export default function RequesterRfqTaskListPage() {
               <div className="relative z-[1] p-8 text-center text-sm text-slate-500">Loading tasks...</div>
             ) : tasks.length === 0 ? (
               <div className="relative z-[1] px-6 py-12 text-center">
-                <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#E3F2FD] text-[#1E88E5]">
+                <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#e6f6f8] text-[#0f6b7a]">
                   <i className="ri-file-edit-line text-2xl"></i>
                 </div>
                 <p className="text-sm font-medium text-slate-700">No RFQ entry tasks</p>
@@ -312,7 +322,7 @@ export default function RequesterRfqTaskListPage() {
                       <div key={task.id} className="space-y-2">
                         <div
                           className={`relative overflow-hidden rounded-2xl border bg-white p-4 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:rounded-[18px] ${
-                            selected || open ? 'border-[#90CAF9]' : 'border-transparent hover:border-[#90CAF9]'
+                            selected || open ? 'border-[#a9dbe2]' : 'border-transparent hover:border-[#a9dbe2]'
                           }`}
                         >
                           <div className="pointer-events-none absolute inset-0" style={softWash} />
@@ -323,11 +333,11 @@ export default function RequesterRfqTaskListPage() {
                                   type="checkbox"
                                   checked={selected}
                                   onChange={() => toggleSelect(task.prId)}
-                                  className="mt-1 h-4 w-4 rounded border-slate-300 text-[#1E88E5] focus:ring-[#1E88E5]"
+                                  className="mt-1 h-4 w-4 rounded border-slate-300 text-[#0f6b7a] focus:ring-[#0f6b7a]"
                                 />
                                 <span className="min-w-0">
                                   <div className="flex flex-wrap items-center gap-1.5">
-                                    <p className="text-sm font-bold text-[#1E88E5]">{task.prNumber}</p>
+                                    <p className="text-sm font-bold text-[#0f6b7a]">{task.prNumber}</p>
                                     {badge ? (
                                       <span
                                         className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${badge.className}`}
@@ -349,7 +359,7 @@ export default function RequesterRfqTaskListPage() {
                                 type="button"
                                 onClick={() => setExpandedPrId(open ? null : task.prId)}
                                 className={`flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl ${
-                                  open ? 'bg-[#1E88E5] text-white' : 'bg-[#E3F2FD] text-[#1E88E5]'
+                                  open ? 'bg-[#0f6b7a] text-white' : 'bg-[#e6f6f8] text-[#0f6b7a]'
                                 }`}
                               >
                                 <i className={`ri-arrow-${open ? 'down' : 'right'}-s-line text-lg`}></i>
@@ -361,7 +371,7 @@ export default function RequesterRfqTaskListPage() {
                               </p>
                               <Link
                                 to={`/requester/rfq-entry/${task.prId}?taskId=${task.taskId}`}
-                                className="inline-flex items-center gap-1 rounded-xl bg-[#1E88E5] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1565C0]"
+                                className="inline-flex items-center gap-1 rounded-xl bg-[#0f6b7a] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0b5361]"
                               >
                                 <i className="ri-pencil-line"></i>
                                 Open RFQ
@@ -380,7 +390,7 @@ export default function RequesterRfqTaskListPage() {
                                   actionSlot={
                                     <Link
                                       to={`/requester/rfq-entry/${task.prId}?taskId=${task.taskId}`}
-                                      className="rounded-xl bg-[#1E88E5] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1565C0]"
+                                      className="rounded-xl bg-[#0f6b7a] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0b5361]"
                                     >
                                       Open RFQ Entry
                                     </Link>
@@ -405,7 +415,7 @@ export default function RequesterRfqTaskListPage() {
                             type="checkbox"
                             checked={allSelected}
                             onChange={toggleSelectAll}
-                            className="h-4 w-4 rounded border-slate-300 text-[#1E88E5] focus:ring-[#1E88E5]"
+                            className="h-4 w-4 rounded border-slate-300 text-[#0f6b7a] focus:ring-[#0f6b7a]"
                             aria-label="Select all RFQ tasks"
                           />
                         </th>
@@ -431,8 +441,8 @@ export default function RequesterRfqTaskListPage() {
                         const badge = routeBadge(task);
                         const rowBorder =
                           open || selected
-                            ? 'border-[#90CAF9]'
-                            : 'border-transparent group-hover:border-[#90CAF9]';
+                            ? 'border-[#a9dbe2]'
+                            : 'border-transparent group-hover:border-[#a9dbe2]';
                         const rowShadow = open
                           ? 'shadow-[0_14px_32px_-14px_rgba(15,23,42,0.18)]'
                           : 'shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] group-hover:shadow-[0_14px_32px_-14px_rgba(15,23,42,0.16)]';
@@ -446,7 +456,7 @@ export default function RequesterRfqTaskListPage() {
                                   type="checkbox"
                                   checked={selected}
                                   onChange={() => toggleSelect(task.prId)}
-                                  className="h-4 w-4 rounded border-slate-300 text-[#1E88E5] focus:ring-[#1E88E5]"
+                                  className="h-4 w-4 rounded border-slate-300 text-[#0f6b7a] focus:ring-[#0f6b7a]"
                                   aria-label={`Select ${task.prNumber}`}
                                 />
                               </td>
@@ -457,7 +467,7 @@ export default function RequesterRfqTaskListPage() {
                                   type="button"
                                   onClick={() => setExpandedPrId(open ? null : task.prId)}
                                   className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl ${
-                                    open ? 'bg-[#1E88E5] text-white' : 'bg-[#E3F2FD] text-[#1E88E5]'
+                                    open ? 'bg-[#0f6b7a] text-white' : 'bg-[#e6f6f8] text-[#0f6b7a]'
                                   }`}
                                   aria-expanded={open}
                                 >
@@ -465,7 +475,7 @@ export default function RequesterRfqTaskListPage() {
                                 </button>
                               </td>
                               <td
-                                className={`whitespace-nowrap border border-x-0 bg-white px-3 py-4 font-bold text-[#1E88E5] sm:py-5 ${rowBorder}`}
+                                className={`whitespace-nowrap border border-x-0 bg-white px-3 py-4 font-bold text-[#0f6b7a] sm:py-5 ${rowBorder}`}
                               >
                                 <div className="flex flex-col gap-1">
                                   <span>{task.prNumber}</span>
@@ -514,7 +524,7 @@ export default function RequesterRfqTaskListPage() {
                                 <div className="flex justify-end">
                                   <Link
                                     to={`/requester/rfq-entry/${task.prId}?taskId=${task.taskId}`}
-                                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E88E5] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1565C0]"
+                                    className="inline-flex whitespace-nowrap items-center gap-1.5 rounded-xl bg-[#0f6b7a] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0b5361]"
                                   >
                                     <i className="ri-pencil-line"></i>
                                     Open RFQ Entry
@@ -530,7 +540,7 @@ export default function RequesterRfqTaskListPage() {
                                 actionSlot={
                                   <Link
                                     to={`/requester/rfq-entry/${task.prId}?taskId=${task.taskId}`}
-                                    className="rounded-xl bg-[#1E88E5] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1565C0]"
+                                    className="rounded-xl bg-[#0f6b7a] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0b5361]"
                                   >
                                     Open RFQ Entry
                                   </Link>

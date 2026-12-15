@@ -1,34 +1,39 @@
 import pool from '../config/db.js';
 import { isMugeshActor, isSrivathsActor, isSusmithaActor } from '../templates/emailUtils.js';
+import { rebrandEmail } from '../utils/siplBrand.js';
+
+function brandEmailKey(email) {
+  return rebrandEmail(String(email || '').trim().toLowerCase());
+}
 
 export const SUPER_ADMIN_ROLE = 'Super Admin';
 
 /** Known users who must always resolve to a specific P2P role (Srivaths = Group CTO in UI; system role CFO). */
 const EMAIL_ROLE_OVERRIDES = {
-  'srivaths.varadharajan@refex.co.in': 'CFO',
-  'tapas.s@refex.co.in': 'Accounts Payable',
-  'meet.g@refex.co.in': 'SCM Manager',
+  'srivaths.varadharajan@sipl.local': 'CFO',
+  'tapas.s@sipl.local': 'Accounts Payable',
+  'meet.g@sipl.local': 'SCM Manager',
 };
 
 /** Per-user nav override. Dinesh: insights only. Tapas: accounts module. Susmitha: PO Approval. */
 const EMAIL_NAV_PERMISSIONS = {
-  'srivaths.varadharajan@refex.co.in': ['nav.cfo_insights', 'nav.tasks'],
-  'dinesh@refex.co.in': ['nav.cfo_insights', 'nav.tasks'],
-  'tapas.s@refex.co.in': ['nav.accounts_dashboard', 'nav.invoice_verification', 'nav.payment'],
-  'susmitha.s@refex.co.in': ['nav.po_approval', 'nav.tasks'],
+  'srivaths.varadharajan@sipl.local': ['nav.cfo_insights', 'nav.tasks'],
+  'dinesh@sipl.local': ['nav.cfo_insights', 'nav.tasks'],
+  'tapas.s@sipl.local': ['nav.accounts_dashboard', 'nav.invoice_verification', 'nav.payment'],
+  'susmitha.s@sipl.local': ['nav.po_approval', 'nav.tasks'],
 };
 
 export function getEmailNavPermissionOverride(email) {
-  return EMAIL_NAV_PERMISSIONS[String(email || '').trim().toLowerCase()] || null;
+  return EMAIL_NAV_PERMISSIONS[brandEmailKey(email)] || null;
 }
 
 /** UI designation for header/profile — Srivaths is Group CTO, Mugesh has none. */
 export function resolveUserDisplayRole(userRow = {}) {
-  const email = String(userRow.email || '').trim().toLowerCase();
+  const email = brandEmailKey(userRow.email);
   const name = String(userRow.name || '').trim();
   if (isSrivathsActor({ email, name })) return 'Group CTO';
-  if (email === 'dinesh@refex.co.in') return 'Group Chief Executive Officer';
-  if (email === 'meet.g@refex.co.in') return 'COO-RGML';
+  if (email === 'dinesh@sipl.local') return 'Group Chief Executive Officer';
+  if (email === 'meet.g@sipl.local') return 'COO-RGML';
   if (isMugeshActor({ email, name }) || isSusmithaActor({ email, name })) return '';
   const role = String(userRow.role || '').trim();
   if (role === 'HOD Approver') return 'L1 Manager';
@@ -50,7 +55,7 @@ export async function syncEmailNavPermissions(userId, email) {
 }
 
 export async function applyEmailRoleOverride(userRow) {
-  const email = String(userRow.email || '').trim().toLowerCase();
+  const email = brandEmailKey(userRow.email);
   const targetRole = EMAIL_ROLE_OVERRIDES[email];
   if (!targetRole) return userRow;
 
@@ -62,7 +67,7 @@ export async function applyEmailRoleOverride(userRow) {
 
   // Meet must keep the full SCM Manager menu (PO Approval, sign, upload), even if SSO
   // first created him with another role's permissions.
-  if (email === 'meet.g@refex.co.in') {
+  if (email === 'meet.g@sipl.local') {
     const defaults = ROLE_DEFAULT_PERMISSIONS['SCM Manager'] || [];
     const [rows] = await pool.query(
       `SELECT permission_code FROM user_permissions WHERE user_id = ?`,
@@ -97,7 +102,7 @@ export const NAV_ITEMS = [
   { code: 'nav.requester_buyer_final_verify', label: 'Buyer Final Verify', path: '/scm/buyer-final-verify', icon: 'ri-shield-check-line', group: 'Requester', sort: 14 },
   { code: 'nav.track_pr', label: 'Track PR', path: '/requester/track-pr', icon: 'ri-search-line', group: 'Requester', sort: 13 },
   { code: 'nav.requester_vendor_po_acceptance', label: 'Vendor PO Acceptance', path: '/requester/vendor-po-acceptance', icon: 'ri-shake-hands-line', group: 'Requester', sort: 14 },
-  { code: 'nav.requester_vendor_invoice', label: 'Vendor Invoice', path: '/requester/vendor-invoice', icon: 'ri-file-invoice-line', group: 'Requester', sort: 16 },
+  { code: 'nav.requester_vendor_invoice', label: 'Vendor Invoice', path: '/requester/vendor-invoice', icon: 'ri-bill-line', group: 'Requester', sort: 16 },
   { code: 'nav.pr_manager_dashboard', label: 'My Tasks', path: '/tasks', icon: 'ri-task-line', group: 'L2 Manager', sort: 20 },
   { code: 'nav.rfq_approval', label: 'RFQ Approval', path: '/rfq-approval', icon: 'ri-bar-chart-box-line', group: 'Approvals', sort: 30 },
   { code: 'nav.tasks', label: 'My Tasks', path: '/tasks', icon: 'ri-task-line', group: 'General', sort: 40 },
@@ -123,7 +128,7 @@ export const NAV_ITEMS = [
   { code: 'nav.po_approval', label: 'PO Approval', path: '/scm/po-approval', icon: 'ri-checkbox-circle-line', group: 'SCM', sort: 69 },
   { code: 'nav.buyer_final_verify', label: 'Approved PO verification', path: '/scm/buyer-final-verify', icon: 'ri-shield-check-line', group: 'SCM', sort: 70 },
   { code: 'nav.vendor_po_acceptance', label: 'Vendor PO Acceptance', path: '/scm/vendor-po-acceptance', icon: 'ri-shake-hands-line', group: 'SCM', sort: 71 },
-  { code: 'nav.vendor_invoice', label: 'Vendor Invoice', path: '/scm/vendor-invoice', icon: 'ri-file-invoice-line', group: 'SCM', sort: 72 },
+  { code: 'nav.vendor_invoice', label: 'Vendor Invoice', path: '/scm/vendor-invoice', icon: 'ri-bill-line', group: 'SCM', sort: 72 },
   { code: 'nav.grn', label: 'GRN', path: '/grn', icon: 'ri-truck-line', group: 'SCM', sort: 73 },
   { code: 'nav.accounts_dashboard', label: 'Dashboard', path: '/accounts/dashboard', icon: 'ri-dashboard-line', group: 'Accounts', sort: 79 },
   { code: 'nav.invoice_verification', label: '3-Way Match', path: '/accounts/invoice-verification', icon: 'ri-file-search-line', group: 'Accounts', sort: 80 },
@@ -179,9 +184,6 @@ export const ROLE_DEFAULT_PERMISSIONS = {
     'nav.po_letterhead_master',
     'nav.letterhead_master',
     'nav.po_excel_import',
-    'nav.vendor_quotation',
-    'nav.vendor_comparison',
-    'nav.technical_clearance',
     'nav.po_approval',
     'nav.vendor_invoice',
     'nav.grn',
@@ -371,6 +373,10 @@ export function resolvePermissionCodesFromStored(role, storedCodes = []) {
       if (rfqIdx >= 0) stored.splice(rfqIdx, 1);
       const vaIdx = stored.indexOf('nav.vendor_po_acceptance');
       if (vaIdx >= 0) stored.splice(vaIdx, 1);
+      for (const drop of ['nav.vendor_quotation', 'nav.vendor_comparison', 'nav.technical_clearance']) {
+        const dropIdx = stored.indexOf(drop);
+        if (dropIdx >= 0) stored.splice(dropIdx, 1);
+      }
     }
     if (role === 'SCM Manager') {
       healCodes.push(
@@ -456,6 +462,9 @@ export async function getUserPermissionCodes(userId, role, email = null) {
           if (stored.includes('nav.tasks')) removeCodes.push('nav.tasks');
           if (stored.includes('nav.rfq_approval')) removeCodes.push('nav.rfq_approval');
           if (stored.includes('nav.vendor_po_acceptance')) removeCodes.push('nav.vendor_po_acceptance');
+          if (stored.includes('nav.vendor_quotation')) removeCodes.push('nav.vendor_quotation');
+          if (stored.includes('nav.vendor_comparison')) removeCodes.push('nav.vendor_comparison');
+          if (stored.includes('nav.technical_clearance')) removeCodes.push('nav.technical_clearance');
         }
         if (role === 'SCM Manager') {
           healCodes.push(
@@ -658,7 +667,7 @@ function authUserFromParts(effectiveUser, permissions, navigation) {
 
 /** Role menus in memory so SAML can redirect before permission queries. */
 export async function buildFastAuthUser(userRow) {
-  const email = String(userRow?.email || '').trim().toLowerCase();
+  const email = brandEmailKey(userRow?.email);
   const overrideRole = EMAIL_ROLE_OVERRIDES[email];
   const effectiveUser =
     overrideRole && userRow.role !== overrideRole ? { ...userRow, role: overrideRole } : userRow;

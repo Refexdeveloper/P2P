@@ -1613,7 +1613,7 @@ export default function TrackPRPage() {
                                               <div className="bg-white rounded-lg border border-[#a9dbe2] p-4">
                                                 <div className="flex items-start gap-3 mb-3">
                                                   <div className="w-10 h-10 rounded-lg bg-[#e6f6f8] flex items-center justify-center shrink-0">
-                                                    <i className="ri-file-invoice-line text-xl text-[#0f6b7a]"></i>
+                                                    <i className="ri-bill-line text-xl text-[#0f6b7a]"></i>
                                                   </div>
                                                   <div className="min-w-0">
                                                     <h4 className="text-sm font-semibold text-gray-900">
@@ -2130,20 +2130,35 @@ export default function TrackPRPage() {
                     >
                       Previous
                     </button>
-                    {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
-                      <button
-                        key={page}
-                        type="button"
-                        onClick={() => setCurrentPage(page)}
-                        className={`flex h-8 min-w-[2rem] cursor-pointer items-center justify-center rounded-xl text-xs font-semibold ${
-                          currentPage === page
-                            ? 'bg-[#0f6b7a] text-white shadow-sm hover:bg-[#0b5361]'
-                            : 'border border-transparent bg-white text-slate-700 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.10)] hover:border-[#a9dbe2]'
-                        }`}
-                      >
-                        {page}
-                      </button>
-                    ))}
+                    {Array.from({ length: totalPages }, (_, i) => i + 1)
+                      .filter((page) => page === 1 || page === totalPages || Math.abs(page - currentPage) <= 1)
+                      .reduce<(number | '…')[]>((items, page, index, pages) => {
+                        if (index > 0 && page - pages[index - 1] > 1) items.push('…');
+                        items.push(page);
+                        return items;
+                      }, [])
+                      .map((page, index) =>
+                        page === '…' ? (
+                          <span key={`ellipsis-${index}`} className="px-2 text-xs text-slate-400" aria-hidden>
+                            …
+                          </span>
+                        ) : (
+                          <button
+                            key={page}
+                            type="button"
+                            aria-label={`Page ${page}`}
+                            aria-current={currentPage === page ? 'page' : undefined}
+                            onClick={() => setCurrentPage(page)}
+                            className={`flex h-8 min-w-[2rem] cursor-pointer items-center justify-center rounded-xl px-2 text-xs font-semibold ${
+                              currentPage === page
+                                ? 'bg-[#0f6b7a] text-white shadow-sm hover:bg-[#0b5361]'
+                                : 'border border-transparent bg-white text-slate-700 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.10)] hover:border-[#a9dbe2]'
+                            }`}
+                          >
+                            {page}
+                          </button>
+                        )
+                      )}
                     <button
                       type="button"
                       onClick={() => setCurrentPage(Math.min(totalPages, currentPage + 1))}

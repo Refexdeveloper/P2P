@@ -4,6 +4,10 @@ import {
   allQuotationFilesForRound,
   type QuotationFileView,
 } from '../../utils/quotationFiles';
+import VendorCompareBoard from './VendorCompareBoard';
+import '../../styles/dashboard-fx.css';
+import '../../styles/match-fx.css';
+import '../../styles/rfq-fx.css';
 
 const formatCurrency = (amount: number) =>
   new Intl.NumberFormat('en-IN', {
@@ -116,6 +120,10 @@ interface Props {
   compact?: boolean;
   /** Show only each vendor’s latest quote. Older quotation rounds stay hidden. */
   latestOnly?: boolean;
+  /** `board` = simple side-by-side view of the latest quotes with a Select winner button. */
+  layout?: 'statement' | 'board';
+  /** Board only: show a Select winner button per vendor. */
+  onChooseVendor?: (id: number, vendorName: string) => void;
 }
 
 function revisionLabel(round: number) {
@@ -409,6 +417,8 @@ export default function VendorComparisonMatrix({
   poId,
   compact = false,
   latestOnly = false,
+  layout = 'statement',
+  onChooseVendor,
 }: Props) {
   const { pr, vendors, parameters, recommendedVendorId } = data;
   const activeVendorId = selectedVendorId ?? recommendedVendorId;
@@ -759,6 +769,70 @@ export default function VendorComparisonMatrix({
     );
   };
 
+  if (layout === 'board') {
+    const latest = columnMeta.filter(({ col, t }) => col.isLatest && t.landed > 0);
+    const termParams = [...sheetMakeParams, ...technicalSheetParams];
+    const termText = (col: RevColumn, param: (typeof termParams)[number]) => {
+      if (isHdgParam(param) || isFreightParam(param)) {
+        const d = statusValueDisplay(cellExtra(col.values, paramKeys(param)));
+        return d.mode === 'number' ? `₹${formatNum(Number(d.value))}` : d.mode === 'empty' ? '' : String(d.value);
+      }
+      const raw =
+        col.values[param.id] ??
+        col.values[param.label] ??
+        (isMakeLikeParam(param) ? col.values.make ?? col.values.Make ?? col.values.brand ?? col.values.Brand : undefined);
+      if (raw === undefined || raw === null || raw === '') return '';
+      return param.type === 'boolean' ? (raw ? 'Yes' : 'No') : String(raw);
+    };
+    return (
+      <>
+        {fileError && (
+          <div className="rfe-note red" role="alert">
+            <i className="ri-error-warning-line"></i>
+            <span>{fileError}</span>
+          </div>
+        )}
+        <VendorCompareBoard
+          winnerId={activeVendorId}
+          onSelectWinner={onChooseVendor}
+          gstLabel={gstRowLabel.replace('Add: ', '')}
+          waiting={vendors
+            .filter((v) => !latest.some(({ col }) => Number(col.vendorId) === Number(v.id)))
+            .map((v) => v.name)}
+          items={displayLines.map((li) => ({
+            id: String(li.id),
+            description: li.description,
+            quantity: Number(li.quantity) || 0,
+            uom: li.uom || 'Nos',
+          }))}
+          charges={sheetCostParams.map((p) => p.label)}
+          terms={termParams.map((p) => p.label)}
+          vendors={latest.map(({ col, t }) => ({
+            id: Number(col.vendorId),
+            name: col.vendorName,
+            roundLabel: `Round ${col.round}`,
+            total: t.landed,
+            gst: t.gst,
+            lines: displayLines.map((li, idx) => {
+              if (String(li.id) === 'total') {
+                const { amount } = exclusiveFromInclusive(Number(col.values.quotedPrice) || 0);
+                return { rate: amount, amount };
+              }
+              return getLineRateAmount(col, String(li.id), li.description, Number(li.quantity) || 0, idx);
+            }),
+            charges: sheetCostParams.map((p) => termText(col, p)),
+            terms: termParams.map((p) => termText(col, p)),
+            files: filesForColumn(col).length ? (
+              renderFileActions(col, vendors.find((v) => Number(v.id) === Number(col.vendorId))!, 'sm')
+            ) : (
+              <span className="rfe-none">No file</span>
+            ),
+          }))}
+        />
+      </>
+    );
+  }
+
   return (
     <div className={`min-w-0 w-full max-w-full overflow-hidden ${compact ? 'space-y-4' : 'space-y-5'} print:space-y-4`}>
       {/* Vendor recommendation justification — highlighted for L1/L2 */}
@@ -768,7 +842,7 @@ export default function VendorComparisonMatrix({
             className="pointer-events-none absolute inset-0"
             style={{
               background:
-                'radial-gradient(120% 90% at 100% 0%, rgba(30, 136, 229, 0.12) 0%, rgba(255,255,255,0) 55%)',
+                'radial-gradient(120% 90% at 100% 0%, rgba(23, 162, 180, 0.12) 0%, rgba(255,255,255,0) 55%)',
             }}
           />
           <div className="relative z-[1] flex items-center gap-2 border-b border-slate-100/80 bg-gradient-to-r from-white to-[#e6f6f8]/40 px-4 py-3">
@@ -885,7 +959,7 @@ export default function VendorComparisonMatrix({
                     className="pointer-events-none absolute inset-0"
                     style={{
                       background:
-                        'radial-gradient(120% 90% at 100% 0%, rgba(30, 136, 229, 0.08) 0%, rgba(255,255,255,0) 55%)',
+                        'radial-gradient(120% 90% at 100% 0%, rgba(23, 162, 180, 0.08) 0%, rgba(255,255,255,0) 55%)',
                     }}
                   />
                   <p className="relative z-[1] mb-2 truncate text-xs font-bold text-[#2C3E50]" title={vendor.name}>
@@ -908,7 +982,7 @@ export default function VendorComparisonMatrix({
           <p className="text-sm font-semibold text-[#64748B]">Compare vendors</p>
           <h2 className="text-lg font-bold text-[#0f172a] mt-0.5">Price comparison</h2>
           <p className="text-xs text-slate-500 mt-1">
-            Recommended vendor is always first. Green = vendor you chose.
+            Recommended vendor is always first, in teal. Every other vendor keeps one color.
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#0f6b7a] text-white text-[11px] font-bold">
@@ -1665,7 +1739,7 @@ export default function VendorComparisonMatrix({
                         </span>
           <p className="text-sm text-[#334155] leading-relaxed">
             <span className="font-bold text-[#0f172a]">How to read this:</span> The recommended vendor
-            is always shown first (green). Each vendor keeps the same color across both tables.
+            is always shown first (teal). Each vendor keeps the same color across both tables.
           </p>
         </div>
       )}

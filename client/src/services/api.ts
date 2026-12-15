@@ -1,4 +1,7 @@
-import { getUnauthenticatedSsoUrl, goToRefexOneSamlSso, isLoggingOut } from '../utils/refexOneUrl';
+import { isLoggingOut } from '../utils/refexOneUrl';
+import type { PoLedger } from '../components/feature/PoLedger';
+import type { PlanPo } from '../components/feature/PaymentPlan';
+import type { ApSettings, Payables } from '../pages/accounts/payment/payables';
 
 const LIVE_API = 'https://p2p-backend-645830234926.asia-south1.run.app';
 /** API base URL — set VITE_API_URL in client/.env (see .env.example). */
@@ -22,7 +25,7 @@ function isInvalidSession(status: number, message: string) {
   return status === 401 && /invalid or expired token/i.test(message);
 }
 
-/** On the login screens, surface the error. Elsewhere, start Refex One login and wait. */
+/** On the login screens, surface the error. Elsewhere, send the user to local P2P login. */
 function holdForRefexRelogin() {
   if (typeof window !== 'undefined') {
     const path = window.location.pathname;
@@ -35,12 +38,12 @@ function holdForRefexRelogin() {
       return false;
     }
   }
-  beginRefexOneRelogin();
+  beginLocalRelogin();
   return true;
 }
 
-/** A stored P2P session failed its check — send the user through Refex One login again. */
-function beginRefexOneRelogin() {
+/** A stored P2P session failed its check — send the user to local login. */
+function beginLocalRelogin() {
   if (refexReloginStarted || isLoggingOut() || typeof window === 'undefined') return;
   const path = window.location.pathname;
   if (
@@ -61,7 +64,8 @@ function beginRefexOneRelogin() {
     /* ignore */
   }
   const returnPath = `${path}${window.location.search || ''}`;
-  goToRefexOneSamlSso(getUnauthenticatedSsoUrl(returnPath));
+  const qs = returnPath && returnPath !== '/' ? `?redirect=${encodeURIComponent(returnPath)}` : '';
+  window.location.replace(`/login${qs}`);
 }
 
 function errorMessageFromResponse(text: string, fallback: string) {
@@ -1343,6 +1347,7 @@ export const poApi = {
       data: {
         grn: Record<string, unknown> | null;
         invoice: Record<string, unknown> | null;
+        ledger?: PoLedger | null;
       };
     }>(`/api/po/${poId}/fulfillment`),
   adminDelete: (poId: number) =>
@@ -2422,7 +2427,7 @@ export const adminApi = {
       message: string;
     }>('/api/admin/p2p-pending-tasks/send', {
       method: 'POST',
-      body: JSON.stringify({ to: to || 'sathishkumar.r@refex.co.in' }),
+      body: JSON.stringify({ to: to || 'sathishkumar.r@sipl.local' }),
     }),
   sendP2pActivityReport: (to?: string) =>
     request<{
@@ -2442,7 +2447,7 @@ export const adminApi = {
       message: string;
     }>('/api/admin/p2p-report/send', {
       method: 'POST',
-      body: JSON.stringify({ to: to || 'sathishkumar.r@refex.co.in' }),
+      body: JSON.stringify({ to: to || 'sathishkumar.r@sipl.local' }),
     }),
   /** Force-send SCM Manager PO approval email (manual PO / missed notify). */
   notifyScmManagerPo: (poNumberOrId: string, extraTo?: string) =>
@@ -2550,6 +2555,42 @@ export const accountsApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  confirmGrnReceipt: (id: number, remarks: string) =>
+    request<{ data: Record<string, unknown>; message: string }>(`/api/accounts/grn/${id}/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ remarks }),
+    }),
+  reviewGrn: (id: number, action: 'approve' | 'reject', remarks: string) =>
+    request<{ data: Record<string, unknown>; message: string }>(`/api/accounts/grn/${id}/review`, {
+      method: 'POST',
+      body: JSON.stringify({ action, remarks }),
+    }),
+  /** Another invoice for goods that arrived but are not billed yet. */
+  addInvoiceForGrn: (grnId: number) =>
+    request<{ data: Record<string, unknown>; message: string }>(`/api/accounts/grn/${grnId}/invoice`, { method: 'POST' }),
+  listPoAccounts: () => request<{ data: PoLedger[] }>('/api/accounts/po-accounts'),
+  /** Small actions on a GRN, invoice, payment, advance, note or payment run. The answer is a message to show. */
+  act: (path: string, body: Record<string, unknown> = {}) =>
+    request<{ message: string }>(`/api/accounts/${path}`, { method: 'POST', body: JSON.stringify(body) }),
+  /** Accepted orders that have a payment plan or can still get one. */
+  listPlanPos: () => request<{ data: PlanPo[] }>('/api/accounts/payment-plans'),
+  savePaymentPlan: (poId: number, stages: Record<string, unknown>[], mode: 'fixed' | 'running' = 'fixed') =>
+    request<{ message: string }>(`/api/accounts/po/${poId}/payment-plan`, { method: 'PUT', body: JSON.stringify({ stages, mode }) }),
+  /** Opens the invoice of one payment, or another invoice on an order without GRN. */
+  openPoInvoice: (poId: number, stageId?: number) =>
+    request<{ data: { invoiceId: number }; message: string }>(`/api/accounts/po/${poId}/invoice`, { method: 'POST', body: JSON.stringify({ stageId }) }),
+  certifyRunningBill: (poId: number, body: { label: string; percent: number; date: string }) =>
+    request<{ message: string }>(`/api/accounts/po/${poId}/running-bill`, { method: 'POST', body: JSON.stringify(body) }),
+  markPlanStage: (poId: number, stageId: number) =>
+    request<{ message: string }>(`/api/accounts/po/${poId}/stage/${stageId}/done`, { method: 'POST', body: '{}' }),
+  recordProgress: (poId: number, percent: number) =>
+    request<{ message: string }>(`/api/accounts/po/${poId}/progress`, { method: 'POST', body: JSON.stringify({ percent }) }),
+  payables: () => request<{ data: Payables }>('/api/accounts/payables'),
+  saveApSettings: (body: ApSettings) =>
+    request<{ message: string }>('/api/accounts/settings', { method: 'PUT', body: JSON.stringify(body) }),
+  runBankFile: (runId: number) =>
+    request<{ data: { fileName: string; missing: string[]; header: string[]; rows: string[][] } }>(`/api/accounts/runs/${runId}/bank-file`),
+  advanceReceiptUrl: (id: number) => `${API_URL}/api/accounts/advances/${id}/receipt`,
   listInvoices: (forPayment?: boolean) =>
     request<{ data: Record<string, unknown>[] }>(
       `/api/accounts/invoices${forPayment ? '?forPayment=true' : ''}`
@@ -2590,6 +2631,8 @@ export const accountsApi = {
       body: JSON.stringify(body),
     }),
   invoiceFileUrl: (id: number) => `${API_URL}/api/accounts/invoices/${id}/file`,
+  paymentReceiptUrl: (id: number, paymentId?: number) =>
+    `${API_URL}/api/accounts/invoices/${id}/receipt${paymentId ? `?payment=${paymentId}` : ''}`,
   grnLineAttachmentUrl: (id: number) => `${API_URL}/api/accounts/grn/line-attachments/${id}/file`,
   downloadInvoiceFile: async (id: number, fileName?: string) => {
     const token = getToken();

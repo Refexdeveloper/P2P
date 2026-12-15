@@ -320,7 +320,7 @@ export default function ApprovalModal({
               <p className="text-sm font-semibold text-[#0D47A1]">Upload invoice</p>
               <p className="text-xs text-[#1565C0] leading-relaxed">
                 Cloud Subscription: Mugesh uploads the invoice here. After submit, mail goes to
-                Requester, L1, L2 (Srivaths), and accounts_rgml_refexev@refex.co.in.
+                Requester, L1, L2 (Srivaths), and accounts_rgml_siplev@sipl.local.
               </p>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Invoice date</label>

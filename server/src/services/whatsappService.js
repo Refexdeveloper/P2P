@@ -13,7 +13,11 @@ import { createWhatsAppLog, updateWhatsAppLog } from './whatsappLogService.js';
  * true  = send WhatsApp
  * false = skip all outbound WhatsApp
  */
-const WHATSAPP_SEND_ENABLED = true;
+const WHATSAPP_SEND_ENABLED = false;
+
+export function isWhatsAppSendingEnabled() {
+  return WHATSAPP_SEND_ENABLED === true;
+}
 
 /** Manual Unfyd credentials (override env). */
 const WHATSAPP_APP_KEY = "ak_3f873de0b9f26bddd8";

@@ -70,7 +70,7 @@ function parseRefexOneLoginResponse(body, fallbackEmail) {
   const name = (user.name || user.full_name || email.split('@')[0] || 'User').trim();
 
   if (!email) {
-    throw new Error('RefexOne login response missing user email');
+    throw new Error('Login response missing user email');
   }
 
   return {
@@ -83,7 +83,7 @@ function parseRefexOneLoginResponse(body, fallbackEmail) {
 
 export async function authenticateRefexOne(email, password) {
   if (!isRefexOneLoginEnabled()) {
-    throw new Error('RefexOne login is disabled');
+    throw new Error('Directory login is disabled');
   }
 
   const normalizedEmail = email.toLowerCase().trim();
@@ -97,7 +97,7 @@ export async function authenticateRefexOne(email, password) {
   });
 
   if (!response.ok) {
-    throw new Error('Invalid RefexOne credentials');
+    throw new Error('Invalid email or password');
   }
 
   const body = await response.json();
@@ -121,7 +121,7 @@ function profileFromJwtClaims(accessToken) {
   if (!payload) return null;
   const exp = Number(payload.exp || 0);
   if (exp && exp * 1000 < Date.now()) {
-    throw new Error('RefexOne session expired. Please sign in again at RefexOne.');
+    throw new Error('Session expired. Please sign in again.');
   }
   const email = (payload.email || '').trim().toLowerCase();
   if (!email) return null;
@@ -198,7 +198,7 @@ async function resolveProfileFromJwtAndDirectory(accessToken) {
 
   const exp = Number(payload.exp || 0);
   if (exp && exp * 1000 < Date.now()) {
-    throw new Error('RefexOne session expired. Please sign in again at RefexOne.');
+    throw new Error('Session expired. Please sign in again.');
   }
 
   const email = (payload.email || '').trim().toLowerCase();
@@ -252,12 +252,12 @@ async function resolveProfileFromJwtAndDirectory(accessToken) {
  */
 export async function authenticateWithRefexOneToken(accessToken) {
   if (!isRefexOneLoginEnabled()) {
-    throw new Error('RefexOne login is disabled');
+    throw new Error('Directory login is disabled');
   }
 
   const token = String(accessToken || '').trim();
   if (!token) {
-    throw new Error('RefexOne access token is required');
+    throw new Error('Access token is required');
   }
 
   let profile = null;
@@ -274,7 +274,7 @@ export async function authenticateWithRefexOneToken(accessToken) {
   }
 
   if (!profile?.email) {
-    throw new Error('Could not validate RefexOne session. Please sign in with RefexOne again.');
+    throw new Error('Could not validate session. Please sign in again.');
   }
 
   return {
@@ -367,7 +367,7 @@ export async function resolveLocalUserFromRefexOne(refexProfile) {
 export function shouldTryRefexOneLogin(userRow, email) {
   if (!isRefexOneLoginEnabled()) return false;
   if (userRow?.refexone_user_id) return true;
-  return email.endsWith('@refex.co.in');
+  return email.endsWith('@sipl.local');
 }
 
 function extractUserList(body) {
@@ -438,7 +438,7 @@ async function fetchRefexOneUsersRaw(force = false, { strict = false, timeoutMs 
     const text = await response.text().catch(() => '');
     if (isRefexOneTokenExpiredError(response.status, text)) {
       const hint =
-        'RefexOne API token expired — generate a new token in RefexOne and set REFEXONE_API_TOKEN in server/.env, then restart the server.';
+        'Directory API token expired — generate a new token and set REFEXONE_API_TOKEN in server/.env, then restart the server.';
       if (usersCache.users.length) {
         console.warn(`${hint} Using cached user directory until token is refreshed.`);
         return usersCache.users;
@@ -450,7 +450,7 @@ async function fetchRefexOneUsersRaw(force = false, { strict = false, timeoutMs 
       throw new Error(hint);
     }
     const detail = text || response.statusText;
-    throw new Error(`RefexOne API error (${response.status}): ${detail}`);
+    throw new Error(`Directory API error (${response.status}): ${detail}`);
   }
 
   const body = await response.json();

@@ -97,7 +97,7 @@ export default function VendorDashboardPage() {
               {
                 label: 'Invoice Submitted',
                 value: vendorKPIData.openRFQs - vendorKPIData.draftInvoices,
-                icon: 'ri-file-invoice-line',
+                icon: 'ri-bill-line',
                 done: vendorKPIData.draftInvoices === 0,
               },
               {
@@ -169,7 +169,7 @@ export default function VendorDashboardPage() {
                 path: '/scm/vendor-po-acceptance',
               },
               {
-                icon: 'ri-file-invoice-line',
+                icon: 'ri-bill-line',
                 label: 'Submit Invoice',
                 desc: 'Send invoices for payment',
                 path: '/scm/vendor-invoice',

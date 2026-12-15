@@ -69,7 +69,7 @@ const USERS = [
   { name: 'Deepak Verma', email: 'prmanager@procure.com', role: 'PR Manager', department: null },
   { name: 'Michael Chen', email: 'cfo@procure.com', role: 'CFO', department: null },
   { name: 'Neha Gupta', email: 'scm@procure.com', role: 'SCM Buyer', department: null },
-  { name: 'Rajeev V', email: 'rajeev.v@refex.co.in', role: 'SCM Manager', department: null },
+  { name: 'Rajeev V', email: 'rajeev.v@sipl.local', role: 'SCM Manager', department: null },
   { name: 'Priya Menon', email: 'accounts@procure.com', role: 'Accounts Payable', department: null },
   { name: 'Ramesh Iyer', email: 'accountsmanager@procure.com', role: 'Accounts Manager', department: null },
   { name: 'Tech Solutions', email: 'vendor@procure.com', role: 'Vendor', department: null },
@@ -381,7 +381,7 @@ async function init() {
     { code: 'VND-2026-0001', name: 'Tech Solutions Ltd', email: 'vendor@procure.com', category: 'IT Services' },
     { code: 'VND-2026-0002', name: 'Global Supplies Inc', email: 'vendor3@procure.com', category: 'Office Supplies' },
     { code: 'VND-2026-0003', name: 'Prime Vendors Co', email: 'vendor2@procure.com', category: 'Raw Materials' },
-    { code: 'VND-2026-0004', name: 'Alpha Industrial', email: 'sathishkumar.r@refex.co.in', category: 'Equipment' },
+    { code: 'VND-2026-0004', name: 'Alpha Industrial', email: 'sathishkumar.r@sipl.local', category: 'Equipment' },
     { code: 'VND-2026-0005', name: 'Beta Traders', email: 'tech@procure.com', category: 'Professional Services' },
   ];
 

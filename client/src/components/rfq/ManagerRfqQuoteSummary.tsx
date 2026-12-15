@@ -285,7 +285,7 @@ export default function ManagerRfqQuoteSummary({ data, onPreviewFile }: Props) {
                   type="button"
                   disabled={fileBusy === `${busyBase}-view`}
                   onClick={() => void openQuoteFile(file, vendorName, 'view')}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#90CAF9] text-[#1565C0] text-[11px] font-semibold hover:bg-[#E3F2FD] disabled:opacity-50 cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#a9dbe2] text-[#0b5361] text-[11px] font-semibold hover:bg-[#e6f6f8] disabled:opacity-50 cursor-pointer"
                 >
                   <i className="ri-eye-line" />
                   View

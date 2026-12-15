@@ -1,20 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { currencySymbol, formatMoney, normalizeCurrency } from '../../../../constants/currency';
+import '../../../../styles/dashboard-fx.css';
+import '../../../../styles/match-fx.css';
+import '../../../../styles/rfq-fx.css';
 
-const softWash = {
-  background:
-    'radial-gradient(120% 90% at 100% 0%, rgba(30, 136, 229, 0.10) 0%, rgba(255,255,255,0) 55%)',
-} as const;
-
-const roundColors = [
-  { header: 'text-[#1E88E5]', badge: 'bg-[#E3F2FD] text-[#1E88E5]', tab: 'bg-[#1E88E5] text-white', idle: 'text-[#1E88E5] hover:bg-[#E3F2FD]' },
-  { header: 'text-amber-600', badge: 'bg-amber-100 text-amber-700', tab: 'bg-amber-500 text-white', idle: 'text-amber-700 hover:bg-amber-50' },
-  { header: 'text-violet-600', badge: 'bg-violet-100 text-violet-700', tab: 'bg-violet-600 text-white', idle: 'text-violet-700 hover:bg-violet-50' },
-  { header: 'text-rose-600', badge: 'bg-rose-100 text-rose-700', tab: 'bg-rose-600 text-white', idle: 'text-rose-700 hover:bg-rose-50' },
-];
-
-function roundStyle(r: number) {
-  return roundColors[(Math.max(1, r) - 1) % roundColors.length];
+export function vendorInitials(name: string) {
+  const words = String(name || '').trim().split(/\s+/).filter(Boolean);
+  return ((words[0]?.[0] || '?') + (words[1]?.[0] || '')).toUpperCase();
 }
 
 export interface RfqQuoteTableFile {
@@ -88,7 +80,7 @@ interface Props {
   preferredTab?: number | null;
 }
 
-function roundQuote(row: RfqQuoteTableRow, roundNum: number) {
+export function roundQuote(row: RfqQuoteTableRow, roundNum: number) {
   const quotes = Array.isArray(row.quotes) ? row.quotes : [];
   return (
     quotes.find((q) => Number(q.round) === roundNum && q.status === 'submitted') ||
@@ -98,7 +90,7 @@ function roundQuote(row: RfqQuoteTableRow, roundNum: number) {
   );
 }
 
-function fileMetaForRow(row: RfqQuoteTableRow, focusRound: number) {
+export function fileMetaForRow(row: RfqQuoteTableRow, focusRound: number) {
   const quote = roundQuote(row, focusRound);
   const fileName =
     (quote?.quotationFileName && String(quote.quotationFileName)) ||
@@ -137,7 +129,7 @@ function normalizeQuoteFiles(
     .filter((f) => f.fileName);
 }
 
-function filesForRow(row: RfqQuoteTableRow, focusRound: number): RfqQuoteTableFile[] {
+export function filesForRow(row: RfqQuoteTableRow, focusRound: number): RfqQuoteTableFile[] {
   const quote = roundQuote(row, focusRound);
   const fromQuote = dedupeQuoteFiles(normalizeQuoteFiles(quote?.quotationFiles));
   if (fromQuote.length) return fromQuote;
@@ -169,15 +161,15 @@ function dedupeQuoteFiles(files: RfqQuoteTableFile[]): RfqQuoteTableFile[] {
   return out;
 }
 
-function isImageFileName(name: string) {
+export function isImageFileName(name: string) {
   return /\.(png|jpe?g|gif|webp|bmp)$/i.test(name || '');
 }
 
-function isPdfFileName(name: string) {
+export function isPdfFileName(name: string) {
   return /\.pdf$/i.test(name || '');
 }
 
-function roundPrice(row: RfqQuoteTableRow, roundNum: number): number | null {
+export function roundPrice(row: RfqQuoteTableRow, roundNum: number): number | null {
   const hit = roundQuote(row, roundNum);
   if (hit && Number(hit.quotedPrice) > 0) return Number(hit.quotedPrice) || 0;
   if (hit && hit.status === 'submitted') return Number(hit.quotedPrice) || 0;
@@ -185,7 +177,7 @@ function roundPrice(row: RfqQuoteTableRow, roundNum: number): number | null {
   return null;
 }
 
-function usedRoundCount(rows: RfqQuoteTableRow[]) {
+export function usedRoundCount(rows: RfqQuoteTableRow[]) {
   let max = 1;
   for (const row of rows) {
     max = Math.max(max, Number(row.round) || 1);
@@ -313,26 +305,32 @@ export default function RfqVendorQuoteTable({
   const quotedInTab =
     activeTab === 'all' ? quotedCount : stats.filter((s) => s.prices[Number(activeTab) - 1] != null).length;
 
+  /** With one round there is nothing to save against yet, so the column stays hidden. */
+  const showSaving = !singleQuote && visibleRounds.length > 1;
+  const lowest = stats.reduce((min, s) => {
+    const p = singleQuote || activeTab === 'all' ? s.latest : s.focusPrice ?? 0;
+    return p > 0 && (min === 0 || p < min) ? p : min;
+  }, 0);
+
   const tabLabel = singleQuote
-    ? 'Tap Edit to fill the quote, then Choose a vendor.'
+    ? 'Tap Edit quote to fill the price, then Choose a vendor.'
     : activeTab === 'all'
-      ? 'All rounds — Q1 vs latest price'
-      : `Round Q${activeTab} — tap Edit to fill this round`;
+      ? 'All rounds — first price against the latest price.'
+      : `Round Q${activeTab} — tap Edit quote to fill this round, then Choose a vendor.`;
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-transparent bg-white shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:rounded-[18px]">
-      <div className="pointer-events-none absolute inset-0" style={softWash} />
-      <div className="relative z-[1] flex flex-wrap items-center justify-between gap-3 border-b border-slate-100/80 bg-gradient-to-r from-white to-[#E3F2FD]/40 px-5 py-4 sm:px-6">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#E3F2FD] text-[#1E88E5]">
-            <i className="ri-bar-chart-grouped-line text-lg" />
-          </div>
+    <div className="rfe-sec">
+      <div className="rfe-sec-h">
+        <div className="rfe-sec-t">
+          <span className="rfe-sec-ic">
+            <i className="ri-price-tag-3-line" />
+          </span>
           <div>
-            <h2 className="text-base font-bold text-[#2C3E50]">Quotation Comparison Summary</h2>
-            <p className="mt-0.5 text-xs text-slate-500">{tabLabel}</p>
+            <h2>Vendor quotes</h2>
+            <p>{tabLabel}</p>
           </div>
         </div>
-        <span className="rounded-full bg-[#E3F2FD] px-3 py-1 text-xs font-semibold text-[#1E88E5]">
+        <span className="mfx-badge teal">
           {singleQuote
             ? `${quotedCount} of ${rows.length} quoted`
             : `${quotedInTab} of ${rows.length} ${activeTab === 'all' ? 'quoted' : `quoted in Q${activeTab}`}`}
@@ -340,119 +338,74 @@ export default function RfqVendorQuoteTable({
       </div>
 
       {!singleQuote && (
-      <div className="relative z-[1] overflow-x-auto border-b border-slate-100/80 px-5 pb-0 pt-3 sm:px-6">
-        <div className="flex items-center gap-1.5 min-w-max">
+        <div className="rfe-rounds" role="group" aria-label="Quote rounds">
           {Array.from({ length: roundCount }, (_, i) => i + 1).map((r) => {
-            const color = roundStyle(r);
             const selected = activeTab === r;
             const count = stats.filter((s) => s.prices[r - 1] != null).length;
             return (
-              <div key={r} className="inline-flex items-stretch">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab(r)}
-                  className={`px-4 py-2 rounded-t-lg text-sm font-bold border-b-2 transition-colors ${
-                    selected
-                      ? `${color.tab} border-transparent`
-                      : `bg-transparent border-transparent ${color.idle}`
-                  } ${r > 1 && onRemoveRound && !isFinalized ? 'rounded-tr-none' : ''}`}
-                >
-                  Q{r}
-                  <span className={`ml-1.5 text-[11px] font-semibold ${selected ? 'text-white/80' : 'opacity-70'}`}>
+              <div key={r} className={`rfe-round ${selected ? 'on' : ''}`}>
+                <button type="button" aria-pressed={selected} onClick={() => setActiveTab(r)}>
+                  Round Q{r}
+                  <small>
                     {count}/{rows.length}
-                  </span>
+                  </small>
                 </button>
                 {r > 1 && onRemoveRound && !isFinalized && (
                   <button
                     type="button"
+                    className="x"
                     onClick={(e) => {
                       e.stopPropagation();
                       deleteRoundTab(r);
                     }}
-                    className={`px-2 py-2 rounded-t-lg border-b-2 border-transparent text-xs font-bold ${
-                      selected
-                        ? 'bg-red-600 text-white hover:bg-red-700'
-                        : 'text-red-600 hover:bg-red-50'
-                    }`}
                     title={`Delete round Q${r} only (vendors stay)`}
                     aria-label={`Delete round Q${r}`}
                   >
-                    <i className="ri-close-line text-base" />
+                    <i className="ri-close-line" />
                   </button>
                 )}
               </div>
             );
           })}
           {roundCount > 1 && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('all')}
-              className={`px-4 py-2 rounded-t-lg text-sm font-bold border-b-2 ${
-                activeTab === 'all'
-                  ? 'bg-[#1E88E5] text-white border-transparent'
-                  : 'text-[#1565C0] hover:bg-[#E3F2FD] border-transparent'
-              }`}
-            >
-              All rounds
-            </button>
+            <div className={`rfe-round ${activeTab === 'all' ? 'on' : ''}`}>
+              <button type="button" aria-pressed={activeTab === 'all'} onClick={() => setActiveTab('all')}>
+                All rounds
+              </button>
+            </div>
           )}
           {!isFinalized && roundCount < ceiling && (
-            <button
-              type="button"
-              onClick={addNextRound}
-              className="ml-1 px-3 py-2 rounded-t-lg text-sm font-bold text-[#1E88E5] hover:bg-[#E3F2FD] border-b-2 border-transparent inline-flex items-center gap-1"
-            >
-              <i className="ri-add-line" />
-              Next round
-            </button>
+            <div className="rfe-round add">
+              <button type="button" onClick={addNextRound}>
+                <i className="ri-add-line" />
+                Next round
+              </button>
+            </div>
           )}
         </div>
-      </div>
       )}
 
-      <div className="relative z-[1] overflow-x-auto">
-        <table className="w-full min-w-[720px] text-sm">
+      <div className="overflow-x-auto px-3 pb-3 pt-2 sm:px-5">
+        <table className="rfe-q">
           <thead>
-            <tr className="bg-[#F8FBFF]">
-              <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Vendor</th>
+            <tr>
+              <th>Vendor</th>
               {singleQuote ? (
-                <th className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider text-[#1E88E5]">
-                  Price
-                </th>
+                <th className="num">Price</th>
               ) : (
                 visibleRounds.map((r) => (
-                  <th
-                    key={r}
-                    className={`px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider ${roundStyle(r).header} ${
-                      activeTab === r ? 'bg-white' : ''
-                    }`}
-                  >
-                    Q{r} Price
+                  <th key={r} className="num">
+                    Q{r} price
                   </th>
                 ))
               )}
-              {!singleQuote && (
-                <>
-              <th className="px-4 py-3 text-right text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                Reduction ({moneySym})
-              </th>
-              <th className="px-4 py-3 text-right text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                Reduction %
-              </th>
-                </>
-              )}
-              <th className="px-5 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                Progress Bar
-              </th>
-              <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                Quotation files
-              </th>
-              <th className="px-4 py-3 text-right text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                Action
-              </th>
+              {showSaving && <th className="num">Saving ({moneySym})</th>}
+              <th className="rfe-col-level">Price level</th>
+              <th>Quotation files</th>
+              <th className="num">Action</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-100">
+          <tbody>
             {stats.map(({ row, prices, latest, latestRound, focusPrice, reduction, reductionPct }) => {
               const isRecommended = Number(recommendedId) === Number(row.invitationId) || Boolean(row.isRecommended);
               const awaitingManual = row.inviteMode === 'manual' && !row.hasActiveQuote;
@@ -463,7 +416,8 @@ export default function RfqVendorQuoteTable({
               const tabRound = singleQuote ? null : activeTab === 'all' ? null : Number(activeTab);
               const hasTabQuote = tabRound ? prices[tabRound - 1] != null : row.hasActiveQuote;
               const shownPrice = singleQuote ? (latest > 0 ? latest : null) : tabRound ? focusPrice : latest;
-              const barValue = shownPrice;
+              const barValue = shownPrice ?? 0;
+              const isLowest = rows.length > 1 && lowest > 0 && barValue === lowest;
               const fileFocusRound = singleQuote
                 ? latestRound || Number(row.round) || 1
                 : tabRound || latestRound || Number(row.round) || 1;
@@ -476,151 +430,133 @@ export default function RfqVendorQuoteTable({
                   Boolean(file.isLocal) ||
                   Boolean(file.storedName) ||
                   Boolean(row.hasLocalQuotationFile));
+              const hasSaving =
+                (activeTab === 'all' ? latestRound >= 2 : Number(activeTab) >= 2 && focusPrice != null) &&
+                reduction !== 0;
               return (
-                <tr key={row.id} className={`hover:bg-[#E3F2FD]/35 ${isRecommended ? 'bg-[#E3F2FD]/50' : ''}`}>
-                  <td className="px-5 py-3.5">
-                    <p className="text-sm font-semibold text-gray-900">{row.vendorName}</p>
-                    <div className="flex flex-wrap items-center gap-1 mt-1">
-                      {!singleQuote &&
-                        prices.map((p, i) =>
-                        p != null && visibleRounds.includes(i + 1) ? (
-                          <span key={i} className={`px-1.5 py-0.5 rounded text-xs font-bold ${roundStyle(i + 1).badge}`}>
-                            Q{i + 1}
-                          </span>
-                        ) : null
-                      )}
-                      {awaitingManual && (
-                        <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-[#E3F2FD] text-[#1E88E5]">Your turn</span>
-                      )}
-                      {awaitingEmail && (
-                        <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-amber-50 text-amber-700">Waiting</span>
-                      )}
-                        {isRecommended && (
-                          <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-[#1E88E5] text-white">Selected</span>
-                        )}
-                      {tabRound && !hasTabQuote && row.hasActiveQuote && (
-                        <span className="px-1.5 py-0.5 rounded text-xs font-bold bg-gray-100 text-gray-500">No Q{tabRound}</span>
-                      )}
+                <tr key={row.id} className={isRecommended ? 'on' : ''}>
+                  <td>
+                    <div className="rfe-q-v">
+                      <span className="rfe-av" aria-hidden="true">
+                        {isRecommended ? <i className="ri-check-line" /> : vendorInitials(row.vendorName)}
+                      </span>
+                      <div className="min-w-0">
+                        <b>{row.vendorName}</b>
+                        <div className="rfe-q-tags">
+                          {isRecommended && <span className="mfx-badge green">Your choice</span>}
+                          {isLowest && (
+                            <span className="mfx-badge teal">
+                              <i className="ri-arrow-down-line" />
+                              Lowest price
+                            </span>
+                          )}
+                          {awaitingManual && <span className="mfx-badge orange">Your turn to fill</span>}
+                          {awaitingEmail && <span className="mfx-badge orange">Waiting for vendor</span>}
+                          {tabRound && !hasTabQuote && row.hasActiveQuote && (
+                            <span className="mfx-badge">No Q{tabRound} yet</span>
+                          )}
+                        </div>
+                      </div>
                     </div>
                   </td>
                   {singleQuote ? (
-                    <td className="px-4 py-3.5 text-right">
+                    <td className="num" data-label="Price">
                       {latest > 0 ? (
-                        <span className="text-sm font-semibold text-gray-900">{formatCurrency(latest)}</span>
+                        <span className="rfe-price">{formatCurrency(latest)}</span>
                       ) : (
-                        <span className="text-gray-300 text-xs">—</span>
+                        <span className="rfe-none">No price yet</span>
                       )}
                     </td>
                   ) : (
                     visibleRounds.map((r) => {
-                    const p = prices[r - 1];
-                    return (
-                      <td key={r} className={`px-4 py-3.5 text-right ${activeTab === r ? 'bg-white' : ''}`}>
-                        {p != null ? (
-                          <span className="text-sm font-semibold text-gray-900">{formatCurrency(p)}</span>
-                        ) : (
-                          <span className="text-gray-300 text-xs">—</span>
-                        )}
-                      </td>
-                    );
-                  })
+                      const p = prices[r - 1];
+                      const isFocus = activeTab === 'all' ? r === latestRound : activeTab === r;
+                      return (
+                        <td key={r} className="num" data-label={`Q${r} price`}>
+                          {p != null ? (
+                            <span className={`rfe-price ${isFocus ? '' : 'old'}`}>{formatCurrency(p)}</span>
+                          ) : (
+                            <span className="rfe-none">No price yet</span>
+                          )}
+                        </td>
+                      );
+                    })
                   )}
-                  {!singleQuote && (
-                    <>
-                  <td className="px-4 py-3.5 text-right">
-                    {(activeTab === 'all' ? latestRound >= 2 : Number(activeTab) >= 2 && focusPrice != null) && reduction !== 0 ? (
-                      <span className={`text-sm font-bold ${reduction > 0 ? 'text-emerald-600' : 'text-red-600'}`}>
-                        {reduction > 0 ? '-' : '+'}
-                        {formatCurrency(Math.abs(reduction))}
-                      </span>
-                    ) : (
-                      <span className="text-gray-400 text-sm">—</span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3.5 text-right">
-                    {(activeTab === 'all' ? latestRound >= 2 : Number(activeTab) >= 2 && focusPrice != null) && reductionPct !== 0 ? (
+                  {showSaving && (
+                    <td className="num" data-label={`Saving (${moneySym})`}>
+                      {hasSaving ? (
+                        <span className={`mfx-badge ${reduction > 0 ? 'green' : 'red'}`}>
+                          {reduction > 0 ? '−' : '+'}
+                          {formatCurrency(Math.abs(reduction))} ({Math.abs(reductionPct).toFixed(1)}%)
+                        </span>
+                      ) : (
+                        <span className="rfe-none">
+                          {(activeTab === 'all' ? latestRound >= 2 : focusPrice != null) ? 'No change' : '—'}
+                        </span>
+                      )}
+                    </td>
+                  )}
+                  <td data-label="Price level" className="rfe-col-level">
+                    <div
+                      className="rfe-level"
+                      title={
+                        highest > 0 && barValue > 0
+                          ? `${Math.round((barValue / highest) * 100)}% of the highest quote`
+                          : 'No price yet'
+                      }
+                    >
                       <span
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold ${
-                          reductionPct > 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'
-                        }`}
-                      >
-                        {Math.abs(reductionPct).toFixed(1)}%
-                      </span>
-                    ) : (activeTab === 'all' ? latestRound : Number(activeTab)) <= 1 ? (
-                      <span className="text-xs text-gray-400">{prices[0] != null ? 'Single round' : 'No quote yet'}</span>
-                    ) : (
-                      <span className="text-xs text-gray-400">{focusPrice != null ? 'No change' : 'No quote yet'}</span>
-                    )}
-                  </td>
-                    </>
-                  )}
-                  <td className="px-5 py-3.5 min-w-[140px]">
-                    <div className="flex-1 bg-gray-100 rounded-full h-2.5 overflow-hidden">
-                      <div
-                        className="h-2.5 rounded-full bg-[#1E88E5]"
-                        style={{ width: `${highest > 0 && (barValue ?? 0) > 0 ? Math.min(100, ((barValue ?? 0) / highest) * 100) : 0}%` }}
+                        className={isLowest ? 'low' : ''}
+                        style={{
+                          width: `${highest > 0 && barValue > 0 ? Math.min(100, (barValue / highest) * 100) : 0}%`,
+                        }}
                       />
                     </div>
                   </td>
-                  <td className="px-4 py-3.5">
+                  <td data-label="Quotation files">
                     {quoteFiles.length > 0 ? (
-                      <div className="flex flex-col gap-2 min-w-[160px] max-w-[220px]">
-                        {quoteFiles.map((file, idx) => {
-                          const canPreview = canPreviewFile(file);
-                          return (
-                            <div
-                              key={`${file.extraFileId || file.fileName}-${idx}`}
-                              className="flex flex-col gap-1"
-                            >
-                              <p
-                                className="text-[11px] text-slate-600 truncate"
-                                title={file.fileName}
+                      <div className="rfe-q-files">
+                        {quoteFiles.map((file, idx) => (
+                          <div key={`${file.extraFileId || file.fileName}-${idx}`} className="rfe-q-file">
+                            <i
+                              className={
+                                isPdfFileName(file.fileName)
+                                  ? 'ri-file-pdf-2-line'
+                                  : isImageFileName(file.fileName)
+                                    ? 'ri-image-line'
+                                    : 'ri-attachment-2'
+                              }
+                            />
+                            <span title={file.fileName}>{file.fileName}</span>
+                            {canPreviewFile(file) ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onViewFile?.({
+                                    ...row,
+                                    quotationFileName: file.fileName,
+                                    quotationExtraFileId: file.extraFileId ?? null,
+                                    quotationSubmissionId: fileMeta.submissionId,
+                                    submissionId: fileMeta.submissionId,
+                                    hasLocalQuotationFile: Boolean(file.isLocal),
+                                    quotationStoredName: file.storedName ?? null,
+                                  })
+                                }
                               >
-                                <i
-                                  className={`mr-1 ${
-                                    isPdfFileName(file.fileName)
-                                      ? 'ri-file-pdf-2-line text-red-500'
-                                      : isImageFileName(file.fileName)
-                                        ? 'ri-image-line text-[#1E88E5]'
-                                        : 'ri-attachment-2 text-[#1E88E5]'
-                                  }`}
-                                />
-                                {file.fileName}
-                              </p>
-                              {canPreview ? (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onViewFile?.({
-                                      ...row,
-                                      quotationFileName: file.fileName,
-                                      quotationExtraFileId: file.extraFileId ?? null,
-                                      quotationSubmissionId: fileMeta.submissionId,
-                                      submissionId: fileMeta.submissionId,
-                                      hasLocalQuotationFile: Boolean(file.isLocal),
-                                      quotationStoredName: file.storedName ?? null,
-                                    })
-                                  }
-                                  className="inline-flex items-center gap-1 self-start px-2.5 py-1 rounded-lg bg-[#E3F2FD] text-[#1E88E5] text-[11px] font-semibold hover:bg-[#BBDEFB]"
-                                >
-                                  <i className="ri-eye-line" />
-                                  {isImageFileName(file.fileName) || isPdfFileName(file.fileName)
-                                    ? 'Preview'
-                                    : 'View'}
-                                </button>
-                              ) : (
-                                <span className="text-[10px] text-amber-700">File saved — open Edit to preview</span>
-                              )}
-                            </div>
-                          );
-                        })}
+                                View
+                              </button>
+                            ) : (
+                              <em className="text-xs not-italic text-[#9a4a08]">Open Edit to preview</em>
+                            )}
+                          </div>
+                        ))}
                       </div>
                     ) : (
-                      <span className="text-gray-300 text-xs">—</span>
+                      <span className="rfe-none">No file</span>
                     )}
                   </td>
-                  <td className="px-4 py-3.5">
-                    <div className="flex flex-wrap justify-end gap-1.5">
+                  <td>
+                    <div className="rfe-q-acts">
                       <button
                         type="button"
                         onClick={() => {
@@ -640,21 +576,21 @@ export default function RfqVendorQuoteTable({
                               ? 'Admin: update quote amount or files'
                               : 'Fill quote fields'
                         }
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-xl bg-[#1E88E5] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#1565C0] disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-[#1E88E5]"
+                        className={`tfx-btn sm ${row.hasActiveQuote ? 'secondary' : 'primary'}`}
                       >
                         <i className="ri-edit-line" />
-                        Edit
+                        {row.hasActiveQuote ? 'Edit quote' : 'Fill quote'}
                       </button>
                       <button
                         type="button"
                         disabled={Boolean(isFinalized) || !row.hasActiveQuote}
                         onClick={() => onChoose(row)}
-                        className={`px-3 py-1.5 rounded-lg border text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none ${
-                          isRecommended
-                            ? 'border-[#1E88E5] bg-[#1E88E5] text-white'
-                            : 'border-transparent bg-white text-slate-700 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.10)] hover:border-[#90CAF9]'
+                        title={row.hasActiveQuote ? undefined : 'Fill this vendor’s quote first'}
+                        className={`tfx-btn sm ${
+                          isRecommended ? 'rfe-chosen' : row.hasActiveQuote ? 'primary' : 'secondary'
                         }`}
                       >
+                        {isRecommended && <i className="ri-check-line" />}
                         {isRecommended ? 'Selected' : 'Choose'}
                       </button>
                       {awaitingEmail && onResend && (
@@ -662,19 +598,20 @@ export default function RfqVendorQuoteTable({
                           type="button"
                           disabled={resendingId === row.invitationId}
                           onClick={() => onResend(row)}
-                          className="px-3 py-1.5 rounded-lg bg-amber-500 text-white text-xs font-semibold"
+                          className="tfx-btn sm mfx-warn"
                         >
-                          {resendingId === row.invitationId ? '…' : 'Resend'}
+                          <i className="ri-mail-send-line" />
+                          {resendingId === row.invitationId ? 'Sending…' : 'Resend'}
                         </button>
                       )}
                       {row.canSendBack && onSendBack && !isFinalized && !singleQuote && (
                         <button
                           type="button"
                           onClick={() => onSendBack(row)}
-                          className="px-3 py-1.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-xs font-semibold hover:bg-amber-100"
+                          className="tfx-btn sm mfx-warn"
                           title="Request vendor re-quote for next round"
                         >
-                          <i className="ri-refresh-line mr-1"></i>
+                          <i className="ri-refresh-line" />
                           Re-quote
                         </button>
                       )}
@@ -683,14 +620,16 @@ export default function RfqVendorQuoteTable({
                           type="button"
                           disabled={removingId === row.invitationId}
                           onClick={() => onRemove(row)}
-                          className="px-3 py-1.5 rounded-lg border border-red-200 text-red-700 text-xs font-semibold"
+                          className="tfx-btn sm mfx-danger"
                           title="Remove this vendor and all of their quotation rounds"
+                          aria-label={`Remove ${row.vendorName}`}
                         >
-                          {removingId === row.invitationId
-                            ? '…'
-                            : onRemoveRound
-                              ? 'Remove vendor'
-                              : 'Remove'}
+                          <i
+                            className={
+                              removingId === row.invitationId ? 'ri-loader-4-line animate-spin' : 'ri-delete-bin-line'
+                            }
+                          />
+                          <span className="md:hidden">Remove</span>
                         </button>
                       )}
                     </div>

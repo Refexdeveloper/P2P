@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import PoLedgerPanel, { type PoLedger } from '../../../../components/feature/PoLedger';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
+import '../../../../styles/po-workspace.css';
 import ApprovalHistoryPanel, {
   ManagerL2CommentsHighlight,
   type ApprovalHistoryEntry,
@@ -242,22 +244,82 @@ type FulfillmentInvoice = {
   accountsRemarks?: string;
 };
 
-const softDetailCard =
-  'relative min-w-0 overflow-hidden rounded-2xl border border-transparent bg-white p-3.5 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:rounded-[18px] sm:p-4';
+const softDetailCard = 'xfx-card-soft relative min-w-0 overflow-hidden';
 
-const softDetailWash = {
-  background:
-    'radial-gradient(120% 90% at 100% 0%, rgba(30, 136, 229, 0.10) 0%, rgba(255,255,255,0) 55%)',
-} as const;
+function fieldTone(label: string): string {
+  const l = label.toLowerCase();
+  if (l.includes('status') || l.includes('priority')) return 'red';
+  if (l.includes('department') || l.includes('requester') || l.includes('contact')) return 'orange';
+  if (l.includes('email') || l.includes('number') || l.includes('gst')) return 'teal';
+  if (l.includes('vendor') || l.includes('type')) return 'violet';
+  if (l.includes('date') || l.includes('delivery') || l.includes('payment') || l.includes('amount')) return 'green';
+  if (l.includes('address') || l.includes('shipment')) return 'blue';
+  return 'blue';
+}
 
-function SoftDetailField({ label, value }: { label: string; value?: string | number | null }) {
-  const display = value == null || value === '' ? '—' : String(value);
+function fieldIcon(label: string): string {
+  const l = label.toLowerCase();
+  if (l.includes('email')) return 'ri-mail-line';
+  if (l.includes('vendor')) return 'ri-store-2-line';
+  if (l.includes('number')) return 'ri-hashtag';
+  if (l.includes('type')) return 'ri-file-copy-2-line';
+  if (l.includes('created by') || l.includes('requester')) return 'ri-user-3-line';
+  if (l.includes('entity')) return 'ri-building-2-line';
+  if (l.includes('department')) return 'ri-team-line';
+  if (l.includes('shipment')) return 'ri-truck-line';
+  if (l.includes('date') || l.includes('delivery') || l.includes('submitted')) return 'ri-calendar-event-line';
+  if (l.includes('payment') || l.includes('currency')) return 'ri-bank-card-line';
+  if (l.includes('amount') || l.includes('total')) return 'ri-money-rupee-circle-line';
+  if (l.includes('status')) return 'ri-pulse-line';
+  if (l.includes('contact')) return 'ri-contacts-line';
+  if (l.includes('gst')) return 'ri-government-line';
+  if (l.includes('address')) return 'ri-map-pin-line';
+  if (l.includes('inco')) return 'ri-global-line';
+  return 'ri-information-line';
+}
+
+function SoftDetailField({
+  label,
+  value,
+  index = 0,
+}: {
+  label: string;
+  value?: string | number | null;
+  index?: number;
+}) {
+  const display = value == null || value === '' ? '' : String(value);
   return (
-    <div className={softDetailCard}>
-      <div className="pointer-events-none absolute inset-0" style={softDetailWash} />
-      <div className="relative z-[1]">
-        <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">{label}</p>
-        <div className="mt-1.5 break-words whitespace-pre-wrap text-sm font-semibold text-[#2C3E50]">{display}</div>
+    <div className={`xfx-field tone-${fieldTone(label)}`} style={{ '--i': index } as CSSProperties}>
+      <span className="xfx-field-ic">
+        <i className={fieldIcon(label)} aria-hidden />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="xfx-label">{label}</p>
+        <div className="xfx-value whitespace-pre-wrap">{display.trim() ? display : '—'}</div>
+      </div>
+    </div>
+  );
+}
+
+function HighlightInfoCard({
+  label,
+  value,
+  icon,
+  tone,
+}: {
+  label: string;
+  value?: string | null;
+  icon: string;
+  tone: 'entity' | 'address' | 'notes';
+}) {
+  return (
+    <div className={`xfx-hl tone-${tone} min-h-[120px]`}>
+      <span className="xfx-hl-ic">
+        <i className={icon} aria-hidden />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="xfx-label">{label}</p>
+        <p className="xfx-content mt-1.5 break-words whitespace-pre-wrap">{value?.trim() ? value : '—'}</p>
       </div>
     </div>
   );
@@ -403,6 +465,7 @@ export default function TrackPoExpandedRow({
   const [history, setHistory] = useState<ApprovalHistoryEntry[]>([]);
   const [grn, setGrn] = useState<FulfillmentGrn | null>(null);
   const [invoice, setInvoice] = useState<FulfillmentInvoice | null>(null);
+  const [ledger, setLedger] = useState<PoLedger | null>(null);
   const [referencePo, setReferencePo] = useState<Record<string, unknown> | null>(null);
   const [originalPdfUrl, setOriginalPdfUrl] = useState('');
   const [filePreview, setFilePreview] = useState<FilePreview | null>(null);
@@ -461,9 +524,10 @@ export default function TrackPoExpandedRow({
         let prData: Record<string, unknown> | null = null;
         let poData: Record<string, unknown> | null = null;
         let cmpData: VendorComparisonData | null = null;
-        let fulfillment: { grn: FulfillmentGrn | null; invoice: FulfillmentInvoice | null } = {
+        let fulfillment: { grn: FulfillmentGrn | null; invoice: FulfillmentInvoice | null; ledger?: PoLedger | null } = {
           grn: null,
           invoice: null,
+          ledger: null,
         };
         let idx = 0;
 
@@ -499,6 +563,7 @@ export default function TrackPoExpandedRow({
             fulfillment = {
               grn: (data?.grn as FulfillmentGrn | null) || null,
               invoice: (data?.invoice as FulfillmentInvoice | null) || null,
+              ledger: data?.ledger || null,
             };
           }
         }
@@ -508,6 +573,7 @@ export default function TrackPoExpandedRow({
         setComparison(cmpData);
         setGrn(fulfillment.grn);
         setInvoice(fulfillment.invoice);
+        setLedger(fulfillment.ledger || null);
 
         const poHist = normalizeHistory(poData?.approvalHistory);
         const prHist = normalizeHistory(prData?.approvalHistory);
@@ -793,7 +859,7 @@ export default function TrackPoExpandedRow({
       : []),
     ...(showGrnTab ? [{ key: 'grn' as const, label: 'GRN', icon: 'ri-truck-line' }] : []),
     ...(showInvoiceTab
-      ? [{ key: 'invoice' as const, label: 'Invoice', icon: 'ri-file-invoice-line' }]
+      ? [{ key: 'invoice' as const, label: 'Invoice', icon: 'ri-bill-line' }]
       : []),
     {
       key: 'history' as const,
@@ -901,59 +967,80 @@ export default function TrackPoExpandedRow({
     URL.revokeObjectURL(a.href);
   };
 
+  const docNo = String(po?.poNumber || row.poNumber || row.prNumber || (row.prId ? `PR #${row.prId}` : 'Manual PO'));
+  const headerStats = [
+    {
+      label: 'Amount',
+      value: formatCurrency(Number(po?.grandTotal ?? pr?.totalAmount ?? row.amount) || 0),
+      icon: 'ri-money-rupee-circle-line',
+    },
+    { label: 'Vendor', value: String(po?.vendorName || row.vendorName || '—'), icon: 'ri-store-2-line' },
+    { label: 'Line Items', value: String(lineItems.length), icon: 'ri-list-check-2' },
+    {
+      label: 'Delivery',
+      value: String(po?.expectedDeliveryDate || pr?.requiredDate || row.requiredDate || '—'),
+      icon: 'ri-calendar-event-line',
+    },
+  ];
+
   const panel = (
-    <div
-      className={
-        standalone
-          ? 'relative overflow-visible rounded-2xl border border-transparent bg-[#F5F7FA] shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:rounded-[18px]'
-          : 'relative box-border w-full max-w-full overflow-hidden rounded-2xl border border-transparent bg-[#F5F7FA] shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:rounded-[18px]'
-      }
-    >
-          <div
-            className="pointer-events-none absolute inset-0"
-            style={{
-              background:
-                'radial-gradient(120% 90% at 100% 0%, rgba(30, 136, 229, 0.10) 0%, rgba(255,255,255,0) 55%)',
-            }}
-          />
-          <div className="relative z-[1] flex flex-wrap items-center justify-between gap-3 border-b border-slate-100/80 bg-gradient-to-r from-white to-[#e6f6f8]/40 px-4 py-3.5 sm:px-5">
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-bold text-[#2C3E50]">
-                <span className="text-[#0f6b7a]">
-                  {row.prNumber || (row.prId ? `PR #${row.prId}` : 'Manual PO')}
-                </span>
-                {(po?.poNumber || row.poNumber) ? ` · ${po?.poNumber || row.poNumber}` : ''}
-              </p>
-              <p className="truncate text-xs text-slate-500">{row.title}</p>
+    <div className="xfx-card relative box-border w-full max-w-full overflow-hidden">
+          <div className="xfx-top relative">
+          <div className="xfx-art" aria-hidden="true" />
+          <div className="xfx-head relative z-[1] flex flex-wrap items-start justify-between gap-3 px-4 pb-3 pt-5 sm:px-6">
+            <div className="flex min-w-0 flex-1 items-center gap-3.5">
+              <span className="xfx-head-ic">
+                <i className="ri-file-text-line" aria-hidden />
+              </span>
+              <div className="min-w-0">
+                <span className="xfx-docno">{docNo}</span>
+                <p className="xfx-title mt-2 truncate font-bold text-slate-900" title={row.title}>
+                  {row.title || 'Purchase order'}
+                </p>
+                <p className="text-xs text-slate-500">
+                  {row.prNumber
+                    ? `Expanded PO / WO view · ${row.prNumber}`
+                    : 'Expanded PO / WO view'}
+                </p>
+                <div className="xfx-stats">
+                  {headerStats.map((st, i) => (
+                    <div key={st.label} className="xfx-stat" style={{ '--i': i } as CSSProperties} title={st.value}>
+                      <span className="xfx-stat-ic">
+                        <i className={st.icon} aria-hidden />
+                      </span>
+                      <div className="min-w-0">
+                        <small>{st.label}</small>
+                        <b>{st.value}</b>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
-            <span className="whitespace-nowrap rounded-lg bg-[#e6f6f8] px-2.5 py-1 text-xs font-semibold text-[#0f6b7a]">
+            <span className="xfx-hbtn status">
+              <i className="xfx-live" aria-hidden />
               {row.statusLabel}
             </span>
           </div>
 
-          <div className="relative z-[1] flex flex-wrap gap-x-1 border-b border-slate-100/80 px-2 sm:px-3">
+          <div className="relative z-[1] px-4 pb-4 sm:px-6">
+          <div className="xfx-tabs inline-flex max-w-full flex-wrap gap-1">
             {tabs.map((t) => (
               <button
                 key={t.key}
                 type="button"
                 onClick={() => setTab(t.key)}
-                className={`flex cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 text-xs font-semibold transition-colors sm:px-4 ${
-                  tab === t.key
-                    ? 'border-[#0f6b7a] text-[#0f6b7a]'
-                    : 'border-transparent text-slate-500 hover:text-[#2C3E50]'
-                }`}
+                className={`tfx-tab xfx-tab${tab === t.key ? ' is-active' : ''}`}
               >
                 <i className={t.icon}></i>
                 {t.label}
               </button>
             ))}
           </div>
+          </div>
+          </div>
 
-          <div
-            className={`relative z-[1] max-w-full overflow-visible p-4 sm:p-5 ${
-              tab === 'details' ? 'bg-[#F5F7FA]' : ''
-            }`}
-          >
+          <div className="xfx-body relative z-[1] max-w-full overflow-visible p-4 sm:p-5">
             {loading && (
               <div className="py-8 text-center text-sm text-slate-500">
                 <i className="ri-loader-4-line mr-2 animate-spin text-lg text-[#0f6b7a]"></i>
@@ -971,8 +1058,8 @@ export default function TrackPoExpandedRow({
             {!loading && !error && tab === 'details' && (
               <div className="space-y-5">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  {detailFields.map(([label, value]) => (
-                    <SoftDetailField key={label} label={label} value={value} />
+                  {detailFields.map(([label, value], index) => (
+                    <SoftDetailField key={label} label={label} value={value} index={index} />
                   ))}
                 </div>
 
@@ -987,28 +1074,19 @@ export default function TrackPoExpandedRow({
                   </div>
                 </div>
 
-                <div>
-                  <h4 className="mb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                    Scope of Work
-                  </h4>
-                  <div className={softDetailCard}>
-                    <div className="pointer-events-none absolute inset-0" style={softDetailWash} />
-                    <p className="relative z-[1] min-h-[80px] break-words whitespace-pre-wrap text-sm leading-relaxed text-[#2C3E50]">
-                      {scopeOfWorkText || '—'}
-                    </p>
-                  </div>
-                </div>
-
-                <div>
-                  <h4 className="mb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                    Special Instructions / Justification
-                  </h4>
-                  <div className={softDetailCard}>
-                    <div className="pointer-events-none absolute inset-0" style={softDetailWash} />
-                    <p className="relative z-[1] min-h-[80px] break-words whitespace-pre-wrap text-sm leading-relaxed text-[#2C3E50]">
-                      {String(po?.specialInstructions || pr?.justification || 'No justification provided.')}
-                    </p>
-                  </div>
+                <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                  <HighlightInfoCard
+                    label="Scope of Work"
+                    value={scopeOfWorkText}
+                    icon="ri-file-list-3-line"
+                    tone="notes"
+                  />
+                  <HighlightInfoCard
+                    label="Special Instructions / Justification"
+                    value={String(po?.specialInstructions || pr?.justification || '')}
+                    icon="ri-sticky-note-line"
+                    tone="notes"
+                  />
                 </div>
 
                 <div>
@@ -1018,12 +1096,12 @@ export default function TrackPoExpandedRow({
                   {lineItems.length === 0 ? (
                     <p className="text-sm text-slate-500 py-4 text-center">No line items found</p>
                   ) : (
-                    <div className="w-full min-w-0">
-                      <table className="w-full table-fixed text-sm">
-                        <thead className="border-b border-slate-100 bg-[#F8FBFF]">
+                    <div className="w-full min-w-0 overflow-x-auto">
+                      <table className="xfx-items w-full min-w-[720px] text-sm">
+                        <thead>
                           <tr>
-                            <th className="px-3 py-2.5 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400 w-10">#</th>
-                            <th className="px-3 py-2.5 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">Item / Description</th>
+                            <th className="px-3 py-2.5 text-left w-10">#</th>
+                            <th className="px-3 py-2.5 text-left">Item / Description</th>
                             <th className="px-3 py-2.5 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400 w-[140px]">Category</th>
                             <th className="px-3 py-2.5 text-right text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400 w-16">Qty</th>
                             <th className="px-3 py-2.5 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400 w-16">UOM</th>
@@ -1033,7 +1111,7 @@ export default function TrackPoExpandedRow({
                         </thead>
                         <tbody className="divide-y divide-slate-100">
                           {lineItems.map((item, idx) => (
-                            <tr key={item.id ?? idx} className="hover:bg-[#e6f6f8]/35">
+                            <tr key={item.id ?? idx} style={{ '--i': idx } as CSSProperties}>
                               <td className="px-3 py-2.5 text-slate-500">{idx + 1}</td>
                               <td className="px-3 py-2.5 font-medium text-[#2C3E50] break-words">
                                 {item.itemName || item.description || '—'}
@@ -1085,11 +1163,8 @@ export default function TrackPoExpandedRow({
                         ['Amount', formatCurrency(Number(referencePo?.grandTotal || 0))],
                         ['Delivery Date', String(referencePo?.expectedDeliveryDate || '—')],
                         ['Subject', String((referencePo?.poTermsDetails as { subject?: string } | undefined)?.subject || '—')],
-                      ].map(([label, value]) => (
-                        <div key={label} className="rounded-xl border border-slate-100 bg-white px-3 py-2.5">
-                          <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">{label}</p>
-                          <p className="mt-1 text-sm font-semibold text-[#2C3E50] break-words">{value || '—'}</p>
-                        </div>
+                      ].map(([label, value], index) => (
+                        <SoftDetailField key={label} label={label} value={value} index={index} />
                       ))}
                     </div>
                     <div>
@@ -1245,10 +1320,9 @@ export default function TrackPoExpandedRow({
                   label="Vendor remarks"
                   value={String(po?.vendorAcceptanceRemarks || '—')}
                 />
-                <div className={`${softDetailCard} p-4`}>
-                  <div className="pointer-events-none absolute inset-0" style={softDetailWash} />
+                <div className={softDetailCard}>
                   <div className="relative z-[1]">
-                  <p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
+                  <p className="xfx-label mb-2">
                     Vendor signed / acceptance file
                   </p>
                   {row.poId && String(po?.vendorAcceptanceFileName || '').trim() ? (
@@ -1304,6 +1378,8 @@ export default function TrackPoExpandedRow({
 
             {!loading && !error && tab === 'grn' && grn && (
               <div className="space-y-4">
+                {ledger && <PoLedgerPanel ledger={ledger} />}
+                {ledger && ledger.grns.length > 1 && <p className="text-sm font-semibold text-gray-900">Latest GRN</p>}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <FieldCard label="GRN Number" value={grn.grnNumber} />
                   <FieldCard label="Status" value={grn.status} />
@@ -1434,6 +1510,8 @@ export default function TrackPoExpandedRow({
 
             {!loading && !error && tab === 'invoice' && invoice && (
               <div className="space-y-4">
+                {ledger && <PoLedgerPanel ledger={ledger} currentInvoiceId={invoice.id} />}
+                {ledger && ledger.invoices.length > 1 && <p className="text-sm font-semibold text-gray-900">Latest invoice</p>}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   <FieldCard label="Invoice number" value={invoice.invoiceNumber} />
                   <FieldCard label="Status" value={invoice.status} />
@@ -1468,7 +1546,7 @@ export default function TrackPoExpandedRow({
                       }
                       className="px-3 py-1.5 text-xs font-semibold text-[#0f6b7a] bg-[#e6f6f8] border border-[#c5e6eb] rounded-lg"
                     >
-                      <i className="ri-file-invoice-line mr-1"></i>
+                      <i className="ri-bill-line mr-1"></i>
                       View invoice file
                     </button>
                     <span className="text-xs text-slate-500">

@@ -23,7 +23,9 @@ export type KpiVariant =
   | 'overdue'
   | 'draft'
   | 'ready'
-  | 'payments';
+  | 'payments'
+  | 'mismatch'
+  | 'hold';
 
 const svg = (className: string, children: ReactNode, strokeWidth = 2) => (
   <svg
@@ -40,6 +42,20 @@ const svg = (className: string, children: ReactNode, strokeWidth = 2) => (
 );
 
 const ICONS: Record<KpiVariant, ReactNode> = {
+  mismatch: svg(
+    'tfx-ico-alert',
+    <>
+      <path d="M12 3.5 2.8 19.2a1.2 1.2 0 0 0 1 1.8h16.4a1.2 1.2 0 0 0 1-1.8Z" />
+      <path d="M12 10v4.5M12 17.6v.1" />
+    </>
+  ),
+  hold: svg(
+    'tfx-ico-hold',
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M9.8 9v6M14.2 9v6" />
+    </>
+  ),
   payments: svg(
     'tfx-ico-pay',
     <>
@@ -138,6 +154,8 @@ const CLICK_FX: Record<KpiVariant, (el: HTMLElement) => void> = {
   overdue: overdueFx,
   ready: (el) => confetti(el, 36),
   payments: (el) => confetti(el, 30),
+  mismatch: overdueFx,
+  hold: pendingFx,
 };
 
 /** Animates 0 → target once per target change. */

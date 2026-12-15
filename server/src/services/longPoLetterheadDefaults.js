@@ -1,6 +1,6 @@
 /**
  * Default Long PO letterhead, terms & annexure
- * Adapted from Refex SugarCRM AOS Quotes Long PO template.
+ * Adapted from SIPL SugarCRM AOS Quotes Long PO template.
  */
 
 export const LONG_PO_LETTERHEAD_DEFAULTS = {

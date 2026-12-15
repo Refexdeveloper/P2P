@@ -691,6 +691,9 @@
 .tfx-kpi.payments { --c1: #fbbf24; --c2: #d97706; --soft: #fff6dc; --glow: rgba(217,119,6,.3); }
 .tfx-ico-pay .coin { fill: currentColor; animation: tfx-coin 2.4s ease-in-out infinite; transform-origin: 12px 8px; }
 @keyframes tfx-coin { 0%,100% { transform: translateY(0); opacity: 1; } 50% { transform: translateY(-2px); opacity: .6; } }
+/* 3-way match variants: discrepancy (red) and on hold (orange) */
+.tfx-kpi.mismatch { --c1: #ff7b8a; --c2: #e5304a; --soft: #fff0f2; --glow: rgba(229,48,74,.28); }
+.tfx-kpi.hold { --c1: #ffbe55; --c2: #f2761c; --soft: #fff4e6; --glow: rgba(242,118,28,.30); }
 /* display-only card */
 .tfx-kpi.is-static { cursor: default; }
 .tfx-trend { display: inline-flex; align-items: center; gap: 3px; font-weight: 700; }

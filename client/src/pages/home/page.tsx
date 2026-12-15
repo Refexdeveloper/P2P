@@ -1,13 +1,7 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getRoleHomePath, useAuth } from '../../contexts/AuthContext';
-import {
-  getUnauthenticatedSsoUrl,
-  goToRefexOneSamlSso,
-  isLoggingOut,
-  markSsoBounce,
-  ssoBouncePending,
-} from '../../utils/refexOneUrl';
+import { isLoggingOut } from '../../utils/refexOneUrl';
 
 export default function Home() {
   const { user, isLoading } = useAuth();
@@ -16,12 +10,7 @@ export default function Home() {
   useEffect(() => {
     if (isLoading || isLoggingOut()) return;
     if (!user) {
-      if (ssoBouncePending()) {
-        navigate('/auth/refexone', { replace: true });
-        return;
-      }
-      markSsoBounce();
-      goToRefexOneSamlSso(getUnauthenticatedSsoUrl('/'));
+      navigate('/login', { replace: true });
       return;
     }
     navigate(getRoleHomePath(user.role, user.navigation, user.email), { replace: true });

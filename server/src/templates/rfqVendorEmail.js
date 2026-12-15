@@ -93,7 +93,7 @@ export function buildRfqInvitationEmail({ pr, vendorName, submitUrl, round = 1 }
   <table width="100%" cellpadding="0" cellspacing="0" style="padding:24px 12px;"><tr><td align="center">
     <table width="640" cellpadding="0" cellspacing="0" style="max-width:640px;background:#fff;border-radius:16px;border:1px solid #dbe3ee;overflow:hidden;">
       <tr><td style="background:linear-gradient(135deg,#0f766e,#14b8a6);padding:28px 32px;">
-        <div style="font-size:11px;color:#ccfbf1;letter-spacing:0.1em;text-transform:uppercase;font-weight:700;">P2P Procurement</div>
+        <div style="font-size:11px;color:#ccfbf1;letter-spacing:0.1em;text-transform:uppercase;font-weight:700;">SIPL</div>
         <div style="font-size:24px;color:#fff;font-weight:800;margin-top:8px;">${headline}</div>
         <div style="font-size:14px;color:#e6fffa;margin-top:8px;">Hello ${escapeHtml(vendorName)}, ${intro}</div>
       </td></tr>

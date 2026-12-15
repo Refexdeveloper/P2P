@@ -23,7 +23,8 @@ import RfqChatbot from '../../../components/feature/RfqChatbot';
 import { openRfqChat } from '../../../components/feature/rfqChatOpen';
 import PrDocumentsPanel from '../../../components/feature/PrDocumentsPanel';
 import RfqBundleMembersPanel from '../../../components/feature/RfqBundleMembersPanel';
-import RfqVendorQuoteTable, { type RfqQuoteTableRow } from './components/RfqVendorQuoteTable';
+import { vendorInitials, type RfqQuoteTableRow } from './components/RfqVendorQuoteTable';
+import RfqQuoteCards from './components/RfqQuoteCards';
 import VendorSearchSelect from './components/VendorSearchSelect';
 import RfqExtraQuestionsPanel from './components/RfqExtraQuestionsPanel';
 import PrBillingDeliverySection, {
@@ -39,7 +40,10 @@ import {
 } from './rfqEntryDraftStorage';
 import { currencySymbol, formatMoney } from '../../../constants/currency';
 import { PR_PAYMENT_TERM_OPTIONS } from '../../../constants/prRequisition';
-import { PM_PAGE_BG } from '../../../constants/pmTheme';
+import '../../../styles/dashboard-fx.css';
+import '../../../styles/match-fx.css';
+import '../../../styles/rfq-fx.css';
+import '../../../styles/rfq-flow.css';
 
 const REQUESTER_SCORE_IDS = new Set(['technicalScore', 'commercialScore', 'overallScore']);
 
@@ -184,7 +188,7 @@ export default function RfqEntryDetailPage() {
       user?.role === 'HOD Approver' ||
       user?.role === 'PR Manager' ||
       user?.role === 'CFO');
-  const showScmBilling = !isScm || adminEdit;
+  const showScmBilling = false;
   const listPath = isScm ? '/scm/rfq-entry' : '/requester/rfq-entry';
   const taskId = searchParams.get('taskId');
   const canEditExistingQuote =
@@ -194,6 +198,9 @@ export default function RfqEntryDetailPage() {
     user?.role === 'Requester';
 
   const [mode, setMode] = useState<'entry' | 'preview'>('entry');
+  /** Which part of entry is open. Null = decide from the data (no vendors yet → add vendors). */
+  const [entryStep, setEntryStep] = useState<'vendors' | 'quotes' | null>(null);
+  const [showStatement, setShowStatement] = useState(false);
   const [previewRound, setPreviewRound] = useState(1);
   const [rfqBundle, setRfqBundle] = useState<RfqBundle | null>(null);
   const [pr, setPr] = useState<{
@@ -268,7 +275,7 @@ export default function RfqEntryDetailPage() {
   const [editingRoundById, setEditingRoundById] = useState<Record<number, number>>({});
   const [vendorCatalog, setVendorCatalog] = useState<VendorRecord[]>([]);
   const [addVendorRowKey, setAddVendorRowKey] = useState<string | null>(null);
-  const [fieldsOpen, setFieldsOpen] = useState(true);
+  const [fieldsOpen, setFieldsOpen] = useState(false);
   const [quotePopupId, setQuotePopupId] = useState<number | null>(null);
   const [quoteAsk, setQuoteAsk] = useState<{
     row: TableRow;
@@ -1352,8 +1359,8 @@ export default function RfqEntryDetailPage() {
     if (!vendors.length) {
       setError(
         alreadyInvited.length === 1
-          ? `"${alreadyInvited[0].vendorName}" is already in the table. Choose a different vendor.`
-          : 'Selected vendor(s) are already in the quotation table.'
+          ? `"${alreadyInvited[0].vendorName}" is already added. Choose a different vendor.`
+          : 'These vendors are already added.'
       );
       return;
     }
@@ -1367,6 +1374,7 @@ export default function RfqEntryDetailPage() {
       setTableRows(data.tableRows || []);
       setConfig(data.config);
       setDraftRows([newDraftRow()]);
+      setEntryStep('quotes');
       const msg = res.message || (sendEmail ? 'Emails sent' : 'Added for manual entry');
       if (alreadyInvited.length) {
         showToast(`${msg} (${alreadyInvited.length} already in table, skipped)`);
@@ -1715,7 +1723,7 @@ export default function RfqEntryDetailPage() {
     /note|comment|remark|description/i.test(`${field.id} ${field.label}`);
 
   const quoteFieldControlClass =
-    'w-full h-11 min-h-[44px] box-border px-3 border border-gray-200 rounded-xl text-sm bg-white text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#1E88E5] focus:border-[#1E88E5] disabled:bg-gray-50 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none';
+    'w-full h-11 min-h-[44px] box-border px-3 border border-gray-200 rounded-xl text-sm bg-white text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#0f6b7a] focus:border-[#0f6b7a] disabled:bg-gray-50 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none';
 
   const renderFieldInput = (
     field: RfqFieldDefinition,
@@ -1731,7 +1739,7 @@ export default function RfqEntryDetailPage() {
             checked={Boolean(value)}
             disabled={disabled}
             onChange={(e) => onChange(e.target.checked)}
-            className="w-4 h-4 accent-[#1E88E5] shrink-0"
+            className="w-4 h-4 accent-[#0f6b7a] shrink-0"
           />
           {Boolean(value) ? 'Yes' : 'No'}
         </label>
@@ -1744,7 +1752,7 @@ export default function RfqEntryDetailPage() {
           value={value === undefined || value === null ? '' : String(value)}
           disabled={disabled}
           onChange={(e) => onChange(e.target.value)}
-          className="w-full min-h-[88px] box-border px-3 py-2.5 border border-gray-200 rounded-xl text-sm bg-white text-gray-900 resize-y focus:outline-none focus:ring-2 focus:ring-[#1E88E5] focus:border-[#1E88E5] disabled:bg-gray-50"
+          className="w-full min-h-[88px] box-border px-3 py-2.5 border border-gray-200 rounded-xl text-sm bg-white text-gray-900 resize-y focus:outline-none focus:ring-2 focus:ring-[#0f6b7a] focus:border-[#0f6b7a] disabled:bg-gray-50"
           placeholder="e.g. Net 30 Days / 50% advance, balance on delivery"
         />
       );
@@ -1756,7 +1764,7 @@ export default function RfqEntryDetailPage() {
           value={value === undefined || value === null ? '' : String(value)}
           disabled={disabled}
           onChange={(e) => onChange(e.target.value)}
-          className="w-full min-h-[88px] box-border px-3 py-2.5 border border-gray-200 rounded-xl text-sm bg-white text-gray-900 resize-y focus:outline-none focus:ring-2 focus:ring-[#1E88E5] focus:border-[#1E88E5] disabled:bg-gray-50"
+          className="w-full min-h-[88px] box-border px-3 py-2.5 border border-gray-200 rounded-xl text-sm bg-white text-gray-900 resize-y focus:outline-none focus:ring-2 focus:ring-[#0f6b7a] focus:border-[#0f6b7a] disabled:bg-gray-50"
           placeholder={field.label}
         />
       );
@@ -1765,7 +1773,7 @@ export default function RfqEntryDetailPage() {
     const isNumber = field.type === 'number' && !isMoney;
     if (isMoney) {
       return (
-        <div className="flex items-center h-11 border border-gray-200 rounded-xl overflow-hidden bg-white focus-within:ring-2 focus-within:ring-[#1E88E5] focus-within:border-[#1E88E5]">
+        <div className="flex items-center h-11 border border-gray-200 rounded-xl overflow-hidden bg-white focus-within:ring-2 focus-within:ring-[#0f6b7a] focus-within:border-[#0f6b7a]">
           <span className="pl-3 pr-1 text-sm font-semibold text-gray-500 shrink-0 select-none">₹</span>
           <input
             type="text"
@@ -2017,16 +2025,6 @@ export default function RfqEntryDetailPage() {
       setError('Select a recommended vendor before submitting RFQ');
       return;
     }
-    if (!isScm) {
-      if (!scopeOfWork.trim()) {
-        setError('Scope of Work is required');
-        return;
-      }
-      if (!billing.paymentTerms.trim()) {
-        setError('Payment Terms is required');
-        return;
-      }
-    }
     const justification = recommendationJustification.trim();
     if (!justification) {
       setError('Provide justification for the recommended vendor');
@@ -2040,7 +2038,7 @@ export default function RfqEntryDetailPage() {
     const recRow = tableRows.find((r) => r.invitationId === recommendedId);
     if (!recRow?.hasActiveQuote) {
       if (recRow?.status === 'invited') {
-        setError(`${recRow.vendorName} has no quotation yet. Send RFQ mail, or use Save Manual Entry in the table.`);
+        setError(`${recRow.vendorName} has no quotation yet. Upload it in the Upload quotations step.`);
       } else if (recRow?.status === 'sent_back') {
         setError(`${recRow.vendorName} must re-submit quotation for Round ${recRow.round} before you can submit RFQ.`);
       } else {
@@ -2498,55 +2496,61 @@ export default function RfqEntryDetailPage() {
   const scopeBillingSection =
     showScmBilling && pr ? (
       <div className="mb-5 space-y-5">
-        <div className="relative overflow-hidden rounded-2xl border border-transparent bg-white shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:rounded-[18px]">
-          <div
-            className="pointer-events-none absolute inset-0"
-            style={{
-              background:
-                'radial-gradient(120% 90% at 100% 0%, rgba(30, 136, 229, 0.10) 0%, rgba(255,255,255,0) 55%)',
-            }}
-          />
-          <div className="relative z-[1] flex items-center gap-3 border-b border-slate-100/80 bg-gradient-to-r from-white to-[#E3F2FD]/40 px-5 py-4">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#E3F2FD] text-[#1E88E5]">
-              <i className="ri-file-list-3-line text-lg"></i>
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold text-[#2C3E50]">Scope of Work &amp; Payment Terms</h2>
-              <p className="text-xs text-slate-500">Required before Create PO. Fill this on RFQ entry.</p>
+        <div id="rfe-scope" className="rfe-sec rfe-anchor">
+          <div className="rfe-sec-h">
+            <div className="rfe-sec-t">
+              <span className="rfe-sec-ic">
+                <i className="ri-file-list-3-line"></i>
+              </span>
+              <div>
+                <h2>Scope of work and payment terms</h2>
+                <p>Both are needed before you send this for approval.</p>
+              </div>
             </div>
           </div>
-          <div className="relative z-[1] grid grid-cols-1 gap-4 p-5">
+          <div className="rfe-sec-b grid grid-cols-1 gap-5 lg:grid-cols-2">
             <div>
-              <label className="mb-2 block text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                Scope of Work <span className="text-rose-500">*</span>
+              <label htmlFor="rfe-scope-text" className="rfe-label">
+                Scope of work <span className="text-rose-600">*</span>
               </label>
               <textarea
+                id="rfe-scope-text"
                 value={scopeOfWork}
                 onChange={(e) => setScopeOfWork(e.target.value)}
                 disabled={isFinalized && !adminEdit}
-                rows={5}
-                placeholder="Describe the full scope of work, deliverables, and any technical requirements..."
-                className="w-full resize-none rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm focus:border-[#1E88E5] focus:outline-none focus:ring-2 focus:ring-[#1E88E5]/30 disabled:bg-slate-50"
+                rows={6}
+                placeholder="Describe the work, what the vendor must deliver, and any technical needs"
+                className="rfe-area"
               />
-              <p className="text-xs text-gray-400 mt-1.5">{scopeOfWork.length} chars</p>
             </div>
             <div>
-              <label className="mb-2 block text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                Payment Terms <span className="text-rose-500">*</span>
+              <label htmlFor="rfe-pay-text" className="rfe-label">
+                Payment terms <span className="text-rose-600">*</span>
               </label>
               <textarea
+                id="rfe-pay-text"
                 value={billing.paymentTerms}
                 onChange={(e) => setBilling((prev) => ({ ...prev, paymentTerms: e.target.value }))}
                 disabled={isFinalized && !adminEdit}
                 rows={4}
-                placeholder={
-                  'e.g. Net 30 Days\nAdvance 30%, balance on delivery\nInclude milestones if needed...'
-                }
-                className="w-full resize-none rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm focus:border-[#1E88E5] focus:outline-none focus:ring-2 focus:ring-[#1E88E5]/30 disabled:bg-slate-50"
+                placeholder="Example: Advance 30%, balance on delivery"
+                className="rfe-area"
               />
-              <p className="text-xs text-gray-400 mt-1.5">
-                Suggestions: {PR_PAYMENT_TERM_OPTIONS.slice(0, 4).join(' · ')}
-              </p>
+              {!(isFinalized && !adminEdit) && (
+                <div className="rfe-chips" role="group" aria-label="Quick payment terms">
+                  {PR_PAYMENT_TERM_OPTIONS.slice(0, 4).map((term) => (
+                    <button
+                      key={term}
+                      type="button"
+                      aria-pressed={billing.paymentTerms.trim() === term}
+                      className={`rfe-chip ${billing.paymentTerms.trim() === term ? 'on' : ''}`}
+                      onClick={() => setBilling((prev) => ({ ...prev, paymentTerms: term }))}
+                    >
+                      {term}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -2564,6 +2568,67 @@ export default function RfqEntryDetailPage() {
       </div>
     ) : null;
 
+  const view: 'vendors' | 'quotes' | 'compare' =
+    mode === 'preview' ? 'compare' : entryStep ?? (hasInvitations ? 'quotes' : 'vendors');
+
+  const goTo = (next: 'vendors' | 'quotes' | 'compare') => {
+    setError('');
+    if (next === 'compare') setMode('preview');
+    else {
+      setMode('entry');
+      setEntryStep(next);
+    }
+    window.setTimeout(
+      () => document.getElementById('rff-top')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+      40
+    );
+  };
+
+  const pickedVendors = draftRows.filter((row) => row.vendorId);
+  const vendorSlot = draftRows.find((row) => !row.vendorId);
+
+  /** A file dropped on a vendor card opens that vendor's quote with the file already attached. */
+  const handleQuoteFiles = (row: TableRow, round: number, files: File[]) => {
+    const allowed = files.filter((file) => /\.(pdf|png|jpe?g|webp|docx?|xlsx?)$/i.test(file.name));
+    if (!allowed.length) {
+      setError('This file type is not supported. Use PDF, photo, Word or Excel.');
+      return;
+    }
+    if (allowed.some((file) => file.size > 10 * 1024 * 1024)) {
+      setError('Each quotation file must be under 10MB.');
+      return;
+    }
+    openQuotePopup(row, round);
+    setManualFiles((prev) => ({ ...prev, [row.invitationId]: allowed }));
+  };
+
+  const winnerReady = Boolean(recommendedRow && (recommendedRow.hasActiveQuote || isFinalized));
+  const flowSteps = [
+    {
+      key: 'vendors' as const,
+      icon: 'ri-store-2-line',
+      title: 'Add vendors',
+      note: tableRows.length
+        ? `${tableRows.length} vendor${tableRows.length === 1 ? '' : 's'} added`
+        : 'Search or onboard',
+      done: tableRows.length > 0,
+    },
+    {
+      key: 'quotes' as const,
+      icon: 'ri-file-upload-line',
+      title: 'Upload quotations',
+      note: tableRows.length ? `${quotedCount} of ${tableRows.length} received` : 'File and price',
+      done: tableRows.length > 0 && (isFinalized || quotedCount === tableRows.length),
+    },
+    {
+      key: 'compare' as const,
+      icon: 'ri-trophy-line',
+      title: 'Compare and select winner',
+      note: winnerReady && recommendedRow ? recommendedRow.vendorName : 'See prices side by side',
+      done: winnerReady,
+    },
+  ];
+
   return (
     <DashboardLayout>
       {toast && (
@@ -2576,57 +2641,128 @@ export default function RfqEntryDetailPage() {
         </div>
       )}
 
-      <div className="min-h-full w-full max-w-full font-sans text-[#0F172A]" style={{ background: PM_PAGE_BG }}>
-      <div className="relative mb-5 overflow-hidden rounded-2xl border border-transparent bg-white px-4 py-4 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:rounded-[18px] sm:px-5">
-        <div
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              'radial-gradient(120% 90% at 100% 0%, rgba(30, 136, 229, 0.10) 0%, rgba(255,255,255,0) 55%)',
-          }}
-        />
-        <div className="relative z-[1] flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex min-w-0 items-start gap-3">
-          <Link to={listPath} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-transparent bg-white text-slate-600 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.10)] hover:border-[#90CAF9] hover:text-[#1E88E5]" title="Back to list">
-            <i className="ri-arrow-left-line text-lg"></i>
+      <div className="tasks-fx min-h-full font-sans text-[#0F172A]">
+      <section className="tfx-hero tfx-hero--plain rfe-hero">
+        <div className="tfx-bubbles" aria-hidden="true">
+          <i /><i /><i /><i /><i /><i /><i />
+        </div>
+        <div className="tfx-hero-content">
+          <Link to={listPath} className="rfe-back" title="Back to list" aria-label="Back to list">
+            <i className="ri-arrow-left-line"></i>
           </Link>
           <div className="min-w-0">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">Purchase request {pr?.prNumber || '—'}</p>
-            <h1 className="mt-0.5 text-lg font-semibold tracking-tight text-slate-900 sm:text-2xl">
-              {isScm ? 'SCM RFQ entry' : 'Collect vendor quotes'}
-            </h1>
-            <p className="mt-1 max-w-xl text-sm text-slate-500 break-words">
-              {pr?.title || 'Add vendors, get their prices, then pick one to send for approval.'}
-            </p>
+            <div className="tfx-hi flex-wrap">
+              {pr?.prNumber || 'Purchase request'}
               {rfqBundle && rfqBundle.members.length > 1 ? (
-                <span className="mt-2 mr-2 inline-flex rounded-full bg-[#E3F2FD] px-2 py-0.5 text-xs font-semibold text-[#1565C0]">
-                  Combined · {rfqBundle.members.length} PRs
-                </span>
+                <span className="mfx-badge teal">Combined · {rfqBundle.members.length} PRs</span>
               ) : null}
               {isScm && config?.requesterSubmittedAt && !config?.finalizedAt && (
-              <span className="mt-2 inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
-                SCM final check
-                </span>
+                <span className="mfx-badge orange">SCM final check</span>
               )}
+            </div>
+            <h1>
+              <span className="tfx-shimmer">{pr?.title || (isScm ? 'SCM RFQ entry' : 'Collect vendor quotes')}</span>
+            </h1>
           </div>
         </div>
-        <div className="flex w-full flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center lg:w-auto">
-          <div className="flex w-full rounded-xl bg-[#E3F2FD] p-1 sm:w-auto">
-            <button type="button" onClick={() => setMode('entry')} className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold sm:flex-none sm:px-4 sm:text-sm ${mode === 'entry' ? 'bg-[#1E88E5] text-white shadow-sm' : 'text-[#1565C0] hover:bg-white/70'}`}>
-              Work on quotes
-                </button>
-            <button type="button" onClick={() => setMode('preview')} className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold sm:flex-none sm:px-4 sm:text-sm ${mode === 'preview' ? 'bg-[#1E88E5] text-white shadow-sm' : 'text-[#1565C0] hover:bg-white/70'}`}>
-              Compare prices
-            </button>
-            </div>
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-          {prId && !isFinalized && (
+      </section>
+
+      <div className="rfe-body rff">
+      <div id="rff-top" className="rff-top rfe-anchor">
+        <nav className="rff-steps" aria-label="RFQ steps">
+          {flowSteps.map((step) => (
             <button
+              key={step.key}
               type="button"
-              onClick={() => setEditPrOpen(true)}
-              className="px-3 py-2.5 border border-[#64B5F6] text-[#1565C0] bg-[#E3F2FD] text-xs font-semibold rounded-xl hover:bg-[#BBDEFB] sm:px-5 sm:text-sm"
+              onClick={() => goTo(step.key)}
+              aria-current={view === step.key ? 'step' : undefined}
+              className={`rff-step ${step.done ? 'done' : ''} ${view === step.key ? 'on' : ''}`}
             >
-              <i className="ri-edit-line mr-1.5"></i>
+              <span className="rff-step-n">
+                <i className={step.done && view !== step.key ? 'ri-check-line' : step.icon} aria-hidden></i>
+              </span>
+              <span>
+                <b>{step.title}</b>
+                <small>{step.note}</small>
+              </span>
+            </button>
+          ))}
+        </nav>
+      </div>
+
+      <div className="mt-3 space-y-3">
+        {error && (
+          <div className="rfe-note red" role="alert">
+            <i className="ri-error-warning-line"></i>
+            <span>{error}</span>
+          </div>
+        )}
+        {softSaveHint && (adminEdit || !isFinalized) && (
+          <div className="rfe-note green">
+            <i className="ri-checkbox-circle-line"></i>
+            <span>{softSaveHint}</span>
+          </div>
+        )}
+      </div>
+
+      {!isFinalized && config?.sendBackRemarks && (
+        <div className="rfe-note orange">
+          <i className="ri-arrow-go-back-line"></i>
+          <div>
+            <p className="font-semibold">Sent back — action required</p>
+            <p className="whitespace-pre-wrap">{config.sendBackRemarks}</p>
+          </div>
+        </div>
+      )}
+      {isFinalized && (
+        <div className="rfe-note green">
+          <i className="ri-checkbox-circle-line"></i>
+          <div>
+            {config?.finalizedAt
+              ? isScm
+                ? 'RFQ finalized. This task is on SCM Dashboard → RFQ Approval (or Create PO for own vendor).'
+                : 'RFQ finalized. Task completed.'
+              : 'RFQ submitted for HOD vendor final → L2 → CFO approval. Task completed.'}
+            {canAdminEditFinalizedQuotes ? (
+              <span className="mt-1 block font-medium text-[#0b5361]">
+                Super Admin: you can still Edit existing quotes to update amounts and quotation files.
+              </span>
+            ) : null}
+          </div>
+        </div>
+      )}
+
+      <div className="rff-head">
+        <div>
+          <h2>
+            {view === 'vendors'
+              ? isFinalized
+                ? 'Vendors and items'
+                : 'Who should quote for this?'
+              : view === 'quotes'
+                ? isFinalized
+                  ? 'Quotations received'
+                  : 'Upload each vendor’s quotation'
+                : isFinalized
+                  ? 'How the vendors compared'
+                  : 'Compare prices and select the winner'}
+          </h2>
+          <p>
+            {view === 'vendors'
+              ? isFinalized
+                ? 'Vendors invited to this RFQ.'
+                : 'Pick vendors from your list, or onboard a new one.'
+              : view === 'quotes'
+                ? isFinalized
+                  ? 'The price and file from each vendor.'
+                  : 'Drop the quotation file on the vendor’s card and fill the price.'
+                : 'Vendors are in order of price. The lowest price in each row is marked green.'}
+          </p>
+        </div>
+        <div className="rff-tools">
+          {prId && !isFinalized && (
+            <button type="button" onClick={() => setEditPrOpen(true)} className="tfx-btn sm secondary">
+              <i className="ri-edit-line"></i>
               Edit PR
             </button>
           )}
@@ -2634,10 +2770,10 @@ export default function RfqEntryDetailPage() {
             <button
               type="button"
               onClick={() => setShowPrStepSendBack(true)}
-              className="px-3 py-2.5 border border-orange-300 text-orange-800 bg-orange-50 text-xs font-semibold rounded-xl hover:bg-orange-100 sm:px-5 sm:text-sm"
+              className="tfx-btn sm mfx-warn"
               title="Send this PR back to a previous workflow step"
             >
-              <i className="ri-arrow-go-back-line mr-1.5"></i>
+              <i className="ri-arrow-go-back-line"></i>
               Send Back
             </button>
           )}
@@ -2646,49 +2782,18 @@ export default function RfqEntryDetailPage() {
               type="button"
               onClick={() => void (adminEdit ? handleAdminSave() : handleSaveDraft())}
               disabled={savingDraft || submitting || loading}
-              className={`px-3 py-2.5 text-xs font-semibold rounded-xl disabled:opacity-50 sm:px-5 sm:text-sm ${
-                adminEdit
-                  ? 'bg-[#1E88E5] text-white shadow-sm hover:bg-[#1565C0]'
-                  : isDirty
-                    ? 'border border-amber-400 text-amber-900 bg-amber-50 hover:bg-amber-100'
-                    : 'border border-gray-300 text-gray-700 hover:bg-gray-50'
-              }`}
+              title={!adminEdit && isDirty ? 'You have changes that are not saved yet' : undefined}
+              className={`tfx-btn sm ${adminEdit ? 'primary' : isDirty ? 'rfe-dirty' : 'secondary'}`}
             >
-              <i className="ri-save-line mr-1.5"></i>
-              {savingDraft ? 'Saving…' : adminEdit ? 'Save' : isDirty ? 'Save Draft*' : 'Save Draft'}
+              <i className="ri-save-line"></i>
+              {savingDraft ? 'Saving…' : adminEdit ? 'Save' : 'Save Draft'}
             </button>
           )}
-          {!isFinalized && hasInvitations && (
-            <button
-              type="button"
-              onClick={handleSubmitRfq}
-              disabled={submitting || savingDraft || !recommendedId || !canSubmitRfq}
-              title={
-                !recommendedId
-                  ? 'First choose a recommended vendor'
-                  : !recommendedRow?.hasActiveQuote
-                    ? 'That vendor still needs a quote'
-                    : !recommendationJustification.trim()
-                      ? 'Write why you picked this vendor'
-                      : undefined
-              }
-              className="col-span-2 rounded-xl bg-[#1E88E5] px-3 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-[#1565C0] disabled:opacity-50 sm:col-span-1 sm:px-5 sm:text-sm"
-            >
-              {submitting ? (isScm ? 'Create PO…' : 'Submitting...') : isScm ? 'Create PO' : 'Send for approval'}
-            </button>
-          )}
-          </div>
-        </div>
         </div>
       </div>
 
-      {softSaveHint && (adminEdit || !isFinalized) && (
-        <p className="mb-3 text-xs text-emerald-600 font-medium">
-          <i className="ri-checkbox-circle-line mr-1"></i>
-          {softSaveHint}
-        </p>
-      )}
-
+      {/* Hidden, not removed, on the other steps — unsaved typing in these forms must survive the switch */}
+      <div className={view === 'vendors' ? undefined : 'hidden'}>
       <RfqBundleMembersPanel
         bundle={rfqBundle}
         currentPrId={prId ? Number(prId) : null}
@@ -2696,8 +2801,8 @@ export default function RfqEntryDetailPage() {
         className="mb-5"
       />
 
-      {prId && pr && (
-        <div className="relative mb-5 min-w-0 overflow-hidden rounded-2xl border border-transparent bg-white p-3 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:rounded-[18px] sm:p-5">
+      {prId && pr && isNewJoinersLaptopPr && (
+        <div className="rfe-sec mb-5 min-w-0 overflow-hidden p-4 sm:p-5">
       {isNewJoinersLaptopPr ? (
         <div className="mb-4 min-w-0 space-y-4">
           <NewJoinersRfqPanel
@@ -2754,7 +2859,7 @@ export default function RfqEntryDetailPage() {
                   type="button"
                   disabled={savingLineEdits}
                   onClick={() => void saveLineItemEdits()}
-                  className="rounded-lg bg-[#1E88E5] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1565C0] disabled:opacity-60"
+                  className="rounded-lg bg-[#0f6b7a] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0b5361] disabled:opacity-60"
                 >
                   {savingLineEdits ? 'Saving…' : 'Save item & category'}
                 </button>
@@ -2790,7 +2895,7 @@ export default function RfqEntryDetailPage() {
                             ) : (
                               <input
                                 type="text"
-                                className="w-full min-w-[9rem] rounded-md border border-slate-200 px-2 py-1.5 text-xs font-medium text-slate-900 focus:border-[#1E88E5] focus:outline-none focus:ring-1 focus:ring-[#1E88E5]"
+                                className="w-full min-w-[9rem] rounded-md border border-slate-200 px-2 py-1.5 text-xs font-medium text-slate-900 focus:border-[#0f6b7a] focus:outline-none focus:ring-1 focus:ring-[#0f6b7a]"
                                 value={edit.itemName}
                                 placeholder="e.g. Laptop"
                                 onChange={(e) =>
@@ -2812,7 +2917,7 @@ export default function RfqEntryDetailPage() {
                               <input
                                 type="text"
                                 list={`rfq-line-cat-${li.id}`}
-                                className="w-full min-w-[8rem] rounded-md border border-slate-200 px-2 py-1.5 text-xs text-slate-800 focus:border-[#1E88E5] focus:outline-none focus:ring-1 focus:ring-[#1E88E5]"
+                                className="w-full min-w-[8rem] rounded-md border border-slate-200 px-2 py-1.5 text-xs text-slate-800 focus:border-[#0f6b7a] focus:outline-none focus:ring-1 focus:ring-[#0f6b7a]"
                                 value={edit.category}
                                 placeholder="e.g. IT Hardware"
                                 onChange={(e) =>
@@ -2856,239 +2961,316 @@ export default function RfqEntryDetailPage() {
           </div>
         </div>
       ) : null}
-
-          <PrDocumentsPanel
-            prId={Number(pr.id || prId)}
-            attachments={pr.attachments}
-            compact
-          />
         </div>
       )}
 
       {!isNewJoinersLaptopPr ? scopeBillingSection : null}
-
-      {error && <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">{error}</div>}
-      {!isFinalized && config?.sendBackRemarks && (
-        <div className="mb-4 p-3 bg-orange-50 border border-orange-200 rounded-lg text-sm text-orange-900">
-          <p className="font-semibold flex items-center gap-1.5 mb-1">
-            <i className="ri-arrow-go-back-line"></i>
-            Sent back — action required
-          </p>
-          <p className="whitespace-pre-wrap text-orange-800">{config.sendBackRemarks}</p>
-        </div>
-      )}
-      {isFinalized && (
-        <div className="mb-4 p-3 bg-emerald-50 border border-emerald-200 rounded-lg text-sm text-emerald-800">
-          {config?.finalizedAt
-            ? isScm
-              ? 'RFQ finalized. This task is on SCM Dashboard → RFQ Approval (or Create PO for own vendor).'
-              : 'RFQ finalized. Task completed.'
-            : 'RFQ submitted for HOD vendor final → L2 → CFO approval. Task completed.'}
-          {canAdminEditFinalizedQuotes ? (
-            <span className="block mt-1 text-[#1565C0] font-medium">
-              Super Admin: you can still Edit existing quotes to update amounts and quotation files.
-            </span>
-          ) : null}
-        </div>
-      )}
+      </div>
 
       {loading ? (
-        <div className="p-12 text-center text-gray-500">Loading...</div>
+        <div className="rfe-sec rfe-empty" role="status">
+          <i className="ri-loader-4-line animate-spin"></i>
+          <h3>Loading this RFQ…</h3>
+        </div>
       ) : (
         <div className="space-y-4 pb-4">
-          {!isFinalized && mode === 'entry' && (
-            <div className="relative overflow-hidden rounded-2xl border border-transparent bg-white p-5 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:rounded-[18px]">
-              <div
-                className="pointer-events-none absolute inset-0"
-                style={{
-                  background:
-                    'radial-gradient(120% 90% at 100% 0%, rgba(30, 136, 229, 0.10) 0%, rgba(255,255,255,0) 55%)',
-                }}
-              />
-              <div className="relative z-[1] mb-4">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">Step 1</p>
-                <h2 className="mt-0.5 text-base font-semibold text-[#2C3E50]">Add vendors</h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  {isNewJoinersLaptopPr
-                    ? 'Same as normal RFQ: add vendors, upload quotation files, fill laptop line prices, then Compare prices.'
-                    : 'Search a vendor, then email them, type the quote yourself, or upload the file with AI.'}
-                </p>
-              </div>
-              <div className="relative z-[1]">
-
-              {draftRows.filter((r) => r.vendorId).length > 0 && (
-                <div className="space-y-2 mb-4">
-                  {draftRows.filter((r) => r.vendorId).map((row) => (
-                    <div
-                      key={row.key}
-                      className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl border border-[#90CAF9] bg-[#E3F2FD]/60"
+          {view === 'vendors' && (
+            <div className="rff-two">
+              {isFinalized ? (
+                <div className="rff-pick">
+                  <h3>Vendors are locked</h3>
+                  <p className="mt-2 text-sm text-[#4a5866]">This RFQ is already submitted, so vendors cannot be changed.</p>
+                </div>
+              ) : (
+                <div className="rff-pick">
+                  <h3>1. Find the vendor</h3>
+                  <div className="rff-search">
+                    {vendorSlot && (
+                      <VendorSearchSelect
+                        key={vendorSlot.key}
+                        vendors={vendorCatalog}
+                        value={vendorSlot.vendorId}
+                        takenNames={invitedVendorNames}
+                        takenIds={new Set(pickedVendors.map((row) => row.vendorId))}
+                        onChange={(vendorId) => updateDraftVendor(vendorSlot.key, vendorId)}
+                        placeholder="Type name, vendor code, or email"
+                      />
+                    )}
+                    <button
+                      type="button"
+                      className="tfx-btn secondary"
+                      onClick={() => vendorSlot && setAddVendorRowKey(vendorSlot.key)}
                     >
-                      <span className="w-8 h-8 rounded-lg bg-white border border-[#BBDEFB] flex items-center justify-center text-[#1565C0] shrink-0">
-                        <i className="ri-store-2-line" />
-                  </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold text-gray-900 truncate">{row.vendorName}</p>
-                        <p className="text-xs text-gray-500 truncate">{row.vendorEmail || 'No email on file'}</p>
-              </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDraftRows((rows) => {
-                            const next = rows.filter((x) => x.key !== row.key);
-                            return next.some((x) => !x.vendorId) ? next : [...next, newDraftRow()];
-                          })
-                        }
-                        className="text-sm text-gray-500 hover:text-red-600 px-2"
-                      >
-                        Remove
-                      </button>
-              </div>
-                  ))}
+                      <i className="ri-user-add-line"></i>
+                      Onboard new vendor
+                    </button>
+                  </div>
+
+                  {pickedVendors.length > 0 && (
+                    <div className="rff-chosen" aria-label="Picked vendors">
+                      {pickedVendors.map((row) => (
+                        <span key={row.key}>
+                          <span className="min-w-0">
+                            <b>{row.vendorName}</b>
+                            <small>{row.vendorEmail || 'No email on file'}</small>
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Unselect ${row.vendorName}`}
+                            onClick={() =>
+                              setDraftRows((rows) => {
+                                const next = rows.filter((x) => x.key !== row.key);
+                                return next.some((x) => !x.vendorId) ? next : [...next, newDraftRow()];
+                              })
+                            }
+                          >
+                            <i className="ri-close-line"></i>
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <h3 className="mt-7">2. How will you get the quotation?</h3>
+                  <div className="rff-ways">
+                    <button
+                      type="button"
+                      onClick={handleAddManualEntry}
+                      disabled={sendingMail || addingManual || pickedVendors.length === 0}
+                      className="rfe-way"
+                    >
+                      <i className="ri-file-upload-line"></i>
+                      <span>
+                        <b>{addingManual ? 'Adding…' : 'I have the quotation'}</b>
+                        <small>Upload the file and type the price in the next step.</small>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSendMail}
+                      disabled={sendingMail || addingManual || pickedVendors.length === 0}
+                      className="rfe-way orange"
+                    >
+                      <i className="ri-mail-send-line"></i>
+                      <span>
+                        <b>{sendingMail ? 'Sending…' : 'Email the vendor'}</b>
+                        <small>They open a link and fill their own price.</small>
+                      </span>
+                    </button>
+                    <button type="button" onClick={() => openRfqChat()} className="rfe-way violet">
+                      <i className="ri-robot-2-line"></i>
+                      <span>
+                        <b>Upload with AI</b>
+                        <small>A chat helps you add the vendor, file and price.</small>
+                      </span>
+                    </button>
+                  </div>
+                  {pickedVendors.length === 0 && (
+                    <p className="mt-3 text-[13.5px] text-[#5f6b79]">
+                      Find a vendor first to use the first two options.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <aside className="rff-side">
+                {tableRows.length > 0 && (
+                  <section>
+                    <h3>Added vendors ({tableRows.length})</h3>
+                    <ul>
+                      {tableRows.map((row) => (
+                        <li key={row.id}>
+                          <span className="rfe-av" aria-hidden>{vendorInitials(row.vendorName)}</span>
+                          <div>
+                            <b>{row.vendorName}</b>
+                            <small>
+                              {row.hasActiveQuote || isFinalized
+                                ? 'Quotation received'
+                                : row.inviteMode === 'manual'
+                                  ? 'Quotation needed'
+                                  : 'Waiting for vendor reply'}
+                            </small>
+                          </div>
+                          {!isFinalized && (
+                            <button
+                              type="button"
+                              className="rff-x"
+                              disabled={removingId === row.invitationId}
+                              onClick={() => void handleRemoveVendor(row)}
+                              aria-label={`Remove ${row.vendorName}`}
+                              title="Remove this vendor and all of their quotes"
+                            >
+                              <i className="ri-delete-bin-line"></i>
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+                {!isNewJoinersLaptopPr && prLineItems.length > 0 && (
+                  <section>
+                    <h3>What you are buying</h3>
+                    <ul>
+                      {prLineItems.map((li) => (
+                        <li key={String(li.id)}>
+                          <div>
+                            <b>{li.description || li.itemName || li.item}</b>
+                            {li.category ? <small>{li.category}</small> : null}
+                          </div>
+                          <span className="rff-qty">
+                            {Number(li.quantity) || 0} {li.uom || li.unit || 'Nos'}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+                {prId && pr && (
+                  <section>
+                    <PrDocumentsPanel prId={Number(pr.id || prId)} attachments={pr.attachments} compact />
+                  </section>
+                )}
+              </aside>
             </div>
           )}
 
-              {draftRows.filter((r) => !r.vendorId).slice(0, 1).map((row) => (
-                <div key={row.key} className="space-y-2 mb-4">
-                  <label className="text-xs font-semibold text-gray-600">Search vendor</label>
-                  <VendorSearchSelect
-                    vendors={vendorCatalog}
-                      value={row.vendorId}
-                    takenNames={invitedVendorNames}
-                    takenIds={new Set(draftRows.filter((r) => r.vendorId).map((r) => r.vendorId))}
-                    onChange={(vendorId) => updateDraftVendor(row.key, vendorId)}
-                    placeholder="Type name, vendor code, or email"
-                  />
-                    <button
-                      type="button"
-                      onClick={() => setAddVendorRowKey(row.key)}
-                    className="text-sm text-[#1565C0] font-semibold inline-flex items-center gap-1.5"
-                    >
-                    <i className="ri-user-add-line" />
-                    Vendor not in the list? Create new
-                    </button>
-                  </div>
-                ))}
+          {!hasInvitations && view === 'quotes' && (
+            <div className="rfe-sec rfe-empty">
+              <i className="ri-store-2-line"></i>
+              <h3>Add a vendor first</h3>
+              <p>Quotations are uploaded on the vendor’s card.</p>
+              <button type="button" className="tfx-btn primary" onClick={() => goTo('vendors')}>
+                <i className="ri-add-line"></i>
+                Add vendors
+              </button>
+            </div>
+          )}
 
-              <p className="text-sm font-semibold text-gray-800 mb-2">How do you want to get the quote?</p>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <button
-                  type="button"
-                  onClick={handleSendMail}
-                  disabled={sendingMail || addingManual}
-                  className="text-left rounded-2xl border border-amber-200 bg-amber-50/70 p-4 hover:border-amber-300 disabled:opacity-50"
-                >
-                  <span className="w-9 h-9 rounded-lg bg-amber-500 text-white inline-flex items-center justify-center mb-2">
-                    <i className="ri-mail-send-line" />
-                  </span>
-                  <p className="text-sm font-bold text-gray-900">{sendingMail ? 'Sending…' : 'Email the vendor'}</p>
-                  <p className="text-xs text-gray-600 mt-1">They open the link and type their price themselves.</p>
+          {!hasInvitations && mode === 'preview' && (
+            <div className="rfe-sec rfe-empty">
+              <i className="ri-scales-3-line"></i>
+              <h3>Nothing to compare yet</h3>
+              <p>Add at least one vendor and fill their price. The comparison will show here.</p>
+              {!isFinalized && (
+                <button type="button" className="tfx-btn primary" onClick={() => goTo('vendors')}>
+                  <i className="ri-add-line"></i>
+                  Add vendors
                 </button>
-                <button
-                  type="button"
-                  onClick={handleAddManualEntry}
-                  disabled={sendingMail || addingManual}
-                  className="text-left rounded-2xl border border-[#90CAF9] bg-[#E3F2FD]/70 p-4 hover:border-[#90CAF9] disabled:opacity-50"
-                >
-                  <span className="w-9 h-9 rounded-lg bg-[#1E88E5] text-white inline-flex items-center justify-center mb-2">
-                    <i className="ri-edit-line" />
-                  </span>
-                  <p className="text-sm font-bold text-gray-900">{addingManual ? 'Adding…' : 'I will type the quote'}</p>
-                  <p className="text-xs text-gray-600 mt-1">You already have the price. Fill it here and attach the file.</p>
-                </button>
-                <button
-                  type="button"
-                  onClick={openRfqChat}
-                  className="rounded-2xl border border-[#DDD6FE] bg-[#EDE9FE]/70 p-4 text-left hover:border-[#C4B5FD]"
-                >
-                  <span className="mb-2 inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#8B5CF6] text-white">
-                    <i className="ri-robot-2-line" />
-                  </span>
-                  <p className="text-sm font-bold text-gray-900">Upload with AI</p>
-                  <p className="text-xs text-gray-600 mt-1">Chat asks the vendor name, then you upload the quotation file.</p>
-                </button>
-              </div>
-              </div>
+              )}
             </div>
           )}
 
           {hasInvitations && mode === 'preview' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h2 className="text-base font-bold text-gray-900">
-                    {isScm ? 'Vendor Comparison' : 'Compare vendor prices'}
-                  </h2>
-                  <p className="text-sm text-gray-500 mt-0.5">
-                    {isScm
-                      ? 'Selected vendor quotation line items and vendor comparison, same view as L1 Manager RFQ approval.'
-                      : 'See each vendor’s price side by side, then go back to pick a winner.'}
-                  </p>
+            <div>
+              {recommendedRow && (
+                <div className="rff-win">
+                  <i className="ri-trophy-fill" aria-hidden></i>
+                  <div>
+                    <b>Winner: {recommendedRow.vendorName}</b>
+                    <p>{recommendationJustification || 'Add the reason for this choice.'}</p>
+                  </div>
+                  {!isFinalized && (
+                    <button
+                      type="button"
+                      className="tfx-btn sm"
+                      onClick={() => openRecommendModal(recommendedRow.invitationId, recommendedRow.vendorName)}
+                    >
+                      <i className="ri-edit-line"></i>
+                      Change reason
+                    </button>
+                  )}
                 </div>
-              </div>
+              )}
               {comparisonLoading ? (
-                <div className="bg-white border border-gray-200 rounded-xl p-8 text-center text-sm text-gray-500">
-                  Loading comparison…
+                <div className="rfe-sec rfe-empty" role="status">
+                  <i className="ri-loader-4-line animate-spin"></i>
+                  <h3>Loading comparison…</h3>
                 </div>
               ) : comparisonForView ? (
-                isScm && (comparisonForView.pr?.prFlow || 'standard') !== 'functional' ? (
-                  <ManagerRfqQuoteSummary
-                    data={comparisonForView}
-                    onPreviewFile={(submissionId, _vendorName, fileName) => {
-                      void openFilePreview(submissionId, fileName);
-                    }}
-                  />
-                ) : (
-                  <VendorComparisonMatrix
-                    data={comparisonForView}
-                    selectedVendorId={recommendedId}
-                    onPreviewFile={(submissionId, _vendorName, fileName) => {
-                      void openFilePreview(submissionId, fileName);
-                    }}
-                  />
-                )
+                <>
+                  {quotedCount > 0 || isFinalized ? (
+                    <VendorComparisonMatrix
+                      layout="board"
+                      data={comparisonForView}
+                      selectedVendorId={recommendedId}
+                      onChooseVendor={
+                        isFinalized ? undefined : (id, vendorName) => openRecommendModal(id, vendorName)
+                      }
+                      onPreviewFile={(submissionId, _vendorName, fileName) => {
+                        void openFilePreview(submissionId, fileName);
+                      }}
+                    />
+                  ) : (
+                    <div className="rfe-sec rfe-empty">
+                      <i className="ri-file-upload-line"></i>
+                      <h3>No quotations to compare yet</h3>
+                      <p>Upload at least one vendor’s quotation and price.</p>
+                      <button type="button" className="tfx-btn primary" onClick={() => goTo('quotes')}>
+                        Upload quotations
+                      </button>
+                    </div>
+                  )}
+                  {(quotedCount > 0 || isFinalized) && (
+                    <div className="rff-more">
+                      <button
+                        type="button"
+                        className="tfx-btn sm secondary"
+                        aria-expanded={showStatement}
+                        onClick={() => setShowStatement((v) => !v)}
+                      >
+                        <i className={showStatement ? 'ri-arrow-up-s-line' : 'ri-file-list-3-line'}></i>
+                        {showStatement ? 'Hide full statement' : 'Full statement, all rounds and PDF'}
+                      </button>
+                    </div>
+                  )}
+                  {showStatement &&
+                    (isScm && (comparisonForView.pr?.prFlow || 'standard') !== 'functional' ? (
+                      <ManagerRfqQuoteSummary
+                        data={comparisonForView}
+                        onPreviewFile={(submissionId, _vendorName, fileName) => {
+                          void openFilePreview(submissionId, fileName);
+                        }}
+                      />
+                    ) : (
+                      <VendorComparisonMatrix
+                        data={comparisonForView}
+                        selectedVendorId={recommendedId}
+                        onPreviewFile={(submissionId, _vendorName, fileName) => {
+                          void openFilePreview(submissionId, fileName);
+                        }}
+                      />
+                    ))}
+                </>
               ) : (
                 <div className="bg-white border border-amber-200 rounded-xl p-6 text-sm text-amber-800">
-                  Comparison data unavailable. Switch back to Entry or refresh the page.
+                  Comparison could not be loaded. Refresh the page to try again.
                 </div>
               )}
             </div>
           )}
 
-          {hasInvitations && mode === 'entry' && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between gap-3 flex-wrap">
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wide text-[#1565C0]">Step 2 &amp; 3</p>
-                  <h2 className="text-base font-bold text-gray-900 mt-0.5">Get quotes and pick a vendor</h2>
-                  <p className="text-sm text-gray-500 mt-1">
-                    Tap <strong>Edit</strong> on a round to fill the quote, then <strong>Choose</strong> a
-                    vendor. Use Q1 / Q2… tabs for negotiation rounds. Q2+ can be removed with the{' '}
-                    <strong>×</strong> on the tab (vendors stay).
-                  </p>
-                </div>
-                <div className="px-3 py-1.5 rounded-full bg-white border border-gray-200 text-xs font-semibold text-gray-600">
-                  {quotedCount} of {tableRows.length} quotes received
-                </div>
-              </div>
-
-              <RfqVendorQuoteTable
+          {hasInvitations && view === 'quotes' && (
+            <div>
+              <RfqQuoteCards
                 rows={displayTableRows}
                 currency={pr?.currency}
-                recommendedId={recommendedId}
-                quotedCount={quotedCount}
+                winnerId={recommendedId}
                 isFinalized={isFinalized}
                 allowEditWhenFinalized={canAdminEditFinalizedQuotes}
                 removingId={removingId}
                 resendingId={resendingId}
-                preferredTab={preferredTab}
+                preferredRound={preferredTab}
                 maxRounds={config?.maxRounds ?? null}
                 onEdit={(row, targetRound) => openQuotePopup(row as TableRow, targetRound)}
-                onChoose={(row) =>
+                onUpload={(row, round, files) => handleQuoteFiles(row as TableRow, round, files)}
+                onAddVendor={() => goTo('vendors')}
+                onSelectWinner={(row) =>
                   row.hasActiveQuote && openRecommendModal(row.invitationId, row.vendorName)
                 }
                 onRemove={(row) => handleRemoveVendor(row as TableRow)}
                 onResend={(row) => handleResendMail(row as TableRow)}
-                onSendBack={(row) => askBeforeRequote(row as TableRow)}
+                onRequote={(row) => askBeforeRequote(row as TableRow)}
                 onNextRound={handleNextRoundTab}
                 onRemoveRound={(round) => void handleRemoveRound(round)}
                 onViewFile={(row) => {
@@ -3110,7 +3292,7 @@ export default function RfqEntryDetailPage() {
                 }}
               />
 
-              {tableRows.filter((row) => Number(row.invitationId) === Number(quotePopupId)).map((row, i) => {
+              {tableRows.filter((row) => Number(row.invitationId) === Number(quotePopupId)).map((row) => {
                   const quote = getDisplayQuote(row, editingRoundById[row.invitationId]);
                   const vals = quoteFieldValues(quote, row);
                   const submissionId = quote?.submissionId || row.submissionId;
@@ -3145,43 +3327,31 @@ export default function RfqEntryDetailPage() {
                         : row.status;
 
                   return (
-                    <div key={row.id} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
-                      <div className="bg-white border border-gray-200 rounded-2xl shadow-2xl w-full max-w-5xl max-h-[92vh] overflow-hidden flex flex-col">
-                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-gradient-to-r from-white to-[#E3F2FD]/50 px-5 py-4">
-                        <div className="flex items-start gap-3 min-w-0">
-                          <span className="w-8 h-8 rounded-lg bg-white border border-gray-200 flex items-center justify-center text-sm font-bold text-gray-600 shrink-0">
-                            {i + 1}
-                          </span>
-                          <div className="min-w-0">
+                    <div key={row.id} className="!m-0 fixed inset-0 z-50 flex items-center justify-center bg-[#06303a]/55 p-3 sm:p-4">
+                      <div className="rfe-modal max-w-5xl" role="dialog" aria-modal="true" aria-label={`Quote from ${row.vendorName}`}>
+                      <div className="rfe-modal-h">
+                          <div className="min-w-0 flex-1 basis-[280px]">
                             <div className="flex flex-wrap items-center gap-2">
-                              <h3 className="text-base font-bold text-gray-900 truncate">Edit quote — {row.vendorName}</h3>
+                              <h3>{row.vendorName}</h3>
                               <span
-                                className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
-                                  awaitingManualEntry
-                                    ? 'bg-[#E3F2FD] text-[#1565C0] border border-[#90CAF9]'
-                                    : awaitingVendorEmail
-                                      ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                                      : row.hasActiveQuote
-                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                        : 'bg-gray-100 text-gray-600'
+                                className={`mfx-badge ${
+                                  awaitingManualEntry || awaitingVendorEmail
+                                    ? 'orange'
+                                    : row.hasActiveQuote
+                                      ? 'green'
+                                      : ''
                                 }`}
                               >
                                 {statusLabel}
                               </span>
-                              {isRecommended && (
-                                <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold flex items-center gap-1">
-                                  <i className="ri-star-fill text-emerald-500"></i>
-                                  Selected
-                                </span>
-                              )}
+                              {isRecommended && <span className="mfx-badge teal">Your choice</span>}
                             </div>
-                            <p className="text-xs text-gray-500 mt-1">
+                            <p>
                               {savedQuoteFilesFor(row, quote).length || localFilesFor(row.invitationId).length
-                                ? 'Update line items and quoted price. Add or remove quotation files if needed.'
-                                : 'Upload one or more quotation files, then fill line items and quoted price. Those are required.'}
+                                ? 'Update the prices, or add and remove quotation files.'
+                                : 'Upload the quotation file, then fill the price. Both are required.'}
                             </p>
                           </div>
-                        </div>
 
                         <div className="flex flex-wrap items-center gap-2">
                           {awaitingManualEntry && (
@@ -3189,7 +3359,7 @@ export default function RfqEntryDetailPage() {
                               type="button"
                               onClick={() => handleSaveManualEntry(row)}
                               disabled={savingManualId === row.invitationId || startingRoundId === row.invitationId}
-                              className="px-4 py-2 bg-[#1E88E5] text-white text-sm font-semibold rounded-lg hover:bg-[#1565C0] disabled:opacity-50"
+                              className="tfx-btn sm primary"
                             >
                               {savingManualId === row.invitationId ? 'Saving...' : 'Save quote + file'}
                             </button>
@@ -3201,7 +3371,7 @@ export default function RfqEntryDetailPage() {
                               type="button"
                               onClick={() => void handleSaveExistingQuote(row)}
                               disabled={savingManualId === row.invitationId}
-                              className="px-4 py-2 bg-[#1E88E5] text-white text-sm font-semibold rounded-lg hover:bg-[#1565C0] disabled:opacity-50"
+                              className="tfx-btn sm primary"
                             >
                               {savingManualId === row.invitationId ? 'Saving…' : 'Save changes'}
                             </button>
@@ -3209,14 +3379,14 @@ export default function RfqEntryDetailPage() {
                             <button
                               type="button"
                             onClick={closeQuotePopup}
-                            className="px-4 py-2 border border-gray-300 text-gray-700 text-sm font-medium rounded-lg hover:bg-gray-50"
+                            className="tfx-btn sm secondary"
                             >
                             Close
                             </button>
                         </div>
                       </div>
 
-                      <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-6 space-y-6">
+                      <div className="flex-1 min-h-0 overflow-y-auto p-5 pb-24 sm:p-6 space-y-6">
                         {quotePopupError && (
                           <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
                             {quotePopupError}
@@ -3231,7 +3401,8 @@ export default function RfqEntryDetailPage() {
                         )}
                         <>
                             <div>
-                              <p className="text-xs font-bold uppercase tracking-wide text-gray-500 mb-3">
+                              <p className="rfe-modal-h3">
+                                <i className="ri-attachment-2" />
                                 Quotation files{' '}
                                 {savedQuoteFilesFor(row, quote).length || localFilesFor(row.invitationId).length
                                   ? null
@@ -3246,13 +3417,13 @@ export default function RfqEntryDetailPage() {
                               {saved.map((sf, idx) => (
                                 <span
                                   key={`saved-${sf.id || sf.fileName}-${idx}`}
-                                  className="mb-2 mr-2 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-gray-200 bg-white text-sm font-medium text-[#1565C0]"
+                                  className="mb-2 mr-2 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-gray-200 bg-white text-sm font-medium text-[#0b5361]"
                                 >
                                   <i className="ri-file-look-line" />
                                   <span className="truncate max-w-[220px]">{sf.fileName}</span>
                                   <button
                                     type="button"
-                                    className="text-xs text-gray-500 hover:text-[#1565C0]"
+                                    className="text-xs text-gray-500 hover:text-[#0b5361]"
                                     onClick={() => {
                                       if (sf.id) void openFilePreview(quote?.submissionId || 0, sf.fileName, sf.id);
                                       else if (quote?.submissionId) void openFilePreview(quote.submissionId, sf.fileName);
@@ -3275,7 +3446,7 @@ export default function RfqEntryDetailPage() {
                               {locals.map((lf, idx) => (
                                 <span
                                   key={`local-${lf.name}-${idx}`}
-                                  className="mb-2 mr-2 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#90CAF9] bg-[#E3F2FD] text-sm font-medium text-[#1565C0]"
+                                  className="mb-2 mr-2 inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#a9dbe2] bg-[#e6f6f8] text-sm font-medium text-[#0b5361]"
                                 >
                                   {lf.name}
                                   <button
@@ -3296,13 +3467,13 @@ export default function RfqEntryDetailPage() {
                                 <label
                                   className={`flex flex-wrap items-center gap-3 px-4 py-3.5 border-2 border-dashed rounded-xl cursor-pointer ${
                                     hasAny
-                                      ? 'border-[#64B5F6] bg-[#E3F2FD]/40 hover:bg-[#E3F2FD]'
+                                      ? 'border-[#5cc3cf] bg-[#e6f6f8]/40 hover:bg-[#e6f6f8]'
                                       : 'border-red-200 bg-red-50/40 hover:bg-red-50/70'
                                   }`}
                                 >
-                                  <i className={`text-xl shrink-0 ${hasAny ? 'ri-upload-2-line text-[#1565C0]' : 'ri-upload-cloud-2-line text-red-500'}`} />
+                                  <i className={`text-xl shrink-0 ${hasAny ? 'ri-upload-2-line text-[#0b5361]' : 'ri-upload-cloud-2-line text-red-500'}`} />
                                   <div className="min-w-0 flex-1">
-                                    <p className={`text-sm font-semibold ${hasAny ? 'text-[#1565C0]' : 'text-red-700'}`}>
+                                    <p className={`text-sm font-semibold ${hasAny ? 'text-[#0b5361]' : 'text-red-700'}`}>
                                       {hasAny ? 'Add more quotation files' : 'Upload quotation files (required)'}
                                     </p>
                                     <p className="text-xs text-gray-600 mt-0.5">
@@ -3313,7 +3484,7 @@ export default function RfqEntryDetailPage() {
                                     type="file"
                                     multiple
                                     accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx"
-                                    className="text-xs max-w-full"
+                                    className="max-w-full cursor-pointer text-[13px] text-[#4a5866] file:mr-3 file:h-9 file:cursor-pointer file:rounded-[10px] file:border-0 file:bg-[#0f6b7a] file:px-4 file:text-[13px] file:font-semibold file:text-white hover:file:bg-[#0b5361]"
                                     onChange={(e) => {
                                       const picked = Array.from(e.target.files || []);
                                       e.target.value = '';
@@ -3341,41 +3512,42 @@ export default function RfqEntryDetailPage() {
                                 ? getWorkingLines(row.invitationId, savedLines)
                                 : seedQuoteLines(savedLines);
                               const inputClass =
-                                'w-full min-w-[4.5rem] h-10 box-border px-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E88E5] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none';
+                                'w-full min-w-[4.5rem] h-10 box-border px-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#0f6b7a] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none';
                               return (
                               <div>
                                 <div className="flex items-center justify-between gap-3 mb-3">
-                                  <p className="text-xs font-bold uppercase tracking-wide text-gray-500">
+                                  <p className="rfe-modal-h3 !mb-0">
+                                    <i className="ri-list-unordered" />
                                     Line items <span className="text-red-500">*</span>
                                   </p>
                                   {quoteFieldsEditable && (
                                     <button
                                       type="button"
                                       onClick={() => addExtraQuoteLine(row.invitationId)}
-                                      className="text-sm font-semibold text-[#1565C0] inline-flex items-center gap-1"
+                                      className="text-sm font-semibold text-[#0b5361] inline-flex items-center gap-1"
                                     >
                                       <i className="ri-add-line" />
                                       Add another line item
                                     </button>
                                   )}
                           </div>
-                                <div className="border border-gray-200 rounded-2xl overflow-hidden">
-                                  <table className="w-full text-sm">
-                                    <thead className="bg-[#E3F2FD]/70">
+                                <div className="overflow-x-auto rounded-2xl border border-[#deeaee]">
+                                  <table className="w-full min-w-[760px] text-sm">
+                                    <thead className="bg-[#e6f6f8]/70">
                                       <tr>
-                                        <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">
+                                        <th className="px-4 py-3 text-left text-[13px] font-semibold text-[#0b5361]">
                                           Item
                                         </th>
-                                        <th className="px-4 py-3 text-center text-xs font-semibold text-[#1565C0] uppercase w-24">
+                                        <th className="px-4 py-3 text-center text-[13px] font-semibold text-[#0b5361] w-24">
                                           Qty
                                         </th>
-                                        <th className="px-4 py-3 text-right text-xs font-semibold text-[#1565C0] uppercase w-36">
+                                        <th className="px-4 py-3 text-right text-[13px] font-semibold text-[#0b5361] w-36">
                                           Quoted unit (₹)
                                         </th>
-                                        <th className="px-4 py-3 text-center text-xs font-semibold text-[#1565C0] uppercase w-24">
+                                        <th className="px-4 py-3 text-center text-[13px] font-semibold text-[#0b5361] w-24">
                                           GST %
                                         </th>
-                                        <th className="px-4 py-3 text-right text-xs font-semibold text-gray-500 uppercase w-32">
+                                        <th className="px-4 py-3 text-right text-[13px] font-semibold text-[#0b5361] w-32">
                                           Line total
                                         </th>
                                         {quoteFieldsEditable && (
@@ -3443,7 +3615,7 @@ export default function RfqEntryDetailPage() {
                                                     {(li.category || prItem?.category) ? (
                                                       <p className="text-xs text-gray-400">{li.category || prItem?.category}</p>
                                                     ) : li.extra ? (
-                                                      <p className="text-xs text-[#1E88E5]">Added on this quote</p>
+                                                      <p className="text-xs text-[#0f6b7a]">Added on this quote</p>
                                                     ) : (
                                                       <p className="text-xs text-gray-400">From PR</p>
                                                     )}
@@ -3486,7 +3658,7 @@ export default function RfqEntryDetailPage() {
                                             </td>
                                             <td className="px-4 py-3">
                                               {editable ? (
-                                                <div className="flex items-center h-10 border border-gray-300 rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-[#1E88E5]">
+                                                <div className="flex items-center h-10 border border-gray-300 rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-[#0f6b7a]">
                                                   <span className="pl-2 pr-1 text-sm font-semibold text-gray-500 shrink-0">₹</span>
                                                   <input
                                                     type="text"
@@ -3523,7 +3695,7 @@ export default function RfqEntryDetailPage() {
                                                       Number(e.target.value) || 0
                                                     )
                                                   }
-                                                  className="w-full h-10 px-2 border border-gray-300 rounded-lg text-sm bg-white text-center focus:outline-none focus:ring-2 focus:ring-[#1E88E5]"
+                                                  className="w-full h-10 px-2 border border-gray-300 rounded-lg text-sm bg-white text-center focus:outline-none focus:ring-2 focus:ring-[#0f6b7a]"
                                                 >
                                                   {GST_RATES.map((rate) => (
                                                     <option key={rate} value={rate}>
@@ -3557,14 +3729,14 @@ export default function RfqEntryDetailPage() {
                                       )}
                                     </tbody>
                                     <tfoot>
-                                      <tr className="border-t border-[#90CAF9] bg-[#E3F2FD]">
+                                      <tr className="border-t border-[#a9dbe2] bg-[#e6f6f8]">
                                         <td
                                           colSpan={4}
-                                          className="px-4 py-3 text-right text-xs font-bold text-[#0D47A1] uppercase"
+                                          className="px-4 py-3 text-right text-sm font-bold text-[#0a4350]"
                                         >
                                           Total quoted amount
                                         </td>
-                                        <td className="px-4 py-3 text-right text-sm font-bold text-[#1565C0]">
+                                        <td className="px-4 py-3 text-right text-base font-bold tabular-nums text-[#0b5361]">
                                           {formatCurrency(
                                               quoteFieldsEditable
                                                 ? getManualQuoteTotal(row.invitationId)
@@ -3585,7 +3757,10 @@ export default function RfqEntryDetailPage() {
                             })()}
 
                             <div>
-                              <p className="text-xs font-bold uppercase tracking-wide text-gray-500 mb-3">Other quote details</p>
+                              <p className="rfe-modal-h3">
+                                <i className="ri-information-line" />
+                                Other quote details
+                              </p>
                               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
                                 {vendorFieldsWithoutPrice.map((f) => (
                                   <div
@@ -3594,7 +3769,7 @@ export default function RfqEntryDetailPage() {
                                       isWideQuoteField(f) ? 'md:col-span-2' : ''
                                     }`}
                                   >
-                                    <label className="block text-[11px] font-semibold uppercase tracking-wide text-gray-500 leading-none">
+                                    <label className="block text-[13px] font-semibold leading-none text-[#16222f]">
                                       {f.label}
                                     </label>
                                     {quoteFieldsEditable ? (
@@ -3610,9 +3785,9 @@ export default function RfqEntryDetailPage() {
                                     )}
                                   </div>
                                 ))}
-                                <div className="flex flex-col gap-2 min-w-0 rounded-xl border border-[#90CAF9] bg-[#E3F2FD]/70 p-3.5">
+                                <div className="flex flex-col gap-2 min-w-0 rounded-xl border border-[#a9dbe2] bg-[#e6f6f8]/70 p-3.5">
                                     <div className="flex items-center justify-between gap-2">
-                                      <label className="block text-[11px] font-semibold uppercase tracking-wide text-[#1565C0] leading-none">
+                                      <label className="block text-[13px] font-semibold leading-none text-[#0b5361]">
                                         Quoted Price ({currencySymbol(pr?.currency)}) <span className="text-red-500">*</span>
                                       </label>
                                       {quoteFieldsEditable &&
@@ -3620,15 +3795,15 @@ export default function RfqEntryDetailPage() {
                                           <button
                                             type="button"
                                             onClick={() => useLineTotalAsQuotedPrice(row.invitationId)}
-                                            className="text-[10px] font-semibold text-[#1565C0] hover:text-[#0D47A1] underline"
+                                            className="text-[10px] font-semibold text-[#0b5361] hover:text-[#0a4350] underline"
                                           >
                                             Use line total
                                           </button>
                                         )}
                                     </div>
                                     {quoteFieldsEditable ? (
-                                      <div className="flex items-center h-11 border border-[#90CAF9] rounded-xl overflow-hidden bg-white focus-within:ring-2 focus-within:ring-[#1E88E5] focus-within:border-[#1E88E5]">
-                                        <span className="pl-3 pr-1 text-sm font-semibold text-[#1E88E5] shrink-0 select-none">
+                                      <div className="flex items-center h-11 border border-[#a9dbe2] rounded-xl overflow-hidden bg-white focus-within:ring-2 focus-within:ring-[#0f6b7a] focus-within:border-[#0f6b7a]">
+                                        <span className="pl-3 pr-1 text-sm font-semibold text-[#0f6b7a] shrink-0 select-none">
                                           {currencySymbol(pr?.currency)}
                                         </span>
                                         <input
@@ -3655,17 +3830,17 @@ export default function RfqEntryDetailPage() {
                                               setQuotedPriceManual(row.invitationId, Math.round(n * 100) / 100);
                                             }
                                           }}
-                                          className="w-full h-full min-w-0 pr-3 text-sm text-right font-bold text-[#0D47A1] outline-none"
+                                          className="w-full h-full min-w-0 pr-3 text-sm text-right font-bold text-[#0a4350] outline-none"
                                           placeholder="Type total quoted price"
                                         />
                                       </div>
                                     ) : (
-                                      <div className="min-h-[44px] px-3 rounded-xl bg-white border border-[#BBDEFB] text-sm font-bold text-[#1565C0] flex items-center">
+                                      <div className="min-h-[44px] px-3 rounded-xl bg-white border border-[#c5e6eb] text-sm font-bold text-[#0b5361] flex items-center">
                                         {formatCurrency(Number(vals.quotedPrice) || 0, pr?.currency)}
                                       </div>
                                     )}
                                     {quoteFieldsEditable && (
-                                      <p className="text-[11px] text-[#1565C0]/80 leading-snug">
+                                      <p className="text-[11px] text-[#0b5361]/80 leading-snug">
                                         You can type Quoted Price manually. Line table total is{' '}
                                         <span className="font-semibold">
                                           {formatCurrency(getManualQuoteTotal(row.invitationId), pr?.currency)}
@@ -3682,16 +3857,19 @@ export default function RfqEntryDetailPage() {
                             {(mode === 'entry' || requesterFields.some((f) => vals[f.id] !== undefined && vals[f.id] !== '')) &&
                               requesterFields.length > 0 && (
                               <div>
-                                <p className="text-xs font-bold uppercase tracking-wide text-violet-600 mb-3">Your scoring fields</p>
+                                <p className="rfe-modal-h3">
+                                  <i className="ri-star-line" />
+                                  Your scores for this vendor
+                                </p>
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
                                   {requesterFields.map((f) => (
                                     <div
                                       key={f.id}
-                                      className={`flex flex-col gap-2 min-w-0 rounded-xl border border-violet-200 bg-violet-50/50 p-3.5 ${
+                                      className={`flex flex-col gap-2 min-w-0 rounded-xl border border-[#d3eaef] bg-[#f7fbfc] p-3.5 ${
                                         isWideQuoteField(f) ? 'md:col-span-2' : ''
                                       }`}
                                     >
-                                      <label className="block text-[11px] font-semibold uppercase tracking-wide text-violet-700 leading-none">
+                                      <label className="block text-[13px] font-semibold leading-none text-[#0b5361]">
                                         {f.label}
                                       </label>
                                       {mode === 'entry' && !isFinalized ? (
@@ -3702,12 +3880,12 @@ export default function RfqEntryDetailPage() {
                                             (val) => setManualValue(row.invitationId, f.id, val)
                                           )
                                         ) : f.type === 'boolean' ? (
-                                          <label className="inline-flex items-center gap-2.5 h-11 min-h-[44px] px-3 rounded-xl border border-violet-200 bg-white text-sm text-gray-700 cursor-pointer w-full">
+                                          <label className="inline-flex items-center gap-2.5 h-11 min-h-[44px] px-3 rounded-xl border border-[#cfdfe4] bg-white text-sm text-gray-700 cursor-pointer w-full">
                                             <input
                                               type="checkbox"
                                               checked={Boolean(vals[f.id])}
                                               onChange={(e) => handleReviewFieldChange(submissionId, f.id, e.target.checked)}
-                                              className="w-4 h-4 accent-violet-600"
+                                              className="w-4 h-4 accent-[#0f6b7a]"
                                             />
                                             {Boolean(vals[f.id]) ? 'Yes' : 'No'}
                                           </label>
@@ -3716,7 +3894,7 @@ export default function RfqEntryDetailPage() {
                                             rows={3}
                                             value={String(vals[f.id] ?? '')}
                                             onChange={(e) => handleReviewFieldChange(submissionId, f.id, e.target.value)}
-                                            className="w-full min-h-[88px] box-border px-3 py-2.5 border border-violet-200 rounded-xl text-sm bg-white resize-y focus:outline-none focus:ring-2 focus:ring-violet-400"
+                                            className="w-full min-h-[88px] box-border px-3 py-2.5 border border-[#cfdfe4] rounded-xl text-sm bg-white resize-y focus:outline-none focus:ring-2 focus:ring-[#17a2b4]"
                                             placeholder={f.label}
                                           />
                                         ) : (
@@ -3733,12 +3911,12 @@ export default function RfqEntryDetailPage() {
                                                   : e.target.value
                                               )
                                             }
-                                            className="w-full h-11 min-h-[44px] box-border px-3 border border-violet-200 rounded-xl text-sm leading-normal focus:outline-none focus:ring-2 focus:ring-violet-400 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                            className="w-full h-11 min-h-[44px] box-border px-3 border border-[#cfdfe4] rounded-xl text-sm leading-normal focus:outline-none focus:ring-2 focus:ring-[#17a2b4] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                                             placeholder={f.label}
                                           />
                                         )
                                       ) : (
-                                        <div className="min-h-[44px] px-3 rounded-xl bg-white border border-violet-100 text-sm text-gray-900 flex items-center">
+                                        <div className="min-h-[44px] px-3 rounded-xl bg-white border border-[#deeaee] text-sm text-gray-900 flex items-center">
                                           {formatFieldValue(f, vals[f.id], pr?.currency)}
                                         </div>
                                       )}
@@ -3756,7 +3934,7 @@ export default function RfqEntryDetailPage() {
             </div>
           )}
 
-          {!isFinalized && mode === 'entry' && (
+          {!isFinalized && view === 'vendors' && (
             <RfqExtraQuestionsPanel
               open={fieldsOpen}
               onToggle={() => setFieldsOpen((v) => !v)}
@@ -3767,39 +3945,139 @@ export default function RfqEntryDetailPage() {
             />
           )}
 
-          {isNewJoinersLaptopPr ? scopeBillingSection : null}
+          <div className={view === 'vendors' ? undefined : 'hidden'}>
+            {isNewJoinersLaptopPr ? scopeBillingSection : null}
+          </div>
+
+          <div className="rff-foot">
+            {view === 'vendors' ? (
+              <span />
+            ) : (
+              <button
+                type="button"
+                className="tfx-btn secondary"
+                onClick={() => goTo(view === 'compare' ? 'quotes' : 'vendors')}
+              >
+                <i className="ri-arrow-left-line"></i>
+                Back
+              </button>
+            )}
+            <p>
+              {view === 'vendors'
+                ? pickedVendors.length
+                  ? 'Choose how you will get the quotation'
+                  : tableRows.length
+                  ? `${tableRows.length} vendor${tableRows.length === 1 ? '' : 's'} added`
+                  : 'Add at least one vendor to continue'
+                : view === 'quotes'
+                  ? `${quotedCount} of ${tableRows.length} quotations received`
+                  : winnerReady && recommendedRow
+                    ? `Winner: ${recommendedRow.vendorName}`
+                    : 'Select a winner to continue'}
+            </p>
+            {view === 'vendors' && (
+              <button
+                type="button"
+                className="tfx-btn primary"
+                disabled={!hasInvitations}
+                onClick={() => goTo('quotes')}
+              >
+                Next: quotations
+                <i className="ri-arrow-right-line"></i>
+              </button>
+            )}
+            {view === 'quotes' && (
+              <button
+                type="button"
+                className="tfx-btn primary"
+                disabled={quotedCount === 0 && !isFinalized}
+                onClick={() => goTo('compare')}
+              >
+                Next: compare
+                <i className="ri-arrow-right-line"></i>
+              </button>
+            )}
+            {view === 'compare' && !isFinalized && hasInvitations && (
+              <button
+                type="button"
+                onClick={handleSubmitRfq}
+                disabled={submitting || savingDraft || !recommendedId || !canSubmitRfq}
+                title={
+                  !recommendedId
+                    ? 'First select the winner'
+                    : !recommendedRow?.hasActiveQuote
+                      ? 'That vendor still needs a quotation'
+                      : !recommendationJustification.trim()
+                        ? 'Write why you picked this vendor'
+                        : undefined
+                }
+                className="tfx-btn primary"
+              >
+                <i className="ri-send-plane-line"></i>
+                {submitting ? (isScm ? 'Create PO…' : 'Submitting...') : isScm ? 'Create PO' : 'Send for approval'}
+              </button>
+            )}
+            {view === 'compare' && (isFinalized || !hasInvitations) && <span />}
+          </div>
         </div>
       )}
       </div>
+      </div>
 
       {recommendModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
-          <div className="bg-white rounded-xl w-full max-w-lg shadow-xl">
-            <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-bold text-gray-900">Choose this vendor</h3>
-                <p className="text-xs text-gray-500 mt-0.5">{recommendModal.vendorName}</p>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#06303a]/55">
+          <div className="rfe-modal max-w-lg" role="dialog" aria-modal="true" aria-label="Select winner">
+            <div className="rfe-modal-h !flex-nowrap">
+              <div className="min-w-0">
+                <h3>Select as winner</h3>
+                <p>{recommendModal.vendorName}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setRecommendModal(null)}
-                className="w-8 h-8 rounded-lg hover:bg-gray-100 text-gray-500"
+                aria-label="Close"
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/15 text-xl text-white hover:bg-white/25"
               >
-                ×
+                <i className="ri-close-line"></i>
               </button>
             </div>
             <div className="p-5 space-y-3">
               <label className="block text-sm font-semibold text-gray-700">
                 Why this vendor? <span className="text-red-500">*</span>
                                 </label>
+              <div className="rff-reasons" role="group" aria-label="Quick reasons">
+                {['Lowest price', 'Fast delivery', 'Good quality', 'Good past experience'].map((reason) => {
+                  const on = recommendDraft.split(', ').includes(reason);
+                  return (
+                    <button
+                      key={reason}
+                      type="button"
+                      aria-pressed={on}
+                      className={`rfe-chip ${on ? 'on' : ''}`}
+                      onClick={() =>
+                        setRecommendDraft((text) =>
+                          text.split(', ').includes(reason)
+                            ? text
+                                .split(', ')
+                                .filter((part) => part !== reason)
+                                .join(', ')
+                            : [text.trim(), reason].filter(Boolean).join(', ')
+                        )
+                      }
+                    >
+                      {reason}
+                    </button>
+                  );
+                })}
+              </div>
               <textarea
                 value={recommendDraft}
                 onChange={(e) => setRecommendDraft(e.target.value)}
                 rows={4}
                 placeholder="Example: Lowest price and delivery in 10 days"
-                className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#1E88E5] focus:border-[#1E88E5]"
+                className="rfe-area"
               />
-              <p className="text-xs text-gray-500">
+              <p className="text-[13px] text-[#5f6b79]">
                 Required before you send this RFQ for approval. Managers will see this reason.
               </p>
             </div>
@@ -3807,16 +4085,17 @@ export default function RfqEntryDetailPage() {
                                 <button
                                   type="button"
                 onClick={() => setRecommendModal(null)}
-                className="px-4 py-2 text-sm font-medium text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
+                className="tfx-btn sm secondary"
                                 >
                 Cancel
                                 </button>
               <button
                 type="button"
                 onClick={() => void confirmRecommend()}
-                className="px-4 py-2 text-sm font-semibold text-white bg-[#1E88E5] rounded-lg hover:bg-[#1565C0]"
+                className="tfx-btn sm primary"
               >
-                Save choice
+                <i className="ri-trophy-line"></i>
+                Select winner
               </button>
                             </div>
           </div>
@@ -3824,7 +4103,7 @@ export default function RfqEntryDetailPage() {
       )}
 
       {zeroSaveAsk && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/50">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[#06303a]/55">
           <div className="bg-white rounded-xl w-full max-w-md shadow-xl">
             <div className="px-5 py-4 border-b border-gray-100">
               <h3 className="text-base font-bold text-gray-900">Save quote with ₹0?</h3>
@@ -3843,7 +4122,7 @@ export default function RfqEntryDetailPage() {
               <button
                 type="button"
                 onClick={() => setZeroSaveAsk(null)}
-                className="px-4 py-2 text-sm font-medium text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
+                className="tfx-btn sm secondary"
               >
                 Cancel
               </button>
@@ -3855,7 +4134,7 @@ export default function RfqEntryDetailPage() {
                   if (kind === 'existing') void handleSaveExistingQuote(row, { acceptZero: true });
                   else void handleSaveManualEntry(row, { acceptZero: true });
                 }}
-                className="px-4 py-2 text-sm font-semibold text-white bg-[#1E88E5] rounded-lg hover:bg-[#1565C0]"
+                className="tfx-btn sm primary"
               >
                 Save anyway
               </button>
@@ -3865,7 +4144,7 @@ export default function RfqEntryDetailPage() {
           )}
 
       {quoteAsk && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#06303a]/55">
           <div className="bg-white rounded-xl w-full max-w-md shadow-xl">
             <div className="px-5 py-4 border-b border-gray-100">
               <h3 className="text-base font-bold text-gray-900">Quote already exists</h3>
@@ -3878,7 +4157,7 @@ export default function RfqEntryDetailPage() {
               <button
                 type="button"
                 onClick={() => setQuoteAsk(null)}
-                className="px-4 py-2 text-sm font-medium text-gray-700 border border-gray-300 rounded-lg hover:bg-gray-50"
+                className="tfx-btn sm secondary"
               >
                 Cancel
               </button>
@@ -3891,7 +4170,7 @@ export default function RfqEntryDetailPage() {
                   startEditExistingQuote(row, quote || undefined);
                   setQuotePopupId(Number(row.invitationId));
                 }}
-                className="rounded-lg bg-[#1E88E5] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1565C0]"
+                className="tfx-btn sm primary"
               >
                 Edit quote
               </button>
@@ -3928,7 +4207,7 @@ export default function RfqEntryDetailPage() {
       )}
 
       {addVendorRowKey && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#06303a]/55">
           <div className="bg-white rounded-xl w-full max-w-3xl max-h-[90vh] overflow-y-auto p-6 shadow-xl">
             <CreateVendorForm
               compact
@@ -3941,6 +4220,7 @@ export default function RfqEntryDetailPage() {
 
       {!isFinalized && prId ? (
         <RfqChatbot
+          hideFab
           prId={Number(prId)}
           prNumber={pr?.prNumber}
           isFinalized={isFinalized}
@@ -3995,7 +4275,7 @@ export default function RfqEntryDetailPage() {
                   <a
                     href={filePreview.url}
                     download={filePreview.fileName}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1E88E5] text-white font-semibold"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0f6b7a] text-white font-semibold"
                   >
                     <i className="ri-download-line" />
                     Download file

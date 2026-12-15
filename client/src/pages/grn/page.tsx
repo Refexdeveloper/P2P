@@ -1,14 +1,18 @@
-import { useState, useMemo, useEffect, useCallback, Fragment } from 'react';
+import { useState, useMemo, useEffect, useCallback, Fragment, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import DashboardLayout from '../../components/feature/DashboardLayout';
-import SoftInsightCard from '../../components/base/SoftInsightCard';
-import { PM_PAGE_BG } from '../../constants/pmTheme';
-import { formatPersonRoleSuffix } from '../../utils/roleDisplay';
+import AnimatedKpiCard from '../../components/feature/AnimatedKpiCard';
+import { FlowBar, RecordFlow, flowProgress, useFlowPath } from '../../components/feature/PurchaseFlow';
+import PoLedgerPanel, { type PoLedger } from '../../components/feature/PoLedger';
+import { usePurchaseActions, type PurchaseAction } from '../../components/feature/usePurchaseActions';
+import { DetailList, DetailTabs, HistoryTimeline } from '../../components/feature/FxDetail';
 import { GRNData, GRNStatus } from '../../mocks/grn-data';
 import { accountsApi, fileToAttachmentPayload } from '../../services/api';
 import CreateGRNModal, { NewGRNData } from './components/CreateGRNModal';
 import GRNApprovalModal from './components/GRNApprovalModal';
+import '../../styles/dashboard-fx.css';
+import '../../styles/match-fx.css';
 
 const GRN_STORAGE_KEY = 'p2p_grn_entries_v1';
 
@@ -128,104 +132,148 @@ const formatPercent = (received: number, total: number) => {
   return Math.round((received / total) * 100);
 };
 
-const softWash = {
-  background:
-    'radial-gradient(120% 90% at 100% 0%, rgba(30, 136, 229, 0.10) 0%, rgba(255,255,255,0) 55%)',
-} as const;
-const fieldCard =
-  'relative overflow-hidden rounded-2xl bg-white p-3.5 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.10)]';
-const fieldLabel = 'text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400';
+const STATUS_STYLE: Record<GRNStatus, { row: string; badge: string; icon: string; label: string }> = {
+  'Pending Receipt': { row: 'teal', badge: 'blue', icon: 'ri-time-line', label: 'Pending' },
+  'Partially Received': { row: 'orange', badge: 'orange', icon: 'ri-loader-2-line', label: 'Partial' },
+  'Fully Received': { row: 'green', badge: 'green', icon: 'ri-check-double-line', label: 'Received' },
+  'Quality Rejected': { row: 'red', badge: 'red', icon: 'ri-close-circle-line', label: 'Rejected' },
+  Cancelled: { row: '', badge: '', icon: 'ri-forbid-line', label: 'Cancelled' },
+};
 
-function Field({ label, value, className = '' }: { label: string; value: string; className?: string }) {
+const GRNStatusBadge = ({ status }: { status: GRNStatus }) => {
+  const style = STATUS_STYLE[status] || { badge: '', icon: 'ri-time-line', label: status };
   return (
-    <div className={`${fieldCard} ${className}`}>
-      <div className="pointer-events-none absolute inset-0" style={softWash} />
-      <div className="relative z-[1]">
-        <p className={fieldLabel}>{label}</p>
-        <p className="mt-1.5 break-words text-sm font-semibold text-[#2C3E50]">{value || '—'}</p>
+    <span className={`mfx-badge ${style.badge}`} title={status}>
+      <i className={style.icon} aria-hidden></i>
+      {style.label}
+    </span>
+  );
+};
+
+const ApprovedNote = () => (
+  <p className="mt-1 flex items-center gap-1 pl-1 text-xs font-semibold text-[#08764d]">
+    <i className="ri-shield-check-fill" aria-hidden></i> Approved
+  </p>
+);
+
+const isRejected = (grn: GRNData) => grn.status === 'Quality Rejected';
+
+/** More goods are coming on this PO. The button sits on its latest GRN, and saves a new one. */
+const hasMoreToCome = (grn: GRNData) =>
+  !grn.awaitingEntry && !isRejected(grn) && grn.status !== 'Cancelled' && grn.deliveryNo === grn.deliveryCount && (grn.ledger?.pendingQty || 0) > 0;
+
+/** GRNs that still wait for goods: first delivery, the rest of it, or a replacement. */
+const advanceDue = (grn: GRNData) => grn.advanceDue || grn.ledger?.advanceDue || 0;
+
+const canReceive = (grn: GRNData) => !advanceDue(grn) && (grn.awaitingEntry || isRejected(grn) || hasMoreToCome(grn));
+
+const receiveLabel = (grn: GRNData) =>
+  grn.awaitingEntry ? 'Receive' : isRejected(grn) ? 'Replacement received' : 'Receive the rest';
+
+const deliveryLabel = (grn: GRNData) =>
+  (grn.deliveryCount || 0) > 1 || hasMoreToCome(grn) ? `Delivery ${grn.deliveryNo}${(grn.deliveryCount || 0) > 1 ? ` of ${grn.deliveryCount}` : ''}` : '';
+
+/** The invoice waits to be added, or came back for a correction. */
+const needsInvoice = (grn: GRNData) =>
+  !isRejected(grn) && grn.status !== 'Cancelled' && ['awaiting_upload', 'discrepancy'].includes(grn.invoiceStatus || '');
+
+/** The PO vs GRN check is done once, on a saved GRN that has goods on it. */
+const canReviewGrn = (grn: GRNData) =>
+  !grn.awaitingEntry &&
+  !grn.reviewStatus &&
+  (grn.status === 'Fully Received' || grn.status === 'Partially Received');
+
+const ConditionBadge = ({ condition }: { condition: string }) => {
+  const tone = condition === 'Good' ? 'green' : condition === 'Damaged' ? 'red' : '';
+  return <span className={`mfx-badge whitespace-nowrap ${tone}`}>{condition}</span>;
+};
+
+/** Units can be fractional (e.g. 24.75 sqm); trim floating-point noise. */
+const units = (n: number) => Math.round(n * 100) / 100;
+
+/** Received so far on the PO, all its GRNs together. */
+const receiptOf = (grn: GRNData) => {
+  if (grn.ledger) {
+    const { orderedQty, receivedQty } = grn.ledger;
+    return { ordered: units(orderedQty), received: units(receivedQty), pct: formatPercent(receivedQty, orderedQty) };
+  }
+  const ordered = grn.lineItems.reduce((s, i) => s + i.orderedQty, 0);
+  const received = grn.lineItems.reduce((s, i) => s + i.receivedQty, 0);
+  return { ordered: units(ordered), received: units(received), pct: formatPercent(received, ordered) };
+};
+
+function ReceiptProgress({ grn }: { grn: GRNData }) {
+  const { ordered, received, pct } = receiptOf(grn);
+  return (
+    <div>
+      <div className="flex items-baseline justify-between gap-2 text-xs">
+        <span className="font-bold tabular-nums text-slate-800">{pct}%</span>
+        <span className="tabular-nums text-slate-500">
+          {received}/{ordered}
+        </span>
+      </div>
+      <div className="mfx-progress mt-1.5">
+        <span className={pct >= 100 ? 'full' : ''} style={{ width: `${Math.min(100, pct)}%` }} />
       </div>
     </div>
   );
 }
 
-const GRNStatusBadge = ({ status }: { status: GRNStatus }) => {
-  const map: Record<GRNStatus, string> = {
-    'Pending Receipt': 'bg-amber-100 text-amber-700 border border-amber-200',
-    'Partially Received': 'bg-sky-100 text-sky-700 border border-sky-200',
-    'Fully Received': 'bg-emerald-100 text-emerald-700 border border-emerald-200',
-    'Quality Rejected': 'bg-red-100 text-red-700 border border-red-200',
-  };
-  const icon: Record<GRNStatus, string> = {
-    'Pending Receipt': 'ri-time-line',
-    'Partially Received': 'ri-loader-2-line',
-    'Fully Received': 'ri-check-double-line',
-    'Quality Rejected': 'ri-close-circle-line',
-  };
-  return (
-    <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${map[status]}`}>
-      <i className={icon[status]}></i>
-      {status}
-    </span>
-  );
-};
-
-const PriorityBadge = ({ priority }: { priority: string }) => {
-  const map: Record<string, string> = {
-    high: 'bg-red-50 text-red-600 border border-red-200',
-    medium: 'bg-amber-50 text-amber-600 border border-amber-200',
-    low: 'bg-gray-100 text-gray-500 border border-gray-200',
-  };
-  return (
-    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold capitalize whitespace-nowrap ${map[priority] || 'bg-gray-100 text-gray-500'}`}>
-      <i className="ri-flag-line text-xs"></i>
-      {priority}
-    </span>
-  );
-};
-
-const ConditionBadge = ({ condition }: { condition: string }) => {
-  const map: Record<string, string> = {
-    'Good': 'bg-emerald-100 text-emerald-700',
-    'Damaged': 'bg-red-100 text-red-700',
-    'Pending Inspection': 'bg-gray-100 text-gray-600',
-  };
-  return (
-    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap ${map[condition] || 'bg-gray-100 text-gray-600'}`}>
-      {condition}
-    </span>
-  );
-};
-
 interface ReceiptModalProps {
   isOpen: boolean;
   grn: GRNData | null;
-  onConfirm: (remarks: string) => void;
+  /** Saves the receipt. Throws when the server refuses it. */
+  onConfirm: (remarks: string) => Promise<void>;
   onClose: () => void;
 }
 
 function ReceiptModal({ isOpen, grn, onConfirm, onClose }: ReceiptModalProps) {
   const [remarks, setRemarks] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
   if (!isOpen || !grn) return null;
+
+  const close = () => {
+    setRemarks('');
+    setError('');
+    onClose();
+  };
+  const confirm = async () => {
+    if (!remarks.trim() || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      await onConfirm(remarks.trim());
+      setRemarks('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save. Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md mx-4 overflow-hidden">
-        <div className="bg-gradient-to-r from-[#1E88E5] to-[#1565C0] px-6 py-5">
+        <div className="bg-gradient-to-r from-[#138899] to-[#0b5361] px-6 py-5">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 bg-white/20 rounded-xl flex items-center justify-center">
               <i className="ri-truck-line text-white text-xl"></i>
             </div>
             <div>
-              <h3 className="text-white font-bold text-base">Confirm Goods Receipt</h3>
-              <p className="text-sky-100 text-xs mt-0.5">{grn.grnNumber} · {grn.vendor}</p>
+              <h3 className="text-white font-bold text-base">Replacement Goods Received</h3>
+              <p className="text-[#d8f3f6] text-xs mt-0.5">{grn.grnNumber} · {grn.vendor}</p>
             </div>
           </div>
         </div>
         <div className="p-6">
-          <div className="bg-[#E3F2FD] border border-[#BBDEFB] rounded-xl p-4 mb-5">
+          <div className="bg-[#e6f6f8] border border-[#c5e6eb] rounded-xl p-4 mb-5">
             <p className="text-xs text-gray-500 mb-1">PO Reference</p>
             <p className="text-sm font-semibold text-gray-900">{grn.poNumber}</p>
             <p className="text-xs text-gray-500 mt-2 mb-1">Item(s)</p>
             <p className="text-sm text-gray-800">{grn.prTitle}</p>
+            <p className="mt-3 text-sm text-[#0b5361]">
+              This records that good replacements arrived for this GRN. It then needs a new PO vs GRN check, and its invoice can move on again.
+            </p>
           </div>
           <label className="block text-sm font-semibold text-gray-700 mb-2">
             Receipt Remarks <span className="text-gray-400 font-normal">(required)</span>
@@ -236,22 +284,28 @@ function ReceiptModal({ isOpen, grn, onConfirm, onClose }: ReceiptModalProps) {
             placeholder="Enter receipt notes, condition of goods, any discrepancies..."
             rows={3}
             maxLength={500}
-            className="w-full border border-gray-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E88E5]/20 focus:border-[#1E88E5] resize-none"
+            className="w-full border border-gray-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-[#0f6b7a]/20 focus:border-[#0f6b7a] resize-none"
           />
           <p className="text-xs text-gray-400 text-right mt-1">{remarks.length}/500</p>
+          {error && (
+            <p role="alert" className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+              {error}
+            </p>
+          )}
           <div className="flex gap-3 mt-4">
             <button
-              onClick={onClose}
+              onClick={close}
+              disabled={saving}
               className="flex-1 px-4 py-2.5 text-sm font-semibold text-gray-700 bg-gray-100 rounded-xl hover:bg-gray-200 transition-colors cursor-pointer whitespace-nowrap"
             >
               Cancel
             </button>
             <button
-              onClick={() => { if (remarks.trim()) { onConfirm(remarks); setRemarks(''); } }}
-              disabled={!remarks.trim()}
-              className="flex-1 px-4 py-2.5 text-sm font-semibold text-white bg-[#1E88E5] rounded-xl hover:bg-[#1565C0] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+              onClick={() => void confirm()}
+              disabled={!remarks.trim() || saving}
+              className="flex-1 px-4 py-2.5 text-sm font-semibold text-white bg-[#0f6b7a] rounded-xl hover:bg-[#0b5361] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <i className="ri-check-line mr-1"></i> Confirm Receipt
+              <i className="ri-check-line mr-1"></i> {saving ? 'Saving…' : 'Confirm Receipt'}
             </button>
           </div>
         </div>
@@ -339,7 +393,7 @@ function GrnLineAttachments({
             type="button"
             onClick={() => void openFile(file)}
             disabled={openingKey === String(file.id)}
-            className="text-xs font-semibold text-[#1565C0] hover:underline disabled:opacity-50 cursor-pointer"
+            className="text-xs font-semibold text-[#0b5361] hover:underline disabled:opacity-50 cursor-pointer"
           >
             {openingKey === String(file.id) ? 'Opening…' : 'View'}
           </button>
@@ -382,7 +436,7 @@ function GrnLineAttachments({
                     Preview is not available for this file type.{' '}
                     <button
                       type="button"
-                      className="text-[#1565C0] font-semibold hover:underline cursor-pointer"
+                      className="text-[#0b5361] font-semibold hover:underline cursor-pointer"
                       onClick={() => {
                         const a = document.createElement('a');
                         a.href = preview.url;
@@ -403,229 +457,214 @@ function GrnLineAttachments({
   );
 }
 
+type GrnTab = 'details' | 'items' | 'po' | 'history';
+
 interface ExpandedGRNRowProps {
   grn: GRNData;
   onMarkReceived: () => void;
   onApprove: () => void;
-  onEnterGrn?: () => void;
+  ask: (action: PurchaseAction) => void;
 }
 
-function ExpandedGRNRow({ grn, onMarkReceived, onApprove, onEnterGrn }: ExpandedGRNRowProps) {
-  const [activeTab, setActiveTab] = useState<'details' | 'items' | 'history'>('details');
-  const isPending = grn.status === 'Pending Receipt' || grn.status === 'Partially Received';
-  const isReceived = grn.status === 'Fully Received' || grn.status === 'Partially Received';
-  const totalOrdered = grn.lineItems.reduce((s, i) => s + i.orderedQty, 0);
-  const totalReceived = grn.lineItems.reduce((s, i) => s + i.receivedQty, 0);
-  const receiptPct = formatPercent(totalReceived, totalOrdered);
+function ExpandedGRNRow({ grn, onMarkReceived, onApprove, ask }: ExpandedGRNRowProps) {
+  const [activeTab, setActiveTab] = useState<GrnTab>('details');
+  const { ordered, received, pct } = receiptOf(grn);
 
   return (
-    <tr>
-      <td colSpan={9} className="bg-transparent p-0">
-        <div className="relative my-1 overflow-hidden rounded-2xl border border-transparent bg-[#F5F7FA] px-4 py-4 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:rounded-[18px] sm:px-5 sm:py-5">
-          <div className="relative z-[1] space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-sm font-bold text-[#2C3E50]">
-                  {grn.awaitingEntry ? grn.poNumber : grn.grnNumber}
-                </p>
-                <p className="truncate text-xs text-slate-500">{grn.prTitle}</p>
-              </div>
-              <div className="flex items-center gap-3">
-                <div className="h-2 w-32 overflow-hidden rounded-full bg-white">
-                  <div
-                    className={`h-full rounded-full ${receiptPct === 100 ? 'bg-emerald-500' : receiptPct > 0 ? 'bg-[#1E88E5]' : 'bg-slate-300'}`}
-                    style={{ width: `${receiptPct}%` }}
-                  ></div>
-                </div>
-                <span className="text-xs font-semibold text-slate-600">{receiptPct}% received</span>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {grn.awaitingEntry && onEnterGrn && (
-                  <button
-                    type="button"
-                    onClick={onEnterGrn}
-                    className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#1E88E5] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1565C0]"
-                  >
-                    <i className="ri-checkbox-circle-line"></i> Mark as Received
-                  </button>
-                )}
-                {isPending && !grn.awaitingEntry && (
-                  <button
-                    type="button"
-                    onClick={onMarkReceived}
-                    className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#1E88E5] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1565C0]"
-                  >
-                    <i className="ri-checkbox-circle-line"></i> Confirm Receipt
-                  </button>
-                )}
-                {isReceived && !grn.awaitingEntry && (
-                  <button
-                    type="button"
-                    onClick={onApprove}
-                    className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                  >
-                    <i className="ri-shield-check-line"></i> PO vs GRN Check & Approve
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              {[
-                { key: 'details', label: 'Details' },
-                { key: 'items', label: 'Line Items' },
-                { key: 'history', label: 'History' },
-              ].map((tab) => (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setActiveTab(tab.key as 'details' | 'items' | 'history')}
-                  className={`cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-semibold ${
-                    activeTab === tab.key ? 'bg-[#1E88E5] text-white' : 'bg-white text-slate-600'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            {activeTab === 'details' && (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <Field label="GRN Number" value={grn.awaitingEntry ? 'Awaiting entry' : grn.grnNumber} />
-                <Field label="PO Reference" value={grn.poNumber} />
-                <Field label="Expected Delivery" value={grn.expectedDeliveryDate || '—'} />
-                <Field label="Received Date" value={grn.receivedDate || 'Not yet received'} />
-                <Field label="PR Title" value={grn.prTitle || '—'} className="sm:col-span-2" />
-                <Field label="Department" value={grn.department || '—'} />
-                <Field label="Requester" value={grn.requester || '—'} />
-                <Field label="Vendor" value={grn.vendor || '—'} />
-                <Field label="Payment Terms" value={grn.paymentTerms || '—'} />
-                <Field label="Received By" value={grn.receivedBy || 'Not yet assigned'} />
-                <Field label="Inspected By" value={grn.inspectedBy || 'Not yet inspected'} />
-                <Field label="Delivery Address" value={grn.deliveryAddress || '—'} className="sm:col-span-2 lg:col-span-4" />
-                <Field label="PO Value" value={formatCurrency(grn.grandTotal)} />
-                <Field label="Received Value" value={formatCurrency(grn.receivedValue)} />
-                <Field label="Pending Value" value={formatCurrency(grn.grandTotal - grn.receivedValue)} />
-                <Field label="Receipt Progress" value={`${receiptPct}% · ${totalReceived}/${totalOrdered} units`} />
-                <Field label="Subtotal" value={formatCurrency(grn.subtotal)} />
-                <Field label={`GST (${grn.gstPercentage}%)`} value={formatCurrency(grn.taxAmount)} />
-                <Field label="Grand Total" value={formatCurrency(grn.grandTotal)} />
-                {grn.remarks ? (
-                  <Field label="Remarks" value={grn.remarks} className="sm:col-span-2 lg:col-span-4" />
-                ) : null}
-                {isReceived && !grn.awaitingEntry && (
-                  <button
-                    type="button"
-                    onClick={onApprove}
-                    className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-2xl bg-emerald-600 px-4 py-3 text-xs font-semibold text-white sm:col-span-2 lg:col-span-4"
-                  >
-                    <i className="ri-shield-check-line"></i> PO vs GRN Check & Approve
-                  </button>
-                )}
-              </div>
-            )}
-
-            {activeTab === 'items' && (
-              <div className="overflow-x-auto rounded-2xl bg-white p-3 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.10)]">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr>
-                      {['#', 'Item Description', 'Ordered Qty', 'Received Qty', 'Pending Qty', 'Unit Price', 'Total', 'Condition', 'Attachments'].map((h) => (
-                        <th
-                          key={h}
-                          className={`px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400 whitespace-nowrap ${
-                            h === '#' ? 'text-center' :
-                            ['Ordered Qty', 'Received Qty', 'Pending Qty', 'Unit Price', 'Total'].includes(h) ? 'text-right' :
-                            'text-left'
-                          }`}
-                        >
-                          {h}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {grn.lineItems.map((item, idx) => (
-                      <tr key={item.id} className="border-t border-slate-100">
-                        <td className="px-3 py-2 text-center text-slate-500">{idx + 1}</td>
-                        <td className="px-3 py-2 font-medium text-[#2C3E50]">{item.description}</td>
-                        <td className="px-3 py-2 text-right">{item.orderedQty}</td>
-                        <td className="px-3 py-2 text-right font-semibold text-emerald-600">{item.receivedQty}</td>
-                        <td className={`px-3 py-2 text-right font-semibold ${item.pendingQty > 0 ? 'text-amber-600' : 'text-slate-400'}`}>
-                          {item.pendingQty}
-                        </td>
-                        <td className="px-3 py-2 text-right">{formatCurrency(item.unitPrice)}</td>
-                        <td className="px-3 py-2 text-right font-semibold">{formatCurrency(item.total)}</td>
-                        <td className="px-3 py-2 text-right">
-                          <ConditionBadge condition={item.condition} />
-                        </td>
-                        <td className="px-3 py-2">
-                          <GrnLineAttachments attachments={item.attachments} />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                  <tfoot>
-                    <tr className="border-t border-slate-200">
-                      <td colSpan={5} className="px-3 py-3 text-right text-sm font-bold text-slate-700">Subtotal</td>
-                      <td colSpan={2} className="px-3 py-3 text-right text-sm font-bold text-[#2C3E50]">{formatCurrency(grn.subtotal)}</td>
-                      <td colSpan={2}></td>
-                    </tr>
-                    <tr>
-                      <td colSpan={5} className="px-3 py-2 text-right text-sm text-slate-600">GST ({grn.gstPercentage}%)</td>
-                      <td colSpan={2} className="px-3 py-2 text-right text-sm text-slate-700">{formatCurrency(grn.taxAmount)}</td>
-                      <td colSpan={2}></td>
-                    </tr>
-                    <tr>
-                      <td colSpan={5} className="px-3 py-3 text-right text-sm font-bold text-[#2C3E50]">Grand Total</td>
-                      <td colSpan={2} className="px-3 py-3 text-right text-sm font-bold text-[#1E88E5]">{formatCurrency(grn.grandTotal)}</td>
-                      <td colSpan={2}></td>
-                    </tr>
-                  </tfoot>
-                </table>
-              </div>
-            )}
-
-            {activeTab === 'history' && (
-              <div className="space-y-3">
-                {grn.receiptHistory.length === 0 ? (
-                  <p className="py-6 text-center text-sm text-slate-400">No history yet</p>
-                ) : (
-                  grn.receiptHistory.map((item, idx) => {
-                    const action = item.action.toLowerCase();
-                    const rejected = action.includes('reject') || action.includes('failed');
-                    const partial = action.includes('partial');
-                    const done = action.includes('received') || action.includes('closed') || action.includes('confirmed') || action.includes('approved');
-                    return (
-                      <div key={idx} className={fieldCard}>
-                        <div className="pointer-events-none absolute inset-0" style={softWash} />
-                        <div className="relative z-[1] flex gap-3">
-                          <div
-                            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
-                              rejected ? 'bg-[#FFE4E6] text-[#F43F5E]' : partial ? 'bg-[#CFFAFE] text-[#06B6D4]' : done ? 'bg-[#D1FAE5] text-[#10B981]' : 'bg-[#FFEDD5] text-[#F97316]'
-                            }`}
-                          >
-                            <i className={rejected ? 'ri-close-circle-line' : partial ? 'ri-loader-2-line' : done ? 'ri-checkbox-circle-line' : 'ri-time-line'}></i>
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-[#2C3E50]">{item.action}</p>
-                            <p className="text-xs text-slate-500">
-                              {item.performedBy}
-                              {formatPersonRoleSuffix(item.role, item.performedBy)} · {item.date}
-                            </p>
-                            {item.notes ? <p className="mt-1 text-xs text-slate-600">{item.notes}</p> : null}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            )}
-          </div>
+    <div className="min-w-0 space-y-6">
+      <RecordFlow progress={flowProgress({ invoiceStatus: grn.invoiceStatus, grnRejected: isRejected(grn) })} />
+      <div className="mfx-bar">
+        <DetailTabs<GrnTab>
+          tabs={[
+            { key: 'details', label: 'Receipt' },
+            { key: 'items', label: `Line items (${grn.lineItems.length})` },
+            ...(grn.ledger ? [{ key: 'po' as const, label: 'All GRNs and invoices' }] : []),
+            { key: 'history', label: 'History' },
+          ]}
+          active={activeTab}
+          onChange={setActiveTab}
+        />
+        <div className="mfx-actions">
+          {grn.canCancel && (
+            <button type="button" onClick={() => ask({ kind: 'cancelGrn', grn })} className="tfx-btn secondary sm">
+              <i className="ri-forbid-line" aria-hidden></i> Cancel GRN
+            </button>
+          )}
+          {!grn.awaitingEntry && !isRejected(grn) && grn.status !== 'Cancelled' && grn.lineItems.some((li) => li.receivedQty > (li.returnedQty || 0)) && (
+            <button type="button" onClick={() => ask({ kind: 'return', grn })} className="tfx-btn secondary sm">
+              <i className="ri-arrow-go-back-line" aria-hidden></i> Return goods
+            </button>
+          )}
+          {grn.ledger && hasMoreToCome(grn) && (
+            <button type="button" onClick={() => grn.ledger && ask({ kind: 'closeShort', ledger: grn.ledger })} className="tfx-btn secondary sm">
+              <i className="ri-lock-line" aria-hidden></i> Rest will not come
+            </button>
+          )}
+          {canReceive(grn) && (
+            <button type="button" onClick={onMarkReceived} className="tfx-btn primary sm">
+              <i className="ri-checkbox-circle-line" aria-hidden></i>
+              {grn.awaitingEntry ? 'Mark as Received' : receiveLabel(grn)}
+            </button>
+          )}
+          {canReviewGrn(grn) && (
+            <button type="button" onClick={onApprove} className="tfx-btn primary sm">
+              <i className="ri-shield-check-line" aria-hidden></i> PO vs GRN Check &amp; Approve
+            </button>
+          )}
         </div>
-      </td>
-    </tr>
+      </div>
+
+      {activeTab === 'details' && (
+        <>
+          {advanceDue(grn) > 0 && (
+            <p className="pf-note orange"><i className="ri-information-line" aria-hidden></i>Pay the advance of {formatCurrency(advanceDue(grn))} first. Then goods can be received.</p>
+          )}
+          {(grn.returns || []).map((r) => (
+            <p key={r.returnNumber} className="pf-note orange">
+              <i className="ri-arrow-go-back-line" aria-hidden></i>
+              <span>{r.returnNumber} on {r.date}: {r.items} returned. {r.reason}. {r.replacement ? 'Replacement will come.' : 'No replacement.'}{r.noteNumber ? ` Debit note ${r.noteNumber}.` : ''}</span>
+            </p>
+          ))}
+          <div className="mfx-match">
+            <div className="mfx-doc">
+              <p className="mfx-doc-k">
+                <i className="ri-file-text-line" aria-hidden></i> Ordered
+              </p>
+              <p className="mfx-doc-v">{formatCurrency(grn.subtotal)}</p>
+              <p className="mfx-doc-n">{grn.poNumber} · before GST</p>
+            </div>
+            <div className={`mfx-link ${pct >= 100 ? '' : 'na'}`}>
+              <i className={pct >= 100 ? 'ri-check-line' : 'ri-truck-line'} aria-hidden></i>
+              <span>
+                {received} of {ordered} units
+              </span>
+            </div>
+            <div className="mfx-doc is-main">
+              <p className="mfx-doc-k">
+                <i className="ri-inbox-archive-line" aria-hidden></i> Received on this GRN
+              </p>
+              <p className="mfx-doc-v">{formatCurrency(grn.receivedValue)}</p>
+              <p className="mfx-doc-n">{grn.awaitingEntry ? 'Awaiting GRN entry' : [grn.grnNumber, deliveryLabel(grn), 'before GST'].filter(Boolean).join(' · ')}</p>
+            </div>
+            <div className={`mfx-link ${pct >= 100 ? '' : 'na'}`}>
+              <i className={pct >= 100 ? 'ri-check-line' : 'ri-time-line'} aria-hidden></i>
+              <span>{pct}% received{(grn.deliveryCount || 0) > 1 ? ` in ${grn.deliveryCount} deliveries` : ''}</span>
+            </div>
+            <div className="mfx-doc">
+              <p className="mfx-doc-k">
+                <i className="ri-hourglass-2-line" aria-hidden></i> Pending value
+              </p>
+              <p className="mfx-doc-v">{formatCurrency(grn.ledger ? grn.ledger.lines.reduce((s, li) => s + li.pending * li.unitPrice, 0) : Math.max(0, grn.subtotal - grn.receivedValue))}</p>
+              <p className="mfx-doc-n">{ordered > received ? `${units(ordered - received)} units still to come · before GST` : 'Nothing left to receive'}</p>
+            </div>
+          </div>
+
+          {grn.remarks ? (
+            <div className="rounded-xl bg-[#fff6e9] px-4 py-3 text-sm text-[#7a3d09]">
+              <p className="font-semibold">Remarks</p>
+              <p className="mt-0.5">{grn.remarks}</p>
+            </div>
+          ) : null}
+
+          <div className="mfx-section">
+            <DetailList
+              title="Delivery"
+              items={[
+                { label: 'Expected delivery', value: grn.expectedDeliveryDate },
+                { label: 'Received date', value: grn.receivedDate || 'Not yet received' },
+                { label: 'Received by', value: grn.receivedBy || 'Not yet assigned' },
+                { label: 'Inspected by', value: grn.inspectedBy || 'Not yet inspected' },
+                ...(grn.challanNumber ? [{ label: 'Delivery challan', value: grn.challanNumber }] : []),
+                ...(grn.vehicleNumber ? [{ label: 'Vehicle', value: grn.vehicleNumber }] : []),
+                ...(grn.ewayBillNumber ? [{ label: 'E-way bill', value: grn.ewayBillNumber }] : []),
+                { label: 'Delivery address', value: grn.deliveryAddress, wide: true },
+              ]}
+            />
+          </div>
+          <div className="mfx-section">
+            <DetailList
+              title="Order"
+              items={[
+                { label: 'Vendor', value: grn.vendor },
+                { label: 'PR title', value: grn.prTitle },
+                { label: 'Department', value: grn.department },
+                { label: 'Requester', value: grn.requester },
+                { label: 'Payment terms', value: grn.paymentTerms },
+                { label: 'Subtotal', value: formatCurrency(grn.subtotal) },
+                { label: `GST (${grn.gstPercentage}%)`, value: formatCurrency(grn.taxAmount) },
+                { label: 'Grand total', value: formatCurrency(grn.grandTotal) },
+              ]}
+            />
+          </div>
+        </>
+      )}
+
+      {activeTab === 'items' && (
+        <div className="mfx-lines">
+          <table>
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th className="num">PO qty</th>
+                <th className="num">On this GRN</th>
+                <th className="num">Still to come</th>
+                <th className="num">Unit price</th>
+                <th className="num">Total</th>
+                <th>Condition</th>
+                <th>Attachments</th>
+              </tr>
+            </thead>
+            <tbody>
+              {grn.lineItems.map((item) => {
+                const pending = grn.ledger?.lines.find((li) => li.poLineItemId === item.poLineItemId)?.pending ?? item.pendingQty;
+                return (
+                <tr key={item.id}>
+                  <td className="min-w-[200px] font-medium">
+                    {item.description}
+                    {[
+                      item.rejectedQty ? `${units(item.rejectedQty)} rejected` : '',
+                      item.returnedQty ? `${units(item.returnedQty)} returned` : '',
+                      item.batchNumber && `Batch ${item.batchNumber}`,
+                      item.expiryDate && `Expires ${item.expiryDate}`,
+                      item.remarks,
+                    ].filter(Boolean).map((text) => <small key={text} className="block text-[12.5px] font-normal text-[#5f6b79]">{text}</small>)}
+                  </td>
+                  <td className="num">{units(item.poQuantity ?? item.orderedQty)}</td>
+                  <td className="num font-semibold !text-[#08764d]">{units(item.receivedQty)}</td>
+                  <td className={`num font-semibold ${pending > 0 ? '!text-[#9a4a08]' : ''}`}>{units(pending)}</td>
+                  <td className="num">{formatCurrency(item.unitPrice)}</td>
+                  <td className="num font-semibold">{formatCurrency(item.total)}</td>
+                  <td>
+                    <ConditionBadge condition={item.condition} />
+                  </td>
+                  <td>
+                    <GrnLineAttachments attachments={item.attachments} />
+                  </td>
+                </tr>
+                );
+              })}
+            </tbody>
+            <tfoot>
+              {[
+                ['PO subtotal', grn.subtotal],
+                [`GST (${grn.gstPercentage}%)`, grn.taxAmount],
+                ['PO grand total', grn.grandTotal],
+              ].map(([label, amount]) => (
+                <tr key={String(label)}>
+                  <td colSpan={5} className="num">{label}</td>
+                  <td className="num">{formatCurrency(Number(amount))}</td>
+                  <td colSpan={2}></td>
+                </tr>
+              ))}
+            </tfoot>
+          </table>
+        </div>
+      )}
+
+      {activeTab === 'po' && grn.ledger && <PoLedgerPanel ledger={grn.ledger} />}
+
+      {activeTab === 'history' && <HistoryTimeline items={grn.receiptHistory} />}
+    </div>
   );
 }
 
@@ -634,16 +673,23 @@ export default function GRNPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
   const [filter, setFilter] = useState(() => searchParams.get('filter') || 'all');
-  const [searchTerm, setSearchTerm] = useState('');
-  const [statusUpdates, setStatusUpdates] = useState<Record<string, GRNStatus>>({});
+  const [searchTerm, setSearchTerm] = useState(() => searchParams.get('q') || '');
+  const invoicePath = useFlowPath()('invoice');
   const [toast, setToast] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [receiptModal, setReceiptModal] = useState<{ isOpen: boolean; grn: GRNData | null }>({ isOpen: false, grn: null });
   const [approvalModal, setApprovalModal] = useState<{ isOpen: boolean; grn: GRNData | null }>({ isOpen: false, grn: null });
+  const [openingInvoice, setOpeningInvoice] = useState<number | null>(null);
+  const { ask, dialog } = usePurchaseActions((message) => {
+    showToast(message, 'success');
+    void loadAcceptedPos();
+  });
   const [createGRNOpen, setCreateGRNOpen] = useState(false);
   const [newGRNs, setNewGRNs] = useState<GRNData[]>(() => loadStoredGrns());
   const [pendingFromPos, setPendingFromPos] = useState<GRNData[]>([]);
   const [loading, setLoading] = useState(true);
   const [prefillPoNumber, setPrefillPoNumber] = useState<string | undefined>();
+  /** What is still to come, when earlier GRNs brought a part. */
+  const [prefillOpen, setPrefillOpen] = useState<PoLedger['lines'] | undefined>();
   const [prefillPoId, setPrefillPoId] = useState<number | undefined>();
 
   const showToast = (text: string, type: 'success' | 'error') => {
@@ -687,7 +733,7 @@ export default function GRNPage() {
             total: Number(li.total) || 0,
           })),
         });
-        return mapped;
+        return { ...mapped, advanceDue: Number(row.advanceDue) || 0 };
       });
       setPendingFromPos(pending);
 
@@ -726,50 +772,56 @@ export default function GRNPage() {
   }, []);
 
   const openEnterGrn = (grn: GRNData) => {
+    setPrefillOpen(grn.ledger?.lines);
     setPrefillPoId(grn.poId);
     setPrefillPoNumber(grn.poNumber);
     setCreateGRNOpen(true);
   };
 
-  const handleConfirmReceipt = (remarks: string) => {
-    if (!receiptModal.grn) return;
-    setStatusUpdates(prev => ({ ...prev, [receiptModal.grn!.grnNumber]: 'Fully Received' }));
-    showToast(`${receiptModal.grn.grnNumber} marked as fully received`, 'success');
+  // Errors go back to the open popup, which shows them and keeps the typed remarks.
+  const handleConfirmReceipt = async (remarks: string) => {
+    if (!receiptModal.grn?.id) throw new Error('GRN not found. Refresh the page and try again.');
+    const res = await accountsApi.confirmGrnReceipt(receiptModal.grn.id, remarks);
+    showToast(res.message, 'success');
     setReceiptModal({ isOpen: false, grn: null });
-    setExpandedRow(null);
+    void loadAcceptedPos();
   };
 
-  const handleGRNApprove = (remarks: string) => {
-    if (!approvalModal.grn) return;
-    setStatusUpdates(prev => ({ ...prev, [approvalModal.grn!.grnNumber]: 'Fully Received' }));
-    showToast(`${approvalModal.grn.grnNumber} approved successfully`, 'success');
-    setApprovalModal({ isOpen: false, grn: null });
-    setExpandedRow(null);
+  const openInvoice = async (grn: GRNData) => {
+    if (!grn.id || openingInvoice) return;
+    setOpeningInvoice(grn.id);
+    try {
+      await accountsApi.addInvoiceForGrn(grn.id);
+      navigate(`${invoicePath}?q=${encodeURIComponent(grn.grnNumber)}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not open an invoice', 'error');
+    } finally {
+      setOpeningInvoice(null);
+    }
   };
 
-  const handleGRNReject = (remarks: string) => {
-    if (!approvalModal.grn) return;
-    setStatusUpdates(prev => ({ ...prev, [approvalModal.grn!.grnNumber]: 'Quality Rejected' }));
-    showToast(`${approvalModal.grn.grnNumber} rejected`, 'error');
+  const handleGRNReview = async (action: 'approve' | 'reject', remarks: string) => {
+    if (!approvalModal.grn?.id) throw new Error('GRN not found. Refresh the page and try again.');
+    const res = await accountsApi.reviewGrn(approvalModal.grn.id, action, remarks);
+    showToast(res.message, 'success');
     setApprovalModal({ isOpen: false, grn: null });
-    setExpandedRow(null);
+    void loadAcceptedPos();
   };
 
   const handleCreateGRN = async (data: NewGRNData) => {
     const matchedPo = pendingFromPos.find((p) => p.poNumber === data.poNumber);
     const poId = matchedPo?.poId || prefillPoId;
-    if (!poId) {
-      showToast('PO reference missing — cannot submit GRN', 'error');
-      return;
-    }
-    try {
-      const res = await accountsApi.submitGrn({
+    if (!poId) throw new Error('PO not found. Refresh the page and try again.');
+    // Errors go back to the popup, which keeps what was typed.
+    const res = await accountsApi.submitGrn({
         poId,
-        grnNumber: data.grnNumber,
         receivedDate: data.receivedDate,
         receivedBy: data.receivedBy,
         inspectedBy: data.inspectedBy,
         remarks: data.remarks,
+        challanNumber: data.challanNumber,
+        vehicleNumber: data.vehicleNumber,
+        ewayBillNumber: data.ewayBillNumber,
         lineItems: await Promise.all(
           data.lineItems.map(async (item) => ({
             id: item.id,
@@ -780,6 +832,9 @@ export default function GRNPage() {
             unitPrice: item.unitPrice,
             condition: item.condition,
             remarks: item.remarks,
+            rejectedQty: item.rejectedQty,
+            batchNumber: item.batchNumber,
+            expiryDate: item.expiryDate || null,
             attachments: await Promise.all(
               (item.attachments || []).map(async (file) => {
                 const payload = await fileToAttachmentPayload(file);
@@ -796,28 +851,22 @@ export default function GRNPage() {
       setCreateGRNOpen(false);
       setPrefillPoId(undefined);
       setPrefillPoNumber(undefined);
+      setPrefillOpen(undefined);
       showToast(
         res.message ||
           'GRN submitted — invoice base created. Opening Vendor Invoice to add invoice…',
         'success'
       );
       await loadAcceptedPos();
-      navigate('/scm/vendor-invoice');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'GRN submit failed', 'error');
-    }
+      // Straight to the next step, with this delivery already searched.
+      navigate(`${invoicePath || '/scm/vendor-invoice'}?q=${encodeURIComponent(String((res.data.invoiceId && res.data.grnNumber) || data.poNumber))}`);
   };
 
-  const allGRNs = useMemo(() => {
-    const enteredPoNumbers = new Set(newGRNs.map((g) => g.poNumber));
+  const processedGRNs = useMemo(() => {
+    const enteredPoNumbers = new Set(newGRNs.filter((g) => g.status !== 'Cancelled').map((g) => g.poNumber));
     const awaiting = pendingFromPos.filter((p) => !enteredPoNumbers.has(p.poNumber));
     return [...newGRNs, ...awaiting];
   }, [newGRNs, pendingFromPos]);
-
-  const processedGRNs = useMemo(
-    () => allGRNs.map(g => ({ ...g, status: statusUpdates[g.grnNumber] || g.status })),
-    [allGRNs, statusUpdates]
-  );
 
   const filteredGRNs = useMemo(() => {
     let result = [...processedGRNs];
@@ -841,8 +890,9 @@ export default function GRNPage() {
         'Partially Received': 1,
         'Quality Rejected': 2,
         'Fully Received': 3,
+        Cancelled: 4,
       };
-      return (order[a.status] ?? 4) - (order[b.status] ?? 4);
+      return (order[a.status] ?? 5) - (order[b.status] ?? 5);
     });
     return result;
   }, [processedGRNs, searchTerm, filter]);
@@ -861,186 +911,364 @@ export default function GRNPage() {
     setExpandedRow(prev => prev === grnNumber ? null : grnNumber);
   };
 
+  const toggleFilter = (key: GRNStatus) => setFilter(filter === key ? 'all' : key);
+
+  const openReceive = (grn: GRNData) =>
+    isRejected(grn) ? setReceiptModal({ isOpen: true, grn }) : openEnterGrn(grn);
+  const openApproval = (grn: GRNData) => setApprovalModal({ isOpen: true, grn });
+
+  const renderActions = (grn: GRNData) => {
+    return (
+      <div className="flex flex-wrap items-center justify-end gap-1.5">
+        {advanceDue(grn) > 0 && (grn.awaitingEntry || isRejected(grn) || hasMoreToCome(grn)) ? <p className="text-right text-[13px] font-medium leading-snug text-[#8a4207]">Advance {formatCurrency(advanceDue(grn))} has to be paid first</p> : null}
+        {canReceive(grn) && (
+          <button type="button" onClick={() => openReceive(grn)} className="tfx-btn primary mfx-rowbtn">
+            <i className="ri-checkbox-circle-line" aria-hidden></i>
+            {receiveLabel(grn)}
+          </button>
+        )}
+        {canReviewGrn(grn) && (
+          <button type="button" onClick={() => openApproval(grn)} className="tfx-btn secondary mfx-rowbtn">
+            <i className="ri-shield-check-line" aria-hidden></i> Approve
+          </button>
+        )}
+        {invoicePath && needsInvoice(grn) && (
+          <Link to={`${invoicePath}?q=${encodeURIComponent(grn.grnNumber)}`} className="tfx-btn primary mfx-rowbtn">
+            <i className="ri-file-upload-line" aria-hidden></i> Add invoice
+          </Link>
+        )}
+        {invoicePath && (grn.unbilled || 0) >= 1 && (
+          <button type="button" disabled={openingInvoice === grn.id} onClick={() => void openInvoice(grn)} className="tfx-btn secondary mfx-rowbtn">
+            <i className="ri-file-add-line" aria-hidden></i> {grn.invoiceStatus ? 'Another invoice' : 'Add invoice'}
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const total = processedGRNs.length;
+  const kpis = [
+    { status: 'Pending Receipt', value: stats.pending, variant: 'pending_approval', sub: stats.pending ? 'Waiting for delivery' : 'Nothing waiting', live: stats.pending > 0 },
+    { status: 'Partially Received', value: stats.partial, variant: 'hold', sub: stats.partial ? 'Some items to come' : 'No part deliveries', live: stats.partial > 0 },
+    { status: 'Fully Received', value: stats.received, variant: 'approved', sub: stats.received ? 'Everything arrived' : 'None received yet', live: false },
+    { status: 'Quality Rejected', value: stats.rejected, variant: 'rejected', sub: stats.rejected ? 'Failed inspection' : 'No rejections', live: false },
+  ] as const;
+
   return (
     <DashboardLayout>
-      <div className="min-h-full font-sans text-[#0F172A]" style={{ background: PM_PAGE_BG }}>
-        <div className="space-y-4 p-2 pb-6 sm:p-4 lg:p-6">
-          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/50 bg-gradient-to-b from-[#edf1ff]/92 to-[#eef2ff]/88 px-1 pb-3 pt-1 shadow-[0_8px_30px_-18px_rgba(30,41,59,0.12)] backdrop-blur-md sm:px-0 sm:pb-4">
-            <div>
-              <h1 className="text-base font-semibold leading-snug tracking-tight text-slate-800 sm:text-2xl">Goods Receipt Note (GRN)</h1>
-              <p className="mt-0.5 text-[11px] font-medium text-slate-500 sm:text-sm">
-                Vendor-accepted POs from approval — enter GRN with original PO data
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setPrefillPoId(undefined);
-                setPrefillPoNumber(undefined);
-                setCreateGRNOpen(true);
-              }}
-              className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#1E88E5] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1565C0]"
-            >
-              <i className="ri-add-line"></i>
-              Enter GRN
-            </button>
-          </header>
-
-          <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-5">
-            <SoftInsightCard title="Pending Receipt" value={stats.pending} icon="ri-time-line" theme="orange" selected={filter === 'Pending Receipt'} onClick={() => setFilter(filter === 'Pending Receipt' ? 'all' : 'Pending Receipt')} />
-            <SoftInsightCard title="Partially Received" value={stats.partial} icon="ri-loader-2-line" theme="cyan" selected={filter === 'Partially Received'} onClick={() => setFilter(filter === 'Partially Received' ? 'all' : 'Partially Received')} />
-            <SoftInsightCard title="Fully Received" value={stats.received} icon="ri-check-double-line" theme="green" selected={filter === 'Fully Received'} onClick={() => setFilter(filter === 'Fully Received' ? 'all' : 'Fully Received')} />
-            <SoftInsightCard title="Quality Rejected" value={stats.rejected} icon="ri-close-circle-line" theme="rose" selected={filter === 'Quality Rejected'} onClick={() => setFilter(filter === 'Quality Rejected' ? 'all' : 'Quality Rejected')} />
-            <SoftInsightCard title="Pending Value" value={formatCurrency(stats.totalPendingValue)} icon="ri-truck-line" theme="blue" subtitle={`${stats.pending + stats.partial} awaiting receipt`} />
+      <div className="tasks-fx min-h-full font-sans text-[#0F172A]">
+        <section className="tfx-hero tfx-hero--plain">
+          <div className="tfx-bubbles" aria-hidden="true">
+            <i /><i /><i /><i /><i /><i /><i />
           </div>
+          <div className="tfx-hero-content">
+            <div className="tfx-hi">Goods receipt</div>
+            <h1>
+              <span className="tfx-shimmer">Goods Receipt Note (GRN)</span>
+            </h1>
+            <p>Record what arrived against each vendor-accepted purchase order</p>
+          </div>
+        </section>
 
-          <div className="relative overflow-hidden rounded-2xl border border-transparent bg-white px-4 py-4 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:rounded-[18px]">
-            <div className="pointer-events-none absolute inset-0" style={{ background: 'radial-gradient(120% 90% at 100% 0%, rgba(30, 136, 229, 0.10) 0%, rgba(255,255,255,0) 55%)' }} />
-            <div className="relative z-[1] flex flex-wrap items-center gap-3">
-              <div className="relative min-w-[220px] flex-1 max-w-md">
-                <i className="ri-search-line absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"></i>
-                <input
-                  type="text"
-                  placeholder="Search GRN, PO, vendor, requester..."
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className="box-border h-11 w-full rounded-2xl border border-transparent bg-white pl-10 pr-4 text-sm shadow-[0_8px_24px_-12px_rgba(15,23,42,0.10)] outline-none focus:border-[#90CAF9] focus:ring-2 focus:ring-[#1E88E5]/15"
-                />
-              </div>
-              <button type="button" onClick={() => loadAcceptedPos()} className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-2xl bg-white text-slate-500 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.10)]" title="Refresh">
-                <i className={`ri-refresh-line ${loading ? 'animate-spin' : ''}`}></i>
-              </button>
-              <div className="flex flex-wrap gap-2">
-                {[
-                  { key: 'all', label: 'All' },
-                  { key: 'Pending Receipt', label: 'Pending' },
-                  { key: 'Partially Received', label: 'Partial' },
-                  { key: 'Fully Received', label: 'Received' },
-                  { key: 'Quality Rejected', label: 'Rejected' },
-                ].map((tab) => (
+        <section className="tfx-kpis mb-4">
+          <div className="tfx-kpis-6 grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
+            {kpis.map((k, i) => (
+              <AnimatedKpiCard
+                key={k.status}
+                title={k.status}
+                value={k.value}
+                variant={k.variant}
+                index={i}
+                total={total}
+                subtitle={k.sub}
+                live={k.live}
+                selected={filter === k.status}
+                toastText={filter === k.status ? 'Showing all receipts' : `Showing ${k.status.toLowerCase()}`}
+                onClick={() => toggleFilter(k.status)}
+              />
+            ))}
+            <AnimatedKpiCard
+              title="Pending Value"
+              value={stats.totalPendingValue}
+              displayValue={new Intl.NumberFormat('en-IN', {
+                style: 'currency',
+                currency: 'INR',
+                notation: 'compact',
+                maximumFractionDigits: 1,
+              }).format(stats.totalPendingValue)}
+              variant="payments"
+              index={4}
+              total={total}
+              percent={total ? ((stats.pending + stats.partial) / total) * 100 : 0}
+              subtitle="Still to be received"
+              footText={`${stats.pending + stats.partial} awaiting receipt`}
+              interactive={false}
+            />
+          </div>
+        </section>
+
+        <div className="p-2 pb-6 pt-0 sm:p-3 sm:pt-0 lg:p-6 lg:pt-0">
+          <FlowBar current="grn" />
+          <div className="tfx-panel relative overflow-hidden rounded-2xl border border-white/70 bg-white">
+            <div className="space-y-4 px-4 py-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3.5">
+                  <div className="tfx-panel-ic flex h-12 w-12 shrink-0 items-center justify-center rounded-xl">
+                    <i className="ri-truck-line text-xl" aria-hidden />
+                  </div>
+                  <div>
+                    <h2 className="tfx-panel-title text-lg font-semibold text-slate-900">Receipts</h2>
+                    <p className="mt-1.5 text-sm text-slate-500">Open a row to see delivery details</p>
+                  </div>
+                </div>
+                <div className="flex gap-2">
                   <button
-                    key={tab.key}
                     type="button"
-                    onClick={() => setFilter(tab.key)}
-                    className={`cursor-pointer whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold ${filter === tab.key ? 'bg-[#1E88E5] text-white' : 'bg-[#F8FAFC] text-slate-600'}`}
+                    disabled={loading}
+                    onClick={() => void loadAcceptedPos()}
+                    className="tfx-btn secondary sm disabled:opacity-60"
                   >
-                    {tab.label}
+                    <i className={`ri-refresh-line ${loading ? 'animate-spin' : ''}`} aria-hidden></i> Refresh
                   </button>
-                ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPrefillPoId(undefined);
+                      setPrefillPoNumber(undefined);
+                      setCreateGRNOpen(true);
+                    }}
+                    className="tfx-btn primary sm"
+                  >
+                    <i className="ri-add-line" aria-hidden></i> Enter GRN
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="relative w-full sm:w-80">
+                  <i className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden></i>
+                  <input
+                    type="text"
+                    aria-label="Search receipts"
+                    placeholder="Search GRN, PO, vendor, requester"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    className="tfx-input h-10 w-full rounded-xl border bg-white pl-10 pr-4 text-sm outline-none"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { key: 'all', label: 'All', count: total },
+                    { key: 'Pending Receipt', label: 'Pending', count: stats.pending },
+                    { key: 'Partially Received', label: 'Partial', count: stats.partial },
+                    { key: 'Fully Received', label: 'Received', count: stats.received },
+                    { key: 'Quality Rejected', label: 'Rejected', count: stats.rejected },
+                  ].map((tab) => (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      aria-pressed={filter === tab.key}
+                      onClick={() => setFilter(tab.key)}
+                      className={`tfx-tab inline-flex h-10 cursor-pointer items-center gap-2 whitespace-nowrap rounded-xl px-3.5 text-[13px] font-semibold ${
+                        filter === tab.key
+                          ? 'is-active border border-transparent text-white'
+                          : 'border border-[#e3eaef] bg-white text-slate-700'
+                      }`}
+                    >
+                      {tab.label}
+                      <span className="tfx-cnt">{tab.count}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
-          </div>
 
-          <div className="relative overflow-x-clip rounded-2xl border border-transparent bg-[#F8FAFC]/90 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:rounded-[18px]">
-            <div className="pointer-events-none absolute inset-0" style={{ background: 'radial-gradient(120% 90% at 100% 0%, rgba(30, 136, 229, 0.10) 0%, rgba(248,250,252,0) 55%)' }} />
-            {loading ? (
-              <p className="relative z-[1] p-8 text-sm text-slate-500">Loading vendor-accepted POs…</p>
+            {loading && total === 0 ? (
+              <p className="p-10 text-center text-sm text-slate-500">Loading vendor-accepted POs…</p>
             ) : filteredGRNs.length === 0 ? (
-              <div className="relative z-[1] py-16 text-center">
-                <p className="text-sm font-medium text-slate-500">No vendor-accepted POs ready for GRN</p>
-                <p className="mt-1 text-xs text-slate-400">Accept a PO on Vendor PO Acceptance first</p>
+              <div className="p-12 text-center">
+                <i className="ri-truck-line text-5xl text-[#bfdfe5]" aria-hidden></i>
+                <p className="mt-3 text-sm text-slate-600">
+                  {total
+                    ? 'No receipts match this search or filter.'
+                    : 'No vendor-accepted POs ready for GRN. Accept a PO on Vendor PO Acceptance first.'}
+                </p>
                 {(searchTerm || filter !== 'all') && (
-                  <button type="button" onClick={() => { setSearchTerm(''); setFilter('all'); }} className="mt-3 cursor-pointer rounded-xl bg-white px-4 py-2 text-sm font-semibold text-[#1E88E5]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchTerm('');
+                      setFilter('all');
+                    }}
+                    className="tfx-btn secondary sm mt-4"
+                  >
                     Clear filters
                   </button>
                 )}
               </div>
             ) : (
-              <div className="relative z-[1] overflow-x-auto px-0 pb-3 pt-1">
-                <table className="w-max min-w-full border-separate border-spacing-x-0 border-spacing-y-3 text-sm">
-                  <thead>
-                    <tr>
-                      <th className="sticky left-0 z-30 whitespace-nowrap bg-[#F8FAFC] py-1 pl-4 pr-3 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">GRN</th>
-                      <th className="whitespace-nowrap bg-[#F8FAFC] px-3 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">PO</th>
-                      <th className="w-[240px] max-w-[240px] bg-[#F8FAFC] px-3 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">Title</th>
-                      <th className="whitespace-nowrap bg-[#F8FAFC] px-3 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">Vendor</th>
-                      <th className="whitespace-nowrap bg-[#F8FAFC] px-3 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">Department</th>
-                      <th className="whitespace-nowrap bg-[#F8FAFC] px-3 py-1 text-right text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">PO Value</th>
-                      <th className="whitespace-nowrap bg-[#F8FAFC] px-3 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">Progress</th>
-                      <th className="whitespace-nowrap bg-[#F8FAFC] px-3 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">Status</th>
-                      <th className="sticky right-0 z-30 whitespace-nowrap bg-[#F8FAFC] py-1 pl-3 pr-4 text-right text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredGRNs.map((grn) => {
-                      const isExpanded = expandedRow === grn.grnNumber;
-                      const isPending = grn.status === 'Pending Receipt' || grn.status === 'Partially Received';
-                      const isReceived = grn.status === 'Fully Received' || grn.status === 'Partially Received';
-                      const totalOrdered = grn.lineItems.reduce((s, i) => s + i.orderedQty, 0);
-                      const totalReceived = grn.lineItems.reduce((s, i) => s + i.receivedQty, 0);
-                      const pct = formatPercent(totalReceived, totalOrdered);
-                      const rowBorder = isExpanded ? 'border-[#90CAF9]' : 'border-transparent group-hover:border-[#90CAF9]';
-                      const rowShadow = isExpanded ? 'shadow-[0_14px_32px_-14px_rgba(15,23,42,0.18)]' : 'shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] group-hover:shadow-[0_14px_32px_-14px_rgba(15,23,42,0.16)]';
-                      return (
-                        <Fragment key={grn.grnNumber}>
-                          <tr className="group cursor-pointer" onClick={() => toggleRow(grn.grnNumber)}>
-                            <td className="relative sticky left-0 z-20 h-px bg-[#F8FAFC] p-0 before:pointer-events-none before:absolute before:inset-x-0 before:-bottom-3 before:-top-3 before:z-0 before:bg-[#F8FAFC]">
-                              <div className={`relative z-[1] flex h-full items-center gap-2.5 whitespace-nowrap rounded-l-2xl border border-r-0 bg-white py-4 pl-3 pr-3 sm:rounded-l-[18px] sm:py-5 ${rowBorder} ${rowShadow}`}>
-                                <button type="button" className={`flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl ${isExpanded ? 'bg-[#1E88E5] text-white' : 'bg-[#E3F2FD] text-[#1E88E5]'}`} aria-expanded={isExpanded}>
-                                  <i className={`ri-arrow-${isExpanded ? 'down' : 'right'}-s-line text-base`}></i>
-                                </button>
-                                <div>
-                                  <p className="text-sm font-bold text-[#1E88E5]">{grn.awaitingEntry ? 'Awaiting GRN' : grn.grnNumber}</p>
-                                  <p className="text-xs text-slate-400">{grn.awaitingEntry ? 'Vendor accepted' : grn.poDate}</p>
-                                </div>
-                              </div>
-                            </td>
-                            <td className={`whitespace-nowrap border border-x-0 bg-white px-3 py-4 align-middle sm:py-5 ${rowBorder}`}>
-                              <p className="text-sm font-semibold text-[#2C3E50]">{grn.poNumber}</p>
-                              <p className="mt-0.5 text-xs text-slate-500">{grn.prId || '—'}</p>
-                            </td>
-                            <td className={`w-[240px] max-w-[240px] border border-x-0 bg-white px-3 py-4 align-middle sm:py-5 ${rowBorder}`} title={grn.prTitle}>
-                              <p className="truncate text-sm font-semibold text-[#2C3E50]">{grn.prTitle || '—'}</p>
-                            </td>
-                            <td className={`whitespace-nowrap border border-x-0 bg-white px-3 py-4 align-middle text-sm font-semibold text-[#2C3E50] sm:py-5 ${rowBorder}`}>{grn.vendor || '—'}</td>
-                            <td className={`whitespace-nowrap border border-x-0 bg-white px-3 py-4 align-middle sm:py-5 ${rowBorder}`}>
-                              <p className="text-sm font-semibold text-[#2C3E50]">{grn.department || '—'}</p>
-                              <p className="mt-0.5 text-xs text-slate-500">{grn.requester || '—'}</p>
-                            </td>
-                            <td className={`whitespace-nowrap border border-x-0 bg-white px-3 py-4 text-right align-middle text-sm font-bold tabular-nums text-[#2C3E50] sm:py-5 ${rowBorder}`}>
-                              {formatCurrency(grn.grandTotal)}
-                            </td>
-                            <td className={`whitespace-nowrap border border-x-0 bg-white px-3 py-4 align-middle sm:py-5 ${rowBorder}`}>
-                              <div className="flex items-center gap-2">
-                                <div className="h-1.5 w-16 overflow-hidden rounded-full bg-slate-200">
-                                  <div className={`h-full rounded-full ${pct === 100 ? 'bg-emerald-500' : pct > 0 ? 'bg-[#1E88E5]' : 'bg-slate-300'}`} style={{ width: `${pct}%` }}></div>
-                                </div>
-                                <span className="text-xs font-semibold text-slate-600">{pct}%</span>
-                              </div>
-                              <p className="mt-1 text-xs text-slate-400">{totalReceived}/{totalOrdered} units</p>
-                            </td>
-                            <td className={`whitespace-nowrap border border-x-0 bg-white px-3 py-4 align-middle sm:py-5 ${rowBorder}`}>
-                              <GRNStatusBadge status={grn.status} />
-                              <span className="ml-1.5"><PriorityBadge priority={grn.priority} /></span>
-                            </td>
-                            <td className="relative sticky right-0 z-20 h-px bg-[#F8FAFC] p-0 before:pointer-events-none before:absolute before:inset-x-0 before:-bottom-3 before:-top-3 before:z-0 before:bg-[#F8FAFC]" onClick={(e) => e.stopPropagation()}>
-                              <div className={`relative z-[1] flex h-full flex-nowrap items-center justify-end gap-1.5 whitespace-nowrap rounded-r-2xl border border-l-0 bg-white py-4 pl-3 pr-4 sm:rounded-r-[18px] sm:py-5 ${rowBorder} ${rowShadow}`}>
-                                {grn.awaitingEntry && (
-                                  <button type="button" onClick={() => openEnterGrn(grn)} className="cursor-pointer whitespace-nowrap rounded-xl bg-[#1E88E5] px-2.5 py-1.5 text-xs font-semibold text-white">Mark received</button>
-                                )}
-                                {isPending && !grn.awaitingEntry && (
-                                  <button type="button" onClick={() => setReceiptModal({ isOpen: true, grn })} className="cursor-pointer whitespace-nowrap rounded-xl bg-[#1E88E5] px-2.5 py-1.5 text-xs font-semibold text-white">Confirm</button>
-                                )}
-                                {isReceived && !grn.awaitingEntry && (
-                                  <button type="button" onClick={() => setApprovalModal({ isOpen: true, grn })} className="cursor-pointer whitespace-nowrap rounded-xl bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white">Approve</button>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                          {isExpanded && (
+              <>
+                {/* Phone / tablet */}
+                <div className="space-y-3 p-3 min-[992px]:hidden">
+                  {filteredGRNs.map((grn) => {
+                    const isExpanded = expandedRow === grn.grnNumber;
+                    return (
+                      <div key={grn.grnNumber} className={`mfx-card ${isExpanded ? 'is-open' : ''}`}>
+                        <button
+                          type="button"
+                          onClick={() => toggleRow(grn.grnNumber)}
+                          aria-expanded={isExpanded}
+                          className="block w-full cursor-pointer text-left"
+                        >
+                          <span className="flex items-start justify-between gap-3">
+                            <span className="min-w-0 break-words text-sm font-bold text-[#0f6b7a]">
+                              {grn.awaitingEntry ? 'Awaiting GRN' : grn.grnNumber}
+                              {deliveryLabel(grn) && <span className="block text-xs font-semibold text-slate-600">{deliveryLabel(grn)}</span>}
+                            </span>
+                            <i
+                              className={`text-xl leading-none text-[#0f6b7a] ${isExpanded ? 'ri-arrow-up-s-line' : 'ri-arrow-down-s-line'}`}
+                              aria-hidden
+                            ></i>
+                          </span>
+                          <span className="mt-1.5 block text-sm font-semibold text-[#16222f]">{grn.prTitle || '—'}</span>
+                          <span className="mt-0.5 block text-[13px] text-slate-500">
+                            {grn.vendor || '—'} · {grn.poNumber}
+                          </span>
+                          <span className="mt-2 block text-lg font-bold tabular-nums text-[#0e1726]">
+                            {formatCurrency(grn.grandTotal)}
+                          </span>
+                        </button>
+                        <div className="mt-2">
+                          <ReceiptProgress grn={grn} />
+                        </div>
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <GRNStatusBadge status={grn.status} />
+                            {grn.reviewStatus === 'approved' && <ApprovedNote />}
+                          </div>
+                          {renderActions(grn)}
+                        </div>
+                        {isExpanded && (
+                          <div className="mt-4 border-t border-[#e6eff2] pt-4">
                             <ExpandedGRNRow
                               grn={grn}
-                              onMarkReceived={() => grn.awaitingEntry ? openEnterGrn(grn) : setReceiptModal({ isOpen: true, grn })}
-                              onApprove={() => setApprovalModal({ isOpen: true, grn })}
-                              onEnterGrn={() => openEnterGrn(grn)}
+                              onMarkReceived={() => openReceive(grn)}
+                              onApprove={() => openApproval(grn)}
+                              ask={ask}
                             />
-                          )}
-                        </Fragment>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop */}
+                <div className="hidden px-4 pb-4 pt-1 min-[992px]:block">
+                  <table className="rfx-table mfx-table w-full border-separate border-spacing-x-0 border-spacing-y-2.5">
+                    <colgroup>
+                      <col className="w-[20%]" />
+                      <col className="w-[18%]" />
+                      <col className="w-[14%]" />
+                      <col className="w-[10%]" />
+                      <col className="w-[10%]" />
+                      <col className="w-[14%]" />
+                      <col className="w-[14%]" />
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        {['GRN / PO', 'Title', 'Vendor', 'PO value', 'Received', 'Status', 'Actions'].map((label) => (
+                          <th
+                            key={label}
+                            className={`tfx-th text-[12.5px] font-semibold text-slate-600 ${
+                              label === 'PO value' || label === 'Actions' ? 'text-right' : 'text-left'
+                            }`}
+                          >
+                            {label}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredGRNs.map((grn, rowIndex) => {
+                        const isExpanded = expandedRow === grn.grnNumber;
+                        return (
+                          <Fragment key={grn.grnNumber}>
+                            <tr
+                              className={`rfx-row tone-${STATUS_STYLE[grn.status]?.row || 'teal'} cursor-pointer ${isExpanded ? 'is-open' : ''}`}
+                              style={{ '--r': Math.min(rowIndex, 8) } as CSSProperties}
+                              onClick={() => toggleRow(grn.grnNumber)}
+                            >
+                              <td>
+                                <div className="flex min-w-0 items-center gap-2.5">
+                                  <button
+                                    type="button"
+                                    className="mfx-toggle"
+                                    aria-expanded={isExpanded}
+                                    aria-label={`Receipt details for ${grn.poNumber}`}
+                                  >
+                                    <i className="ri-arrow-right-s-line" aria-hidden></i>
+                                  </button>
+                                  <div className="min-w-0">
+                                    <p className="rfx-prno break-words leading-snug">
+                                      {grn.awaitingEntry ? 'Awaiting GRN' : grn.grnNumber}
+                                    </p>
+                                    <p className="mt-0.5 truncate text-xs text-slate-500" title={grn.poNumber}>
+                                      {grn.poNumber}
+                                    </p>
+                                    {deliveryLabel(grn) && <p className="mt-0.5 text-xs font-semibold text-[#0f6b7a]">{deliveryLabel(grn)}</p>}
+                                  </div>
+                                </div>
+                              </td>
+                              <td title={grn.prTitle}>
+                                <p className="line-clamp-2 text-sm font-semibold leading-snug text-slate-800">{grn.prTitle || '—'}</p>
+                                <p className="mt-0.5 truncate text-xs text-slate-500" title={grn.prId}>{grn.prId || '—'}</p>
+                              </td>
+                              <td>
+                                <p className="line-clamp-2 text-sm font-medium leading-snug text-slate-800" title={grn.vendor}>
+                                  {grn.vendor || '—'}
+                                </p>
+                                <p className="mt-0.5 truncate text-xs text-slate-500" title={`${grn.department} · ${grn.requester}`}>
+                                  {grn.department || '—'}
+                                </p>
+                              </td>
+                              <td className="text-right">
+                                <span className="text-sm font-bold tabular-nums text-slate-900">{formatCurrency(grn.grandTotal)}</span>
+                              </td>
+                              <td>
+                                <ReceiptProgress grn={grn} />
+                              </td>
+                              <td>
+                                <GRNStatusBadge status={grn.status} />
+                                {grn.reviewStatus === 'approved' && <ApprovedNote />}
+                                {grn.priority ? (
+                                  <p className={`mt-1 pl-1 text-xs capitalize ${grn.priority === 'high' ? 'font-semibold text-[#b91f38]' : 'text-slate-500'}`}>
+                                    {grn.priority} priority
+                                  </p>
+                                ) : null}
+                              </td>
+                              <td onClick={(e) => e.stopPropagation()}>{renderActions(grn)}</td>
+                            </tr>
+                            {isExpanded && (
+                              <tr>
+                                <td colSpan={7} className="p-0">
+                                  <div className="mfx-detail">
+                                    <ExpandedGRNRow
+                                      grn={grn}
+                                      onMarkReceived={() => openReceive(grn)}
+                                      onApprove={() => openApproval(grn)}
+                              ask={ask}
+                                    />
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </div>
         </div>
@@ -1058,8 +1286,7 @@ export default function GRNPage() {
       <GRNApprovalModal
         isOpen={approvalModal.isOpen}
         grn={approvalModal.grn}
-        onApprove={handleGRNApprove}
-        onReject={handleGRNReject}
+        onReview={handleGRNReview}
         onClose={() => setApprovalModal({ isOpen: false, grn: null })}
       />
 
@@ -1070,12 +1297,15 @@ export default function GRNPage() {
           setCreateGRNOpen(false);
           setPrefillPoNumber(undefined);
           setPrefillPoId(undefined);
+          setPrefillOpen(undefined);
         }}
         onSubmit={handleCreateGRN}
         initialPoNumber={prefillPoNumber}
         initialPoId={prefillPoId}
+        openLines={prefillOpen}
       />
 
+      {dialog}
       {/* Toast */}
       {toast && (
         <div className="fixed bottom-6 right-6 z-50">

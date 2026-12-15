@@ -3727,6 +3727,10 @@ export async function savePurchaseOrderDraft(user, body = {}) {
       await persistDraftLineItems(conn, savedPoId, lineItems);
     }
 
+    if (savedPoId) {
+      const { rescalePlan } = await import('./paymentPlanService.js');
+      await rescalePlan(conn, savedPoId);
+    }
     await conn.commit();
 
     const manualContextInput = normalizeManualContextInput(body);
@@ -3976,7 +3980,7 @@ export async function listPurchaseOrders(
           po.approval_manager_id IS NULL
           AND (
             (
-              LOWER(?) = 'rajeev.v@refex.co.in'
+              LOWER(?) = 'rajeev.v@sipl.local'
               AND NOT (
                 LOWER(IFNULL(po.entity, '')) LIKE '%rgml%'
                 OR LOWER(IFNULL(po.entity, '')) LIKE '%green mobility%'
@@ -3991,7 +3995,7 @@ export async function listPurchaseOrders(
               )
             )
             OR (
-              LOWER(?) = 'meet.g@refex.co.in'
+              LOWER(?) = 'meet.g@sipl.local'
               AND (
                 LOWER(IFNULL(po.entity, '')) LIKE '%rgml%'
                 OR LOWER(IFNULL(po.entity, '')) LIKE '%green mobility%'
@@ -4953,7 +4957,7 @@ export async function signPurchaseOrder(user, poId, {
   let imageDataUrl = null;
   let signatureImagePath = null;
   let signatureImageData = null;
-  const isMeetSigner = String(user.email || '').trim().toLowerCase() === 'meet.g@refex.co.in';
+  const isMeetSigner = String(user.email || '').trim().toLowerCase() === 'meet.g@sipl.local';
 
   if (isMeetSigner) {
     const { getDefaultMeetSignatureDataUrl, DEFAULT_MEET_SIGNATURE_FILE } = await import(
@@ -6262,6 +6266,8 @@ export async function updatePurchaseOrder(user, poId, body) {
       }
     }
 
+    const { rescalePlan } = await import('./paymentPlanService.js');
+    await rescalePlan(conn, poId);
     await conn.commit();
   } catch (err) {
     await conn.rollback();
@@ -6820,6 +6826,13 @@ function resolveStatusAfterVendorAcceptance(poRow, acceptanceStatus) {
 /** After vendor accepts: PO → GRN next; WO → Invoice next. */
 async function notifyPostVendorAcceptanceNextStep(poRow, acceptanceStatus, actor = {}) {
   if (!['accepted', 'partial'].includes(acceptanceStatus)) return;
+  try {
+    // A Work Order needs no GRN: its invoice opens now.
+    const { openDueInvoices } = await import('./paymentPlanService.js');
+    await openDueInvoices(poRow.id);
+  } catch (err) {
+    console.warn('Opening the invoice after vendor acceptance failed:', err.message);
+  }
   if (!poRow?.pr_id) return;
   const requesterId = await getPoRequesterId(poRow);
   if (!requesterId) return;
@@ -7673,9 +7686,12 @@ export async function getCfoPoInsights(user = null, filters = {}) {
   }
 
   const [[payments]] = await pool.query(
-    `SELECT COALESCE(SUM(i.invoice_grand_total), 0) AS paid_value
+    `SELECT COALESCE(SUM(COALESCE(
+         (SELECT SUM(p.amount_paid) FROM payments p WHERE p.invoice_id = i.id AND p.reversed_at IS NULL),
+         IF(i.status = 'paid', i.invoice_grand_total, 0)
+       )), 0) AS paid_value
      FROM invoices i
-     WHERE i.status = 'paid'${invoiceFilters.join('')}`,
+     WHERE 1 = 1${invoiceFilters.join('')}`,
     invoiceParams
   );
 

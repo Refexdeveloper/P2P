@@ -1,7 +1,7 @@
-import { ReactNode, useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
+import { ReactNode } from 'react';
+import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
-import { getUnauthenticatedSsoUrl, goToRefexOneSamlSso, isLoggingOut } from '../../utils/refexOneUrl';
+import { isLoggingOut } from '../../utils/refexOneUrl';
 
 interface ProtectedRouteProps {
   children: ReactNode;
@@ -11,14 +11,15 @@ export default function ProtectedRoute({ children }: ProtectedRouteProps) {
   const { isAuthenticated, isLoading } = useAuth();
   const location = useLocation();
 
-  useEffect(() => {
-    if (isLoading || isAuthenticated || isLoggingOut()) return;
-    const returnPath = `${location.pathname}${location.search || ''}`;
-    goToRefexOneSamlSso(getUnauthenticatedSsoUrl(returnPath));
-  }, [isAuthenticated, isLoading, location.pathname, location.search]);
-
-  if (isLoading || !isAuthenticated) {
+  if (isLoading) {
     return null;
+  }
+
+  if (!isAuthenticated) {
+    if (isLoggingOut()) return null;
+    const returnPath = `${location.pathname}${location.search || ''}`;
+    const qs = returnPath && returnPath !== '/' ? `?redirect=${encodeURIComponent(returnPath)}` : '';
+    return <Navigate to={`/login${qs}`} replace state={{ from: location }} />;
   }
 
   return <>{children}</>;

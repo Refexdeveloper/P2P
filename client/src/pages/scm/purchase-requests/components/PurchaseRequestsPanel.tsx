@@ -19,6 +19,7 @@ import {
   storePoCsvImport,
 } from '../../../../utils/poCsvImport';
 import AnimatedKpiCard, { type KpiVariant } from '../../../../components/feature/AnimatedKpiCard';
+import '../../../../styles/dashboard-fx.css';
 
 export type PurchaseRequestsPanelHandle = {
   openImport: () => void;
@@ -637,17 +638,17 @@ const PurchaseRequestsPanel = forwardRef<PurchaseRequestsPanelHandle>(function P
               ))}
             </div>
           ) : (
-            <table className="po-table w-full min-w-[1120px] table-fixed border-separate border-spacing-x-0 border-spacing-y-2 text-sm">
+            <table className="rfx-table w-full min-w-[1320px] border-separate border-spacing-x-0 border-spacing-y-2.5 text-sm">
               <colgroup>
-                <col className="w-[17%]" />
-                <col className="w-[7%]" />
-                <col className="w-[9%]" />
-                <col className="w-[12%]" />
-                <col className="w-[8%]" />
-                <col className="w-[10%]" />
-                <col className="w-[9%]" />
-                <col className="w-[11%]" />
-                <col className="w-[17%]" />
+                <col style={{ width: '250px' }} />
+                <col style={{ width: '100px' }} />
+                <col style={{ width: '120px' }} />
+                <col />
+                <col style={{ width: '120px' }} />
+                <col style={{ width: '140px' }} />
+                <col style={{ width: '110px' }} />
+                <col style={{ width: '150px' }} />
+                <col style={{ width: '230px' }} />
               </colgroup>
               <thead>
                 <tr>
@@ -655,7 +656,7 @@ const PurchaseRequestsPanel = forwardRef<PurchaseRequestsPanelHandle>(function P
                     (label) => (
                       <th
                         key={label}
-                        className={`tfx-th px-3 py-3 text-[13px] font-extrabold uppercase tracking-[0.06em] text-[#0F172A] first:pl-4 last:pr-4 ${
+                        className={`tfx-th px-3 py-3 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500 first:pl-5 last:pr-5 ${
                           label === 'Amount' || label === 'Actions' ? 'text-right' : 'text-left'
                         }`}
                       >
@@ -681,60 +682,39 @@ const PurchaseRequestsPanel = forwardRef<PurchaseRequestsPanelHandle>(function P
                     return (
                       <Fragment key={pr.key}>
                         <tr
-                          className={`po-row cursor-pointer${isExpanded ? ' is-open' : ''}`}
+                          className={`rfx-row tone-teal cursor-pointer${isExpanded ? ' is-open' : ''}`}
                           style={{ '--r': rowIndex } as CSSProperties}
                           onClick={() => toggleExpand(pr.key)}
                         >
-                          <td className="pl-3 pr-3">
-                            <div className="flex items-center gap-2.5">
-                              <span
-                                className="po-expand"
-                                aria-expanded={isExpanded}
-                                aria-label={isExpanded ? 'Collapse details' : 'Expand details'}
-                                role="button"
-                              >
-                                <i className="ri-arrow-right-s-line" aria-hidden />
-                              </span>
-                              <span className={`po-docic tone-${DOC_TONES[rowIndex % DOC_TONES.length]}`} aria-hidden>
-                                <i className="ri-file-text-line" />
+                          <td className="pl-5 pr-3">
+                            <div className="flex min-w-0 items-center gap-3">
+                              <span className="rfx-ticon" aria-hidden>
+                                <i className={isExpanded ? 'ri-arrow-down-s-line' : 'ri-file-text-line'} />
                               </span>
                               <div
                                 className="min-w-0"
                                 title={[pr.prNumber, pr.poNumber].filter(Boolean).join(' · ') || undefined}
                               >
-                                <p className="po-prno max-w-full truncate">{pr.prNumber || '—'}</p>
-                                <p className="mt-0.5 truncate text-xs text-slate-500">{pr.poNumber || '—'}</p>
+                                <p className="rfx-prno whitespace-nowrap">{pr.prNumber || '—'}</p>
+                                <p className="mt-0.5 whitespace-nowrap text-xs text-slate-500">{pr.poNumber || '—'}</p>
                               </div>
                             </div>
                           </td>
-                          <td className="whitespace-nowrap px-3 text-slate-600">{pr.poDate || '—'}</td>
+                          <td className="whitespace-nowrap px-3 text-sm text-slate-600">{pr.poDate || '—'}</td>
                           <td className="px-3" title={pr.entityName || undefined}>
-                            <p className="truncate text-slate-600">{pr.entityName || '—'}</p>
+                            <p className="truncate text-sm text-slate-700">{pr.entityName || '—'}</p>
                           </td>
                           <td className="px-3" title={pr.title}>
-                            <p className="truncate font-semibold text-slate-800">{pr.title}</p>
+                            <p className="truncate text-sm font-semibold text-slate-800">{pr.title}</p>
                           </td>
-                          <td className="truncate px-3 text-slate-600" title={pr.department}>
-                            {pr.department ? (
-                              <>
-                                <i className={`po-dot tone-${avatarTone(pr.department)}`} aria-hidden />
-                                {pr.department}
-                              </>
-                            ) : (
-                              '—'
-                            )}
+                          <td className="px-3">
+                            <span className="rfx-dept" title={pr.department || undefined}>
+                              <i />
+                              <span className="truncate">{pr.department || '—'}</span>
+                            </span>
                           </td>
                           <td className="px-3" title={pr.requester}>
-                            {pr.requester ? (
-                              <div className="flex min-w-0 items-center gap-2">
-                                <span className={`po-avatar tone-${avatarTone(pr.requester)}`} aria-hidden>
-                                  {pr.requester.trim().charAt(0).toUpperCase()}
-                                </span>
-                                <span className="truncate text-slate-600">{pr.requester}</span>
-                              </div>
-                            ) : (
-                              <span className="text-slate-400">—</span>
-                            )}
+                            <span className="truncate text-sm text-slate-700">{pr.requester || '—'}</span>
                           </td>
                           <td className="whitespace-nowrap px-3 text-right font-bold tabular-nums text-slate-900">
                             {formatCurrency(pr.amount)}
@@ -748,7 +728,7 @@ const PurchaseRequestsPanel = forwardRef<PurchaseRequestsPanelHandle>(function P
                               {statusText === 'Vendor Acknowledged pending' ? 'Vendor Ack. pending' : statusText}
                             </span>
                           </td>
-                          <td className="pl-3 pr-4" onClick={(e) => e.stopPropagation()}>
+                          <td className="pl-3 pr-5" onClick={(e) => e.stopPropagation()}>
                             <div className="relative flex flex-nowrap items-center justify-end gap-1.5">
                               {pr.status === 'Ready for PO' ? (
                                 <button type="button" onClick={() => openCreatePo(pr.prId)} className="po-act solid">

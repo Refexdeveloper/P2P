@@ -150,6 +150,8 @@ export default function RequesterDashboard() {
     rfqEntryPending: 0,
   });
   const [requesterTasks, setRequesterTasks] = useState<RequesterTask[]>([]);
+  const [taskPage, setTaskPage] = useState(1);
+  const taskPageSize = 5;
   const [loading, setLoading] = useState(true);
   const [listLoading, setListLoading] = useState(false);
   const [error, setError] = useState('');
@@ -390,7 +392,12 @@ export default function RequesterDashboard() {
             </span>
           </div>
           <div className="divide-y divide-slate-100">
-            {requesterTasks.map((task, rowIndex) => {
+            {requesterTasks
+              .slice(
+                (Math.min(taskPage, Math.max(1, Math.ceil(requesterTasks.length / taskPageSize))) - 1) * taskPageSize,
+                Math.min(taskPage, Math.max(1, Math.ceil(requesterTasks.length / taskPageSize))) * taskPageSize
+              )
+              .map((task, rowIndex) => {
               const isSass =
                 Boolean(task.isSass) ||
                 ['sass', 'saas', 'cloud_subscription'].includes(
@@ -452,6 +459,66 @@ export default function RequesterDashboard() {
               );
             })}
           </div>
+          {requesterTasks.length > taskPageSize && (() => {
+            const taskTotalPages = Math.max(1, Math.ceil(requesterTasks.length / taskPageSize));
+            const taskPageSafe = Math.min(taskPage, taskTotalPages);
+            const from = (taskPageSafe - 1) * taskPageSize + 1;
+            const to = Math.min(taskPageSafe * taskPageSize, requesterTasks.length);
+            return (
+              <div className="flex flex-col gap-3 border-t border-slate-100/80 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-sm text-slate-500">
+                  Showing {from}–{to} of {requesterTasks.length}
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setTaskPage(Math.max(1, taskPageSafe - 1))}
+                    disabled={taskPageSafe === 1}
+                    className="cursor-pointer rounded-xl border border-transparent bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.10)] hover:border-[#a9dbe2] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Previous
+                  </button>
+                  {Array.from({ length: taskTotalPages }, (_, i) => i + 1)
+                    .filter((page) => page === 1 || page === taskTotalPages || Math.abs(page - taskPageSafe) <= 1)
+                    .reduce<(number | '…')[]>((items, page, index, pages) => {
+                      if (index > 0 && page - pages[index - 1] > 1) items.push('…');
+                      items.push(page);
+                      return items;
+                    }, [])
+                    .map((page, index) =>
+                      page === '…' ? (
+                        <span key={`task-ellipsis-${index}`} className="px-2 text-xs text-slate-400" aria-hidden>
+                          …
+                        </span>
+                      ) : (
+                        <button
+                          key={page}
+                          type="button"
+                          aria-label={`Task page ${page}`}
+                          aria-current={taskPageSafe === page ? 'page' : undefined}
+                          onClick={() => setTaskPage(page)}
+                          className={`flex h-8 min-w-[2rem] cursor-pointer items-center justify-center rounded-xl px-2 text-xs font-semibold ${
+                            taskPageSafe === page
+                              ? 'bg-[#0f6b7a] text-white shadow-sm hover:bg-[#0b5361]'
+                              : 'border border-transparent bg-white text-slate-700 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.10)] hover:border-[#a9dbe2]'
+                          }`}
+                        >
+                          {page}
+                        </button>
+                      )
+                    )}
+                  <button
+                    type="button"
+                    onClick={() => setTaskPage(Math.min(taskTotalPages, taskPageSafe + 1))}
+                    disabled={taskPageSafe === taskTotalPages}
+                    className="cursor-pointer rounded-xl border border-transparent bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.10)] hover:border-[#a9dbe2] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 

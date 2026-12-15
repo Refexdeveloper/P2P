@@ -1,13 +1,12 @@
 
 import { useState, useMemo } from 'react';
 import { GRNData } from '../../../mocks/grn-data';
-import { poData } from '../../../mocks/po-data';
 
 interface GRNApprovalModalProps {
   isOpen: boolean;
   grn: GRNData | null;
-  onApprove: (remarks: string) => void;
-  onReject: (remarks: string) => void;
+  /** Saves the decision. Throws when the server refuses it. */
+  onReview: (action: 'approve' | 'reject', remarks: string) => Promise<void>;
   onClose: () => void;
 }
 
@@ -31,21 +30,38 @@ function CheckBadge({ status }: { status: CheckStatus }) {
   );
 }
 
-export default function GRNApprovalModal({ isOpen, grn, onApprove, onReject, onClose }: GRNApprovalModalProps) {
+export default function GRNApprovalModal({ isOpen, grn, onReview, onClose }: GRNApprovalModalProps) {
   const [activeTab, setActiveTab] = useState<'summary' | 'items' | 'po'>('summary');
   const [remarks, setRemarks] = useState('');
   const [action, setAction] = useState<'approve' | 'reject' | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
 
   const po = useMemo(() => {
     if (!grn) return null;
-    return poData.find(p => p.poNumber === grn.poNumber) || null;
+    return {
+      ...grn,
+      lineItems: grn.lineItems.map((item) => {
+        // A later delivery is checked against what was still to come, not the whole PO.
+        const quantity = (grn.deliveryNo || 1) > 1 ? item.orderedQty : item.poQuantity ?? item.orderedQty;
+        const unitPrice = item.poUnitPrice ?? item.unitPrice;
+        return { id: item.id, description: item.description, quantity, unitPrice, total: quantity * unitPrice };
+      }),
+    };
+  }, [grn]);
+
+  /** GST follows the PO's own ratio, so a full receipt adds up to the PO total. */
+  const received = useMemo(() => {
+    const subtotal = grn?.receivedValue ?? 0;
+    const tax = grn && grn.subtotal > 0 ? (subtotal * grn.taxAmount) / grn.subtotal : 0;
+    return { subtotal, tax, total: subtotal + tax };
   }, [grn]);
 
   const lineChecks = useMemo(() => {
     if (!grn || !po) return [];
     return grn.lineItems.map((grnItem) => {
-      const poItem = po.lineItems.find(p => p.description === grnItem.description);
+      const poItem = po.lineItems.find(p => p.id === grnItem.id);
       const qtyMatch = poItem ? grnItem.receivedQty === poItem.quantity : false;
       const qtyPartial = poItem ? grnItem.receivedQty > 0 && grnItem.receivedQty < poItem.quantity : false;
       const priceMatch = poItem ? grnItem.unitPrice === poItem.unitPrice : false;
@@ -107,24 +123,35 @@ export default function GRNApprovalModal({ isOpen, grn, onApprove, onReject, onC
 
   const handleAction = (type: 'approve' | 'reject') => {
     setAction(type);
+    setError('');
     setConfirming(true);
   };
 
-  const handleConfirm = () => {
-    if (!remarks.trim()) return;
-    if (action === 'approve') onApprove(remarks);
-    else if (action === 'reject') onReject(remarks);
+  const reset = () => {
     setRemarks('');
+    setError('');
     setConfirming(false);
     setAction(null);
     setActiveTab('summary');
   };
 
+  const handleConfirm = async () => {
+    if (!remarks.trim() || !action || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      await onReview(action, remarks.trim());
+      reset();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save. Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleClose = () => {
-    setRemarks('');
-    setConfirming(false);
-    setAction(null);
-    setActiveTab('summary');
+    if (saving) return;
+    reset();
     onClose();
   };
 
@@ -135,7 +162,7 @@ export default function GRNApprovalModal({ isOpen, grn, onApprove, onReject, onC
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden">
 
         {/* Header */}
-        <div className="bg-gradient-to-r from-[#1E88E5] to-[#1565C0] px-6 py-5 flex-shrink-0">
+        <div className="bg-gradient-to-r from-[#138899] to-[#0b5361] px-6 py-5 flex-shrink-0">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-white/20 rounded-xl flex items-center justify-center">
@@ -143,7 +170,7 @@ export default function GRNApprovalModal({ isOpen, grn, onApprove, onReject, onC
               </div>
               <div>
                 <h2 className="text-white font-bold text-lg">GRN Approval — PO vs GRN Check</h2>
-                <p className="text-sky-100 text-xs mt-0.5">{grn.grnNumber} · {grn.vendor} · {grn.poNumber}</p>
+                <p className="text-[#d8f3f6] text-xs mt-0.5">{grn.grnNumber} · {grn.vendor} · {grn.poNumber}</p>
               </div>
             </div>
             <button onClick={handleClose} className="w-8 h-8 flex items-center justify-center bg-white/20 hover:bg-white/30 rounded-lg transition-colors cursor-pointer">
@@ -179,7 +206,7 @@ export default function GRNApprovalModal({ isOpen, grn, onApprove, onReject, onC
               );
             })}
             <div className="ml-auto flex items-center gap-2">
-              <span className="text-sky-100 text-xs">{summary.matched}/{summary.totalItems} items fully matched</span>
+              <span className="text-[#d8f3f6] text-xs">{summary.matched}/{summary.totalItems} items fully matched</span>
             </div>
           </div>
         </div>
@@ -195,7 +222,7 @@ export default function GRNApprovalModal({ isOpen, grn, onApprove, onReject, onC
               key={tab.key}
               onClick={() => setActiveTab(tab.key as 'summary' | 'items' | 'po')}
               className={`flex items-center gap-1.5 px-4 py-3 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
-                activeTab === tab.key ? 'border-[#1E88E5] text-[#1E88E5]' : 'border-transparent text-gray-500 hover:text-gray-800'
+                activeTab === tab.key ? 'border-[#0f6b7a] text-[#0f6b7a]' : 'border-transparent text-gray-500 hover:text-gray-800'
               }`}
             >
               <i className={tab.icon}></i>{tab.label}
@@ -276,9 +303,9 @@ export default function GRNApprovalModal({ isOpen, grn, onApprove, onReject, onC
 
               {/* GRN vs PO Value Comparison */}
               <div className="grid grid-cols-2 gap-4">
-                <div className="bg-[#E3F2FD] border border-[#BBDEFB] rounded-xl p-4">
+                <div className="bg-[#e6f6f8] border border-[#c5e6eb] rounded-xl p-4">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-3 flex items-center gap-1.5">
-                    <i className="ri-file-text-line text-[#1E88E5]"></i> PO Value
+                    <i className="ri-file-text-line text-[#0f6b7a]"></i> PO Value
                   </p>
                   <div className="space-y-2">
                     <div className="flex justify-between text-sm">
@@ -289,38 +316,38 @@ export default function GRNApprovalModal({ isOpen, grn, onApprove, onReject, onC
                       <span className="text-gray-600">GST ({po?.gstPercentage ?? 0}%)</span>
                       <span className="font-semibold">{formatCurrency(po?.taxAmount ?? 0)}</span>
                     </div>
-                    <div className="flex justify-between text-base font-bold pt-2 border-t border-[#90CAF9]">
+                    <div className="flex justify-between text-base font-bold pt-2 border-t border-[#a9dbe2]">
                       <span>Grand Total</span>
-                      <span className="text-[#1E88E5]">{formatCurrency(po?.grandTotal ?? 0)}</span>
+                      <span className="text-[#0f6b7a]">{formatCurrency(po?.grandTotal ?? 0)}</span>
                     </div>
                   </div>
                 </div>
 
                 <div className="bg-gray-50 border border-gray-200 rounded-xl p-4">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-3 flex items-center gap-1.5">
-                    <i className="ri-truck-line text-[#1E88E5]"></i> GRN Received Value
+                    <i className="ri-truck-line text-[#0f6b7a]"></i> GRN Received Value
                   </p>
                   <div className="space-y-2">
                     <div className="flex justify-between text-sm">
                       <span className="text-gray-600">Subtotal (Received)</span>
-                      <span className="font-semibold">{formatCurrency(grn.subtotal)}</span>
+                      <span className="font-semibold">{formatCurrency(received.subtotal)}</span>
                     </div>
                     <div className="flex justify-between text-sm">
                       <span className="text-gray-600">GST ({grn.gstPercentage}%)</span>
-                      <span className="font-semibold">{formatCurrency(grn.taxAmount)}</span>
+                      <span className="font-semibold">{formatCurrency(received.tax)}</span>
                     </div>
                     <div className="flex justify-between text-base font-bold pt-2 border-t border-gray-200">
                       <span>Grand Total</span>
-                      <span className={grn.grandTotal === (po?.grandTotal ?? 0) ? 'text-emerald-600' : 'text-amber-600'}>
-                        {formatCurrency(grn.grandTotal)}
+                      <span className={Math.abs(received.total - (po?.grandTotal ?? 0)) < 1 ? 'text-emerald-600' : 'text-amber-600'}>
+                        {formatCurrency(received.total)}
                       </span>
                     </div>
                   </div>
-                  {grn.grandTotal !== (po?.grandTotal ?? 0) && (
+                  {Math.abs(received.total - (po?.grandTotal ?? 0)) >= 1 && (
                     <div className="mt-3 pt-3 border-t border-gray-200 flex justify-between text-sm">
                       <span className="text-gray-500">Variance</span>
                       <span className="font-bold text-red-600">
-                        {formatCurrency(Math.abs(grn.grandTotal - (po?.grandTotal ?? 0)))}
+                        {formatCurrency(Math.abs(received.total - (po?.grandTotal ?? 0)))}
                       </span>
                     </div>
                   )}
@@ -430,16 +457,15 @@ export default function GRNApprovalModal({ isOpen, grn, onApprove, onReject, onC
               <div className="grid grid-cols-2 gap-4">
                 <div className="bg-gray-50 rounded-xl p-4">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-3 flex items-center gap-1.5">
-                    <i className="ri-file-text-line text-[#1E88E5]"></i> PO Information
+                    <i className="ri-file-text-line text-[#0f6b7a]"></i> PO Information
                   </p>
                   <div className="space-y-2">
                     {[
                       { label: 'PO Number', value: po.poNumber },
                       { label: 'PR Reference', value: po.prId },
-                      { label: 'Created Date', value: po.createdDate },
+                      { label: 'Created Date', value: po.poDate },
                       { label: 'Expected Delivery', value: po.expectedDeliveryDate },
                       { label: 'Payment Terms', value: po.paymentTerms },
-                      { label: 'Status', value: po.status },
                     ].map(row => (
                       <div key={row.label} className="flex justify-between">
                         <span className="text-xs text-gray-500">{row.label}</span>
@@ -448,16 +474,15 @@ export default function GRNApprovalModal({ isOpen, grn, onApprove, onReject, onC
                     ))}
                   </div>
                 </div>
-                <div className="bg-[#E3F2FD] border border-[#BBDEFB] rounded-xl p-4">
+                <div className="bg-[#e6f6f8] border border-[#c5e6eb] rounded-xl p-4">
                   <p className="text-xs font-bold text-gray-500 uppercase tracking-wide mb-3 flex items-center gap-1.5">
-                    <i className="ri-store-2-line text-[#1E88E5]"></i> Vendor & Department
+                    <i className="ri-store-2-line text-[#0f6b7a]"></i> Vendor & Department
                   </p>
                   <div className="space-y-2">
                     {[
                       { label: 'Vendor', value: po.vendor },
                       { label: 'Department', value: po.department },
                       { label: 'Requester', value: po.requester },
-                      { label: 'Created By', value: po.createdBy },
                     ].map(row => (
                       <div key={row.label} className="flex justify-between">
                         <span className="text-xs text-gray-500">{row.label}</span>
@@ -467,15 +492,6 @@ export default function GRNApprovalModal({ isOpen, grn, onApprove, onReject, onC
                   </div>
                 </div>
               </div>
-
-              {po.specialInstructions && (
-                <div className="bg-amber-50 border border-amber-200 rounded-xl p-4">
-                  <p className="text-xs font-bold text-amber-700 uppercase tracking-wide mb-2 flex items-center gap-1.5">
-                    <i className="ri-information-line"></i> Special Instructions
-                  </p>
-                  <p className="text-sm text-gray-700">{po.specialInstructions}</p>
-                </div>
-              )}
 
               <div className="border border-gray-200 rounded-xl overflow-hidden">
                 <div className="bg-gray-50 px-4 py-2.5 border-b border-gray-200">
@@ -502,7 +518,7 @@ export default function GRNApprovalModal({ isOpen, grn, onApprove, onReject, onC
                       </tr>
                     ))}
                   </tbody>
-                  <tfoot className="bg-[#E3F2FD] border-t-2 border-[#90CAF9]">
+                  <tfoot className="bg-[#e6f6f8] border-t-2 border-[#a9dbe2]">
                     <tr>
                       <td colSpan={3} className="px-4 py-2 text-sm text-gray-600 text-right">Subtotal</td>
                       <td colSpan={2} className="px-4 py-2 text-sm font-semibold text-gray-900 text-right">{formatCurrency(po.subtotal)}</td>
@@ -513,7 +529,7 @@ export default function GRNApprovalModal({ isOpen, grn, onApprove, onReject, onC
                     </tr>
                     <tr>
                       <td colSpan={3} className="px-4 py-3 text-base font-bold text-gray-900 text-right">Grand Total</td>
-                      <td colSpan={2} className="px-4 py-3 text-base font-bold text-[#1E88E5] text-right">{formatCurrency(po.grandTotal)}</td>
+                      <td colSpan={2} className="px-4 py-3 text-base font-bold text-[#0f6b7a] text-right">{formatCurrency(po.grandTotal)}</td>
                     </tr>
                   </tfoot>
                 </table>
@@ -530,32 +546,43 @@ export default function GRNApprovalModal({ isOpen, grn, onApprove, onReject, onC
                 <i className={`${action === 'approve' ? 'ri-check-double-line' : 'ri-close-circle-line'} mr-1.5`}></i>
                 {action === 'approve' ? 'Approve GRN' : 'Reject GRN'} — Add Remarks
               </p>
+              {action === 'reject' && (
+                <p className="mb-2 text-sm text-red-700">
+                  The invoice for this GRN then cannot be approved or paid until you record the replacement goods.
+                </p>
+              )}
               <textarea
                 value={remarks}
                 onChange={e => setRemarks(e.target.value)}
                 placeholder={action === 'approve' ? 'Enter approval remarks...' : 'Enter rejection reason...'}
                 rows={2}
                 maxLength={500}
-                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E88E5]/20 focus:border-[#1E88E5] resize-none bg-white"
+                className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0f6b7a]/20 focus:border-[#0f6b7a] resize-none bg-white"
               />
               <p className="text-xs text-gray-400 text-right mt-1">{remarks.length}/500</p>
+              {error && (
+                <p role="alert" className="mt-1 text-sm font-medium text-red-700">
+                  {error}
+                </p>
+              )}
             </div>
             <div className="flex gap-3">
               <button
+                disabled={saving}
                 onClick={() => { setConfirming(false); setAction(null); setRemarks(''); }}
                 className="flex-1 px-4 py-2.5 text-sm font-semibold text-gray-700 bg-white border border-gray-200 rounded-xl hover:bg-gray-100 transition-colors cursor-pointer whitespace-nowrap"
               >
                 Cancel
               </button>
               <button
-                onClick={handleConfirm}
-                disabled={!remarks.trim()}
+                onClick={() => void handleConfirm()}
+                disabled={!remarks.trim() || saving}
                 className={`flex-1 px-4 py-2.5 text-sm font-semibold text-white rounded-xl transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed ${
                   action === 'approve' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-red-600 hover:bg-red-700'
                 }`}
               >
                 <i className={`${action === 'approve' ? 'ri-check-double-line' : 'ri-close-circle-line'} mr-1.5`}></i>
-                Confirm {action === 'approve' ? 'Approval' : 'Rejection'}
+                {saving ? 'Saving…' : `Confirm ${action === 'approve' ? 'Approval' : 'Rejection'}`}
               </button>
             </div>
           </div>

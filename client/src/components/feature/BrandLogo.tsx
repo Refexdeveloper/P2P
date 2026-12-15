@@ -1,42 +1,53 @@
-import { getRefexOneUrl } from '../../utils/refexOneUrl';
+import { Link } from 'react-router-dom';
 
-/** Refex One brand mark for navbar / sidebar */
-export const BRAND_LOGO_URL =
-  (import.meta.env.VITE_BRAND_LOGO_URL as string | undefined)?.trim() ||
-  'https://refexone.com/refexone-logo.png';
+/** SIPL company logo */
+export const BRAND_LOGO_URL = '/images/sipl-logo.png';
 
 type BrandLogoProps = {
   className?: string;
   imgClassName?: string;
   collapsed?: boolean;
+  showName?: boolean;
 };
 
 export default function BrandLogo({
   className = '',
-  imgClassName = 'h-7 sm:h-8 w-auto max-w-[140px] sm:max-w-[168px] object-contain object-left',
+  imgClassName = '',
   collapsed = false,
+  showName = true,
 }: BrandLogoProps) {
-  const href = getRefexOneUrl();
-
   if (collapsed) {
     return (
-      <a href={href} className={`inline-flex shrink-0 cursor-pointer ${className}`} aria-label="Go to Refex One">
+      <Link
+        to="/"
+        className={`inline-flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-md bg-black ${className}`}
+        aria-label="SIPL home"
+      >
         <img
           src={BRAND_LOGO_URL}
-          alt="refex one"
-          className="h-7 w-7 object-cover object-left rounded-sm"
+          alt="SIPL"
+          className={`h-9 w-9 object-contain ${imgClassName}`}
         />
-      </a>
+      </Link>
     );
   }
 
   return (
-    <a
-      href={href}
-      className={`flex items-center min-w-0 cursor-pointer ${className}`}
-      aria-label="Go to Refex One"
+    <Link
+      to="/"
+      className={`inline-flex items-center gap-2 min-w-0 ${className}`}
+      aria-label="SIPL home"
     >
-      <img src={BRAND_LOGO_URL} alt="refex one" className={imgClassName} />
-    </a>
+      <img
+        src={BRAND_LOGO_URL}
+        alt="SIPL"
+        className={`h-10 w-auto max-w-[132px] object-contain object-left ${imgClassName}`}
+      />
+      {showName ? (
+        <span className="truncate text-base font-extrabold tracking-tight text-slate-900">
+          SIPL
+        </span>
+      ) : null}
+    </Link>
   );
 }

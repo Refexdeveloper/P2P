@@ -45,7 +45,7 @@ const SAMPLE_ROWS = [
     gstPercentage: '18',
     specialInstructions: 'Historical import',
     poType: 'short_po',
-    entity: 'Refex Industries',
+    entity: 'SIPL',
     itemName: 'Laptop Dell Latitude 5540',
     description: 'Business laptop with 16GB RAM',
     quantity: '2',

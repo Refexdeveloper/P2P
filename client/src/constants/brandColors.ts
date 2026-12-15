@@ -1,4 +1,4 @@
-/** Refex brand palette — primary / secondary / accent */
+/** SIPL brand palette — primary / secondary / accent */
 export const BRAND = {
   /** Blue — primary UI / CTAs */
   primary: '#2978B1',

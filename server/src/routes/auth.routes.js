@@ -17,8 +17,17 @@ import {
   resolveSamlRelayState,
 } from '../services/refexOneSamlService.js';
 import { createUserActivityLog } from '../services/userActivityLogService.js';
+import { rebrandEmail } from '../utils/siplBrand.js';
 
 const router = Router();
+
+function sanitizeAuthMessage(message) {
+  return String(message || '')
+    .replace(/SIPL\s*One/gi, '')
+    .replace(/RefexOne/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
 
 function signUserToken(authUser) {
   const secret = process.env.JWT_SECRET;
@@ -146,13 +155,21 @@ router.post('/login', async (req, res) => {
     }
 
     const normalizedEmail = email.toLowerCase().trim();
+    const brandedEmail = rebrandEmail(normalizedEmail);
+    const legacyEmail = brandedEmail
+      .replace(/@sipl\.local$/i, '@refex.co.in')
+      .replace(/@siplfleet\.local$/i, '@refexfleet.com')
+      .replace(/@siplgroup\.local$/i, '@refexgroup.com')
+      .replace(/@siplls\.local$/i, '@refexls.com');
 
     const [rows] = await pool.query(
       `SELECT u.*, d.name AS department_name
        FROM users u
        LEFT JOIN departments d ON d.id = u.department_id
-       WHERE u.email = ? AND u.is_active = 1`,
-      [normalizedEmail]
+       WHERE u.email IN (?, ?, ?) AND u.is_active = 1
+       ORDER BY CASE WHEN u.email = ? THEN 0 WHEN u.email = ? THEN 1 ELSE 2 END
+       LIMIT 1`,
+      [normalizedEmail, brandedEmail, legacyEmail, normalizedEmail, brandedEmail]
     );
 
     if (rows.length) {
@@ -162,27 +179,7 @@ router.post('/login', async (req, res) => {
         return issueAuthResponse(res, user, req, 'password');
       }
 
-      if (shouldTryRefexOneLogin(user, normalizedEmail)) {
-        try {
-          const localUser = await loginViaRefexOne(normalizedEmail, password);
-          if (localUser) {
-            return issueAuthResponse(res, localUser, req, 'refexone_password');
-          }
-        } catch {
-          // fall through to invalid credentials
-        }
-      }
-
       return res.status(401).json({ message: 'Invalid email or password' });
-    }
-
-    try {
-      const localUser = await loginViaRefexOne(normalizedEmail, password);
-      if (localUser) {
-        return issueAuthResponse(res, localUser, req, 'refexone_password');
-      }
-    } catch {
-      // fall through
     }
 
     return res.status(401).json({ message: 'Invalid email or password' });
@@ -212,19 +209,19 @@ router.post('/refexone', async (req, res) => {
         : null);
 
     if (!accessToken) {
-      return res.status(400).json({ message: 'RefexOne access token is required' });
+      return res.status(400).json({ message: 'Access token is required' });
     }
 
     const refexProfile = await authenticateWithRefexOneToken(accessToken);
     const localUser = await resolveLocalUserFromRefexOne(refexProfile);
     if (!localUser) {
-      return res.status(401).json({ message: 'Unable to map RefexOne user to P2P' });
+      return res.status(401).json({ message: 'Unable to map user to P2P' });
     }
 
     return issueAuthResponse(res, localUser, req, 'refexone_token');
   } catch (err) {
     console.error('RefexOne SSO error:', err);
-    res.status(401).json({ message: err.message || 'RefexOne sign-in failed' });
+    res.status(401).json({ message: sanitizeAuthMessage(err.message) || 'Sign-in failed' });
   }
 });
 
@@ -238,19 +235,19 @@ router.post('/refexone/login', async (req, res) => {
     const password = String(req.body?.password || '');
 
     if (!email || !password) {
-      return res.status(400).json({ message: 'RefexOne email and password are required' });
+      return res.status(400).json({ message: 'Email and password are required' });
     }
 
     const localUser = await loginViaRefexOne(email, password);
     if (!localUser) {
-      return res.status(401).json({ message: 'Invalid RefexOne email or password' });
+      return res.status(401).json({ message: 'Invalid email or password' });
     }
 
     return issueAuthResponse(res, localUser, req, 'refexone_password');
   } catch (err) {
     console.error('RefexOne password SSO error:', err);
     res.status(401).json({
-      message: err.message || 'Invalid RefexOne email or password',
+      message: sanitizeAuthMessage(err.message) || 'Invalid email or password',
     });
   }
 });
@@ -281,17 +278,32 @@ router.get('/refexone/config', (_req, res) => {
  * Start RefexOne SAML SSO:
  * 302 → https://refexone.com/api/saml/{APP_ID}/sso?RelayState={return_url}
  */
-router.get('/refexone/sso', (req, res) => {
-  const saml = getRefexOneSamlConfig();
-  const returnUrl = resolveSamlRelayState(
-    req.query.returnUrl || req.query.RelayState || req.query.redirect,
-    saml.appUrl
-  );
-  const ssoUrl = getRefexOneSamlSsoUrl(returnUrl);
-  if (!ssoUrl) {
-    return res.redirect(302, saml.refexoneUrl);
+function companyLoginLocation(requested) {
+  let path = '';
+  const raw = String(requested || '').trim();
+  try {
+    if (raw.startsWith('/')) path = raw;
+    else if (raw) {
+      const parsed = new URL(raw);
+      path = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    }
+  } catch {
+    path = '';
   }
-  return res.redirect(302, ssoUrl);
+  if (
+    !path ||
+    path === '/' ||
+    path.startsWith('/login') ||
+    path.startsWith('/admin/login') ||
+    path.startsWith('/auth/refexone')
+  ) {
+    return '/login';
+  }
+  return `/login?redirect=${encodeURIComponent(path)}`;
+}
+
+router.get('/refexone/sso', (req, res) => {
+  return res.redirect(302, companyLoginLocation(req.query.returnUrl || req.query.RelayState || req.query.redirect));
 });
 
 /**
@@ -311,7 +323,7 @@ router.post('/refexone/saml/acs', async (req, res) => {
     );
     if (!samlResponse) {
       return res.status(400).type('html').send(
-        '<h1>SAMLResponse missing</h1><p>RefexOne did not post a SAML assertion to the ACS URL.</p>'
+        '<h1>SAMLResponse missing</h1><p>The identity provider did not post a SAML assertion to the ACS URL.</p>'
       );
     }
 
@@ -319,7 +331,7 @@ router.post('/refexone/saml/acs', async (req, res) => {
     console.log('[SAML ACS] Parsed profile', profile.email, profile.name);
     const localUser = await resolveLocalUserFromRefexOne(profile);
     if (!localUser) {
-      return res.status(401).type('html').send('<h1>Unable to map RefexOne SAML user to P2P</h1>');
+      return res.status(401).type('html').send('<h1>Unable to map SAML user to P2P</h1>');
     }
 
     return completeSamlLoginAndRedirect(res, localUser, relayState, req);
@@ -341,13 +353,13 @@ router.get('/refexone/saml/acs', (_req, res) => {
 <html><head><title>P2P SAML ACS</title></head>
 <body style="font-family:system-ui;max-width:640px;margin:40px auto;padding:0 16px">
   <h1>P2P SAML ACS is ready</h1>
-  <p>RefexOne must <strong>POST</strong> a SAMLResponse here when you click the app. A normal browser open (GET) will not log you in.</p>
+  <p>The identity provider must <strong>POST</strong> a SAMLResponse here when you click the app. A normal browser open (GET) will not log you in.</p>
   <ul>
     <li><strong>Entity ID:</strong> <code>${saml.entityId}</code></li>
     <li><strong>ACS URL:</strong> <code>${saml.acsUrl}</code></li>
     <li><strong>SAML SSO:</strong> <code>${saml.ssoUrl || 'Set REFEXONE_SAML_APP_ID'}</code></li>
   </ul>
-  <p>If clicking the app only opens HOME without SSO, keep these ACS/HOME values and ask RefexOne admin to enable IdP-initiated SAML for this app.</p>
+  <p>If clicking the app only opens HOME without SSO, keep these ACS/HOME values and ask the SSO admin to enable IdP-initiated SAML for this app.</p>
 </body></html>`);
 });
 

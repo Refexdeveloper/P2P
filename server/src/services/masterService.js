@@ -734,7 +734,7 @@ export async function exportEntitiesCsv() {
 export function getEntityImportTemplateCsv() {
   return rowsToCsv(ENTITY_HEADERS, [
     {
-      name: 'Refex Green Mobility',
+      name: 'SIPL',
       code: 'RGML',
       costCenter: 'CC-1001',
       description: 'Sample entity for PR/PO numbering',
@@ -905,36 +905,36 @@ export async function listPoSiteLookups({ type, search } = {}) {
 }
 
 const DEFAULT_SITE_CONTACTS = [
-  { label: 'Sathish Karunanithi', email: 'sathishbabu.k@refex.co.in', phone: '8553656560' },
-  { label: 'Nirmalantony S', email: 'nirmalantony.s@refex.co.in', phone: '7397783563' },
-  { label: 'Nambu Santhiya N', email: 'nambu.santhiya@refex.co.in', phone: '8754595292' },
-  { label: 'Naveen N', email: 'naveen.n@refexfleet.com', phone: '9771127799' },
-  { label: 'Mohd Sameeuddin', email: 'mohd.sameeuddin@refex.co.in', phone: '7993689327' },
-  { label: 'Mohd Arif Shaikh', email: 'mohd.arifshaikh@refex.co.in', phone: '9920400371' },
-  { label: 'Mokthiyar', email: 'mokthiyar.n@refex.co.in', phone: '9844444520' },
-  { label: 'Arjun Singh', email: 'emco5mw@refex.co.in', phone: '8426895998' },
-  { label: 'Pushpendra Kumar', email: 'diwana3.25mw@refex.co.in', phone: '9414943645' },
-  { label: 'Narendra Kumar', email: 'narendra.k@refex.co.in', phone: '9792435433' },
-  { label: 'Abhilash Ghatage', email: 'abhilash.ag@refex.co.in', phone: '9834684067' },
-  { label: 'Dhanunjay Patlolla', email: 'dhanunjay.p@refex.co.in', phone: '9043984072' },
-  { label: 'Suresh Kumar', email: 'sureshkumar.m@refex.co.in', phone: '9782530640' },
-  { label: 'Nikhil Kumar', email: 'jaipur.cluster.om@refex.co.in', phone: '9837570662' },
-  { label: 'Jagan Tamilarasu', email: 'jagan.tamilarasu@refex.co.in', phone: '7418635321' },
-  { label: 'Jaganraj.R', email: 'jaganraj.r@refex.co.in', phone: '8220817153' },
-  { label: 'Venkatesha', email: 'venkatesha.ncv@refex.co.in', phone: '6381881348' },
+  { label: 'Sathish Karunanithi', email: 'sathishbabu.k@sipl.local', phone: '8553656560' },
+  { label: 'Nirmalantony S', email: 'nirmalantony.s@sipl.local', phone: '7397783563' },
+  { label: 'Nambu Santhiya N', email: 'nambu.santhiya@sipl.local', phone: '8754595292' },
+  { label: 'Naveen N', email: 'naveen.n@siplfleet.local', phone: '9771127799' },
+  { label: 'Mohd Sameeuddin', email: 'mohd.sameeuddin@sipl.local', phone: '7993689327' },
+  { label: 'Mohd Arif Shaikh', email: 'mohd.arifshaikh@sipl.local', phone: '9920400371' },
+  { label: 'Mokthiyar', email: 'mokthiyar.n@sipl.local', phone: '9844444520' },
+  { label: 'Arjun Singh', email: 'emco5mw@sipl.local', phone: '8426895998' },
+  { label: 'Pushpendra Kumar', email: 'diwana3.25mw@sipl.local', phone: '9414943645' },
+  { label: 'Narendra Kumar', email: 'narendra.k@sipl.local', phone: '9792435433' },
+  { label: 'Abhilash Ghatage', email: 'abhilash.ag@sipl.local', phone: '9834684067' },
+  { label: 'Dhanunjay Patlolla', email: 'dhanunjay.p@sipl.local', phone: '9043984072' },
+  { label: 'Suresh Kumar', email: 'sureshkumar.m@sipl.local', phone: '9782530640' },
+  { label: 'Nikhil Kumar', email: 'jaipur.cluster.om@sipl.local', phone: '9837570662' },
+  { label: 'Jagan Tamilarasu', email: 'jagan.tamilarasu@sipl.local', phone: '7418635321' },
+  { label: 'Jaganraj.R', email: 'jaganraj.r@sipl.local', phone: '8220817153' },
+  { label: 'Venkatesha', email: 'venkatesha.ncv@sipl.local', phone: '6381881348' },
   { label: 'Praveen', email: 'praveen@vyzagbioenergy.com', phone: '9739841093' },
-  { label: 'Rajesh Das', email: 'rajeshdas@refex.co.in', phone: '7014049317' },
-  { label: 'Nitesh Pawar', email: 'nitesh.p@refex.co.in', phone: '7489746407' },
+  { label: 'Rajesh Das', email: 'rajeshdas@sipl.local', phone: '7014049317' },
+  { label: 'Nitesh Pawar', email: 'nitesh.p@sipl.local', phone: '7489746407' },
 ];
 
 const DEFAULT_PROJECT_MANAGERS = [
-  { label: 'Palani', email: 'palani.c@refex.co.in', phone: '9766865267' },
-  { label: 'Ramesh', email: 'ramesh.c@refex.co.in', phone: '7550048222' },
-  { label: 'Sarath Kumar', email: 'sharathkumar.b@refex.co.in', phone: '8754444250' },
-  { label: 'Babu Rathinam', email: 'babu.r@refex.co.in', phone: '9600811102' },
-  { label: 'Jones Basil T', email: 'jones.t@refex.co.in', phone: '8220920195' },
-  { label: 'Sangeetha', email: 'sangeetha.r@refex.co.in', phone: '7305394575' },
-  { label: 'Chinna Ashok Kumar', email: 'chinna.ashok@refex.co.in', phone: '8122504180' },
+  { label: 'Palani', email: 'palani.c@sipl.local', phone: '9766865267' },
+  { label: 'Ramesh', email: 'ramesh.c@sipl.local', phone: '7550048222' },
+  { label: 'Sarath Kumar', email: 'sharathkumar.b@sipl.local', phone: '8754444250' },
+  { label: 'Babu Rathinam', email: 'babu.r@sipl.local', phone: '9600811102' },
+  { label: 'Jones Basil T', email: 'jones.t@sipl.local', phone: '8220920195' },
+  { label: 'Sangeetha', email: 'sangeetha.r@sipl.local', phone: '7305394575' },
+  { label: 'Chinna Ashok Kumar', email: 'chinna.ashok@sipl.local', phone: '8122504180' },
 ];
 
 async function seedLookupRows(lookupType, rows) {

@@ -1072,7 +1072,7 @@ export function buildPrApprovalPendingEmail({
         </tr>
         <tr>
           <td style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:16px 32px;font-size:12px;color:#64748b;">
-            Automated notification from P2P Procurement System. Sign in may be required.
+            Automated notification from SIPL. Sign in may be required.
           </td>
         </tr>
       </table>

@@ -196,7 +196,7 @@ export default function SCMPurchaseRequestsPage() {
       label: 'Invoice Pending',
       value: invoicePendingCount,
       sub: 'Invoices waiting to be submitted',
-      icon: 'ri-file-invoice-line',
+      icon: 'ri-bill-line',
       to: '/scm/vendor-invoice?pending=1',
       variant: 'payments' as KpiVariant,
     },
@@ -350,8 +350,8 @@ export default function SCMPurchaseRequestsPage() {
                 No RFQ approval tasks
               </div>
             ) : (
-              <div className="overflow-x-auto px-4 pb-4 pt-1">
-                <table className="rfx-table w-full min-w-[920px] table-fixed border-separate border-spacing-x-0 border-spacing-y-2.5">
+              <div className="max-h-[min(520px,58vh)] overflow-x-hidden overflow-y-auto overscroll-contain px-4 pb-4 pt-1">
+                <table className="rfx-table w-full table-fixed border-separate border-spacing-x-0 border-spacing-y-2.5">
                   <colgroup>
                     <col className="w-[19%]" />
                     <col className="w-[24%]" />
@@ -365,7 +365,7 @@ export default function SCMPurchaseRequestsPage() {
                       {['PR Number', 'Title', 'Vendor', 'Requester', 'Amount', 'Actions'].map((h) => (
                         <th
                           key={h}
-                          className={`tfx-th px-3 py-3 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500 first:pl-5 last:pr-5 ${
+                          className={`tfx-th sticky top-0 z-[1] px-3 py-3 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500 first:pl-5 last:pr-5 ${
                             h === 'Amount' || h === 'Actions' ? 'text-right' : 'text-left'
                           }`}
                         >

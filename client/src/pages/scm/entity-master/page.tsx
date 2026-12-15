@@ -432,7 +432,7 @@ export default function EntityMasterPage() {
                 <input
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
-                  placeholder="e.g. Refex Green Mobility Limited"
+                  placeholder="e.g. SIPL"
                   className="w-full px-3 py-2.5 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E88E5]"
                 />
               </div>

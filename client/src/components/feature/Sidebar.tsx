@@ -10,6 +10,7 @@ type NavBadgeCounts = {
   rfqEntry: number;
   rfqApproval: number;
   invoiceVerification: number;
+  paymentAuthorization: number;
   payment: number;
 };
 
@@ -28,8 +29,11 @@ function badgeForPath(path: string, counts: NavBadgeCounts, role?: string | null
   if (path === '/accounts/invoice-verification') {
     return counts.invoiceVerification > 0 ? counts.invoiceVerification : null;
   }
-  if (path === '/accounts/payment' || path === '/accounts/scm-payment-approval') {
+  if (path === '/accounts/payment') {
     return counts.payment > 0 ? counts.payment : null;
+  }
+  if (path === '/accounts/scm-payment-approval') {
+    return counts.paymentAuthorization > 0 ? counts.paymentAuthorization : null;
   }
   return null;
 }
@@ -68,6 +72,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }: SidebarPr
     rfqEntry: 0,
     rfqApproval: 0,
     invoiceVerification: 0,
+    paymentAuthorization: 0,
     payment: 0,
   });
 
@@ -159,6 +164,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }: SidebarPr
                 : 0,
           rfqApproval: approvalCount,
           invoiceVerification,
+          paymentAuthorization: invoices.filter((i) => i.statusRaw === 'pending_manager_approval').length,
           payment,
         });
       } catch {
@@ -168,6 +174,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }: SidebarPr
             rfqEntry: 0,
             rfqApproval: 0,
             invoiceVerification: 0,
+            paymentAuthorization: 0,
             payment: 0,
           });
         }

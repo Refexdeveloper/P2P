@@ -117,7 +117,7 @@ export function buildSlaBreachDailyEmail({
         <tr>
           <td style="padding:16px 32px 28px;border-top:1px solid #e2e8f0;font-size:13px;color:#64748b;">
             Thanks,<br/>
-            <strong style="color:#0f172a;">P2P Procurement</strong>
+            <strong style="color:#0f172a;">SIPL</strong>
           </td>
         </tr>
       </table>
@@ -147,7 +147,7 @@ export function buildSlaBreachDailyEmail({
     `Open: ${actionUrl}`,
     '',
     'Thanks,',
-    'P2P Procurement',
+    'SIPL',
   ]
     .filter((line) => line != null)
     .join('\n');

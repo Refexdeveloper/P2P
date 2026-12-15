@@ -1,189 +1,249 @@
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import type { VendorRFQItem } from '../../../../mocks/vendor-quotation-portal-data';
+import '../../../../styles/dashboard-fx.css';
+import '../../../../styles/po-workspace.css';
 
 interface Props {
   rfq: VendorRFQItem;
   colSpan?: number;
+  /** Card layout (phones) — no table row wrapper */
+  embedded?: boolean;
   onQuote?: () => void;
 }
 
 const formatCurrency = (amount: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(amount);
 
-export default function VendorRfqExpandedRow({ rfq, colSpan = 11, onQuote }: Props) {
+function fieldTone(label: string): string {
+  const l = label.toLowerCase();
+  if (l.includes('priority') || l.includes('due')) return 'red';
+  if (l.includes('buyer') || l.includes('department')) return 'orange';
+  if (l.includes('quoted') || l.includes('value') || l.includes('round')) return 'green';
+  if (l.includes('company') || l.includes('rfq')) return 'violet';
+  return 'teal';
+}
+
+function fieldIcon(label: string): string {
+  const l = label.toLowerCase();
+  if (l.includes('rfq') || l.includes('pr number')) return 'ri-hashtag';
+  if (l.includes('buyer')) return 'ri-user-3-line';
+  if (l.includes('department')) return 'ri-team-line';
+  if (l.includes('company')) return 'ri-building-2-line';
+  if (l.includes('date') || l.includes('due') || l.includes('issued') || l.includes('delivery')) return 'ri-calendar-event-line';
+  if (l.includes('priority')) return 'ri-flag-2-line';
+  if (l.includes('round')) return 'ri-loop-left-line';
+  if (l.includes('value') || l.includes('quoted')) return 'ri-money-rupee-circle-line';
+  return 'ri-information-line';
+}
+
+export default function VendorRfqExpandedRow({ rfq, colSpan = 11, embedded = false, onQuote }: Props) {
   const [tab, setTab] = useState<'details' | 'items' | 'history'>('details');
   const canSubmit = rfq.status === 'Pending Quote' || rfq.status === 'Re-quote Requested';
 
   const tabs = [
     { key: 'details' as const, label: 'PR Details', icon: 'ri-information-line' },
-    { key: 'items' as const, label: `Line Items (${rfq.lineItems.length})`, icon: 'ri-list-check-2' },
-    {
-      key: 'history' as const,
-      label: `Quote History${rfq.quoteHistory.length ? ` (${rfq.quoteHistory.length})` : ''}`,
-      icon: 'ri-history-line',
-    },
+    { key: 'items' as const, label: 'Line Items', icon: 'ri-list-check-2', count: rfq.lineItems.length },
+    { key: 'history' as const, label: 'Quote History', icon: 'ri-history-line', count: rfq.quoteHistory.length },
   ];
 
-  return (
-    <tr>
-      <td colSpan={colSpan} className="p-0 bg-[#F5F7FA] border-b border-[#BBDEFB]">
-        <div className="m-4 bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 bg-gradient-to-r from-[#E3F2FD] to-white border-b border-gray-100">
+  const details: Array<[string, string]> = [
+    ['RFQ Number', rfq.rfqNumber],
+    ['PR Number', rfq.prNumber],
+    ['Buyer', rfq.buyerName],
+    ['Department', rfq.buyerDepartment],
+    ['Company', rfq.company],
+    ['Issued', rfq.issuedDate],
+    ['Quote Due', rfq.dueDate],
+    ['Delivery By', rfq.requiredDeliveryDate],
+    ['Priority', rfq.priority],
+    ['Round', `Q${rfq.currentRound}`],
+    ['Est. Value', formatCurrency(rfq.estimatedValue)],
+    ['Quoted', rfq.quotedValue ? formatCurrency(rfq.quotedValue) : '—'],
+  ];
+
+  const panel = (
+    <div className="xfx-card relative box-border w-full max-w-full overflow-hidden">
+      <div className="xfx-top relative">
+        <div className="xfx-art" aria-hidden="true" />
+        <div className="xfx-head relative z-[1] flex flex-wrap items-start justify-between gap-3 px-4 pb-3 pt-5 sm:px-6">
+          <div className="flex min-w-0 flex-1 items-start gap-3.5">
+            <span className="xfx-head-ic">
+              <i className="ri-file-list-3-line" aria-hidden />
+            </span>
             <div className="min-w-0">
-              <p className="text-sm font-bold text-gray-900 truncate">
-                {rfq.rfqNumber} · {rfq.prNumber} — {rfq.prTitle}
+              <span className="xfx-docno">{rfq.rfqNumber}</span>
+              <p className="xfx-title mt-2 font-bold text-slate-900" title={rfq.prTitle}>
+                {rfq.prTitle}
               </p>
-              <p className="text-xs text-gray-500">Full PR / RFQ details for quotation submission</p>
-            </div>
-            <div className="flex items-center gap-2">
-              {canSubmit && onQuote && (
-                <button
-                  type="button"
-                  onClick={onQuote}
-                  className="px-3 py-1.5 bg-[#1E88E5] text-white rounded-md text-xs font-semibold cursor-pointer"
-                >
-                  Submit Quote
-                </button>
-              )}
-              <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-[#E3F2FD] text-[#1565C0]">
-                {rfq.status}
-              </span>
+              <p className="text-xs text-slate-500">
+                {rfq.prNumber} · {rfq.buyerName}
+              </p>
+              <div className="xfx-stats">
+                {[
+                  { label: 'Est. Value', value: formatCurrency(rfq.estimatedValue), icon: 'ri-money-rupee-circle-line' },
+                  { label: 'Items', value: String(rfq.lineItems.length), icon: 'ri-list-check-2' },
+                  { label: 'Due', value: rfq.dueDate, icon: 'ri-calendar-event-line' },
+                  { label: 'Round', value: `Q${rfq.currentRound}`, icon: 'ri-loop-left-line' },
+                ].map((st, i) => (
+                  <div key={st.label} className="xfx-stat" style={{ '--i': i } as CSSProperties} title={st.value}>
+                    <span className="xfx-stat-ic">
+                      <i className={st.icon} aria-hidden />
+                    </span>
+                    <div className="min-w-0">
+                      <small>{st.label}</small>
+                      <b>{st.value}</b>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
-
-          <div className="flex border-b border-gray-100 px-3 overflow-x-auto">
+          <div className="flex max-w-full flex-wrap items-center gap-2">
+            {canSubmit && onQuote ? (
+              <button type="button" onClick={onQuote} className="xfx-hbtn">
+                <i className="ri-send-plane-line" aria-hidden />
+                Submit Quote
+              </button>
+            ) : null}
+            <span className="xfx-hbtn status">
+              <i className="xfx-live" aria-hidden />
+              {rfq.status}
+            </span>
+          </div>
+        </div>
+        <div className="relative z-[1] px-4 pb-4 sm:px-6">
+          <div className="xfx-tabs inline-flex max-w-full flex-wrap gap-1">
             {tabs.map((t) => (
               <button
                 key={t.key}
                 type="button"
                 onClick={() => setTab(t.key)}
-                className={`flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
-                  tab === t.key
-                    ? 'border-[#1E88E5] text-[#1E88E5]'
-                    : 'border-transparent text-gray-500 hover:text-gray-800'
-                }`}
+                className={`tfx-tab xfx-tab${tab === t.key ? ' is-active' : ''}`}
               >
                 <i className={t.icon}></i>
                 {t.label}
+                {t.count ? <span className="tfx-cnt">{t.count}</span> : null}
               </button>
             ))}
           </div>
+        </div>
+      </div>
 
-          <div className="p-5">
-            {tab === 'details' && (
-              <div className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {[
-                    ['RFQ Number', rfq.rfqNumber],
-                    ['PR Number', rfq.prNumber],
-                    ['Buyer', rfq.buyerName],
-                    ['Department', rfq.buyerDepartment],
-                    ['Company', rfq.company],
-                    ['Issued', rfq.issuedDate],
-                    ['Quote Due', rfq.dueDate],
-                    ['Delivery By', rfq.requiredDeliveryDate],
-                    ['Priority', rfq.priority],
-                    ['Round', `Q${rfq.currentRound}`],
-                    ['Est. Value', formatCurrency(rfq.estimatedValue)],
-                    ['Quoted', rfq.quotedValue ? formatCurrency(rfq.quotedValue) : '—'],
-                  ].map(([label, value]) => (
-                    <div key={label} className="bg-gray-50 rounded-lg p-3">
-                      <p className="text-xs text-gray-500 mb-0.5">{label}</p>
-                      <p className="text-sm font-medium text-gray-900 break-words">{value}</p>
-                    </div>
-                  ))}
+      <div className="xfx-body relative z-[1] max-w-full overflow-visible">
+        {tab === 'details' && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {details.map(([label, value], index) => (
+                <div key={label} className={`xfx-field tone-${fieldTone(label)}`} style={{ '--i': index } as CSSProperties}>
+                  <span className="xfx-field-ic">
+                    <i className={fieldIcon(label)} aria-hidden />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="xfx-label">{label}</p>
+                    <div className="xfx-value">{value || '—'}</div>
+                  </div>
                 </div>
-                {rfq.specialInstructions && (
-                  <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
-                    <p className="text-xs font-bold text-amber-700 uppercase mb-1">Special Instructions</p>
-                    <p className="text-sm text-amber-900">{rfq.specialInstructions}</p>
-                  </div>
-                )}
-                {rfq.terms && (
-                  <div>
-                    <p className="text-xs font-semibold text-gray-500 uppercase mb-1">Terms</p>
-                    <p className="text-sm text-gray-700 bg-gray-50 rounded-lg p-3">{rfq.terms}</p>
-                  </div>
-                )}
+              ))}
+            </div>
+            {rfq.specialInstructions ? (
+              <div className="xfx-hl tone-notes min-h-[100px]">
+                <span className="xfx-hl-ic">
+                  <i className="ri-sticky-note-line" aria-hidden />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="xfx-label">Special Instructions</p>
+                  <p className="xfx-content mt-1.5 break-words whitespace-pre-wrap">{rfq.specialInstructions}</p>
+                </div>
               </div>
-            )}
+            ) : null}
+            {rfq.terms ? (
+              <div className="xfx-hl tone-address min-h-[100px]">
+                <span className="xfx-hl-ic">
+                  <i className="ri-file-list-3-line" aria-hidden />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="xfx-label">Terms</p>
+                  <p className="xfx-content mt-1.5 break-words whitespace-pre-wrap">{rfq.terms}</p>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        )}
 
-            {tab === 'items' && (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[720px] text-sm">
-                  <thead className="bg-gray-50 border-b">
-                    <tr>
-                      <th className="px-3 py-2.5 text-left text-xs font-semibold text-gray-600 uppercase">#</th>
-                      <th className="px-3 py-2.5 text-left text-xs font-semibold text-gray-600 uppercase">Description</th>
-                      <th className="px-3 py-2.5 text-left text-xs font-semibold text-gray-600 uppercase">Specifications</th>
-                      <th className="px-3 py-2.5 text-center text-xs font-semibold text-gray-600 uppercase">Qty</th>
-                      <th className="px-3 py-2.5 text-right text-xs font-semibold text-gray-600 uppercase">Est. Unit</th>
-                      <th className="px-3 py-2.5 text-right text-xs font-semibold text-gray-600 uppercase">Est. Total</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {rfq.lineItems.map((item, idx) => (
-                      <tr key={item.id} className="hover:bg-gray-50">
-                        <td className="px-3 py-2.5 text-gray-500">{idx + 1}</td>
-                        <td className="px-3 py-2.5">
-                          <p className="font-medium text-gray-900">{item.description}</p>
-                          <p className="text-xs text-gray-400">{item.category}</p>
-                        </td>
-                        <td className="px-3 py-2.5 text-xs text-gray-600 max-w-xs">{item.specifications}</td>
-                        <td className="px-3 py-2.5 text-center tabular-nums">
-                          {item.quantity} <span className="text-gray-400 text-xs">{item.unit}</span>
-                        </td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(item.estimatedUnitPrice)}</td>
-                        <td className="px-3 py-2.5 text-right font-semibold tabular-nums">
-                          {formatCurrency(item.estimatedUnitPrice * item.quantity)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                  <tfoot>
-                    <tr className="bg-[#E3F2FD] border-t">
-                      <td colSpan={5} className="px-3 py-2.5 text-right text-xs font-semibold text-gray-600 uppercase">
-                        Estimated Total
-                      </td>
-                      <td className="px-3 py-2.5 text-right text-sm font-bold text-[#1565C0]">
-                        {formatCurrency(rfq.estimatedValue)}
-                      </td>
-                    </tr>
-                  </tfoot>
-                </table>
-              </div>
-            )}
+        {tab === 'items' && (
+          <div className="w-full min-w-0 overflow-x-auto">
+            <table className="xfx-items w-full min-w-[680px] text-sm">
+              <thead>
+                <tr>
+                  <th className="px-3 py-2.5 text-left">#</th>
+                  <th className="px-3 py-2.5 text-left">Description</th>
+                  <th className="px-3 py-2.5 text-left">Specifications</th>
+                  <th className="px-3 py-2.5 text-center">Qty</th>
+                  <th className="px-3 py-2.5 text-right">Est. Unit</th>
+                  <th className="px-3 py-2.5 text-right">Est. Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rfq.lineItems.map((item, idx) => (
+                  <tr key={item.id} style={{ '--i': idx } as CSSProperties}>
+                    <td className="px-3 py-2.5">{idx + 1}</td>
+                    <td className="px-3 py-2.5">
+                      <p className="font-medium text-slate-900">{item.description}</p>
+                      <p className="text-xs text-slate-400">{item.category}</p>
+                    </td>
+                    <td className="px-3 py-2.5 text-xs text-slate-600">{item.specifications}</td>
+                    <td className="px-3 py-2.5 text-center tabular-nums">
+                      {item.quantity} <span className="text-xs text-slate-400">{item.unit}</span>
+                    </td>
+                    <td className="px-3 py-2.5 text-right tabular-nums">{formatCurrency(item.estimatedUnitPrice)}</td>
+                    <td className="px-3 py-2.5 text-right font-semibold tabular-nums">
+                      {formatCurrency(item.estimatedUnitPrice * item.quantity)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
 
-            {tab === 'history' && (
-              <div className="space-y-3">
-                {rfq.quoteHistory.length === 0 ? (
-                  <p className="text-sm text-gray-500 italic py-4 text-center">No quote history yet.</p>
-                ) : (
-                  rfq.quoteHistory.map((h) => (
-                    <div key={h.round} className="bg-gray-50 border border-gray-100 rounded-lg p-4">
-                      <div className="flex items-center justify-between gap-3 mb-1">
-                        <p className="text-sm font-semibold text-gray-900">Round Q{h.round}</p>
-                        <span className="text-xs font-semibold text-[#1565C0] capitalize">{h.status.replace(/-/g, ' ')}</span>
-                      </div>
-                      <p className="text-xs text-gray-500 mb-2">{h.submittedDate}</p>
-                      <div className="flex flex-wrap gap-4 text-sm">
-                        <span>
-                          Amount: <strong>{formatCurrency(h.totalAmount)}</strong>
-                        </span>
-                        <span>Lead time: {h.leadTimeDays} days</span>
-                        <span>{h.paymentTerms}</span>
-                      </div>
-                      {h.rejectionReason && (
-                        <p className="text-sm text-red-700 mt-2 bg-red-50 border border-red-100 rounded p-2">
-                          {h.rejectionReason}
-                        </p>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
+        {tab === 'history' && (
+          <div className="space-y-3">
+            {rfq.quoteHistory.length === 0 ? (
+              <p className="py-6 text-center text-sm text-slate-500">No quote history yet.</p>
+            ) : (
+              rfq.quoteHistory.map((h) => (
+                <div key={h.round} className="xfx-field tone-teal">
+                  <span className="xfx-field-ic">
+                    <i className="ri-history-line" aria-hidden />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="xfx-label">Round Q{h.round}</p>
+                    <p className="xfx-value">
+                      {formatCurrency(h.totalAmount)} · {h.leadTimeDays} days · {h.paymentTerms}
+                    </p>
+                    <p className="mt-1 text-xs capitalize text-slate-500">
+                      {h.submittedDate} · {h.status.replace(/-/g, ' ')}
+                    </p>
+                    {h.rejectionReason ? (
+                      <p className="mt-2 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{h.rejectionReason}</p>
+                    ) : null}
+                  </div>
+                </div>
+              ))
             )}
           </div>
+        )}
+      </div>
+    </div>
+  );
+
+  if (embedded) return panel;
+
+  return (
+    <tr>
+      <td colSpan={colSpan} className="max-w-0 bg-transparent p-0 align-top">
+        <div className="box-border w-full max-w-full overflow-x-hidden px-2 py-2 sm:px-3">
+          {panel}
         </div>
       </td>
     </tr>

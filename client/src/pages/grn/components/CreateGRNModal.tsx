@@ -5,9 +5,12 @@ import { useAuth } from '../../../contexts/AuthContext';
 interface CreateGRNModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSubmit: (data: NewGRNData) => void;
+  /** Saves the GRN. Throws when the server refuses it. */
+  onSubmit: (data: NewGRNData) => Promise<void>;
   initialPoNumber?: string;
   initialPoId?: number;
+  /** Still to come per PO item, when earlier GRNs brought a part. */
+  openLines?: { poLineItemId: number; received: number; pending: number }[];
 }
 
 const GRN_LINE_ACCEPT = '.pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx';
@@ -26,14 +29,19 @@ export interface NewGRNLineItem {
   description: string;
   orderedQty: number;
   receivedQty: number;
+  /** Came with earlier GRNs. */
+  earlierQty?: number;
   unitPrice: number;
   condition: 'Good' | 'Damaged' | 'Pending Inspection';
+  /** Not accepted at the gate. */
+  rejectedQty: number;
+  batchNumber: string;
+  expiryDate: string;
   remarks: string;
   attachments: File[];
 }
 
 export interface NewGRNData {
-  grnNumber: string;
   poNumber: string;
   vendor: string;
   prId: string;
@@ -47,6 +55,9 @@ export interface NewGRNData {
   receivedDate: string;
   expectedDeliveryDate: string;
   lineItems: NewGRNLineItem[];
+  challanNumber: string;
+  vehicleNumber: string;
+  ewayBillNumber: string;
   remarks: string;
   subtotal: number;
   gstPercentage: number;
@@ -151,6 +162,7 @@ export default function CreateGRNModal({
   onSubmit,
   initialPoNumber,
   initialPoId,
+  openLines,
 }: CreateGRNModalProps) {
   const { user } = useAuth();
   const lockedFromPo = Boolean(initialPoId || initialPoNumber);
@@ -166,29 +178,39 @@ export default function CreateGRNModal({
   const [receivedDate, setReceivedDate] = useState(new Date().toISOString().split('T')[0]);
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [generalRemarks, setGeneralRemarks] = useState('');
+  const [transport, setTransport] = useState({ challanNumber: '', vehicleNumber: '', ewayBillNumber: '' });
   const [lineItems, setLineItems] = useState<NewGRNLineItem[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [approvedPOs, setApprovedPOs] = useState<ApprovedPo[]>([]);
   const [lockedPo, setLockedPo] = useState<ApprovedPo | null>(null);
   const [loadingPo, setLoadingPo] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   const applyPoSelection = useCallback((po: ApprovedPo) => {
     setSelectedPO(po.poNumber);
     setDeliveryAddress(po.deliveryAddress || '');
     setLineItems(
-      po.lineItems.map((item) => ({
+      po.lineItems.map((item) => {
+        const open = openLines?.find((li) => String(li.poLineItemId) === item.id);
+        return { ...item, quantity: open ? open.pending : item.quantity, earlier: open?.received || 0 };
+      }).filter((item) => item.quantity > 0).map((item) => ({
         id: item.id,
         description: item.description,
         orderedQty: item.quantity,
         receivedQty: item.quantity,
+        earlierQty: item.earlier,
         unitPrice: item.unitPrice,
         condition: 'Good' as const,
+        rejectedQty: 0,
+        batchNumber: '',
+        expiryDate: '',
         remarks: '',
         attachments: [],
       }))
     );
-  }, []);
+  }, [openLines]);
 
   const handleReset = useCallback(() => {
     setStep(0);
@@ -201,10 +223,12 @@ export default function CreateGRNModal({
     setReceivedDate(new Date().toISOString().split('T')[0]);
     setDeliveryAddress('');
     setGeneralRemarks('');
+    setTransport({ challanNumber: '', vehicleNumber: '', ewayBillNumber: '' });
     setLineItems([]);
     setErrors({});
     setLockedPo(null);
     setLoadError('');
+    setSaveError('');
     setLoadingPo(false);
   }, []);
 
@@ -348,13 +372,17 @@ export default function CreateGRNModal({
     if (contentStep === 1) {
       if (!receivedByUserId) newErrors.receivedBy = 'Received By is required.';
       if (!receivedDate) newErrors.receivedDate = 'Received Date is required.';
+      else if (receivedDate > new Date().toLocaleDateString('en-CA')) newErrors.receivedDate = 'Received date cannot be in the future.';
       if (!deliveryAddress.trim()) newErrors.deliveryAddress = 'Delivery Address is required.';
     }
     if (contentStep === 2) {
       lineItems.forEach((item, idx) => {
         if (item.receivedQty < 0) newErrors[`qty_${idx}`] = 'Cannot be negative.';
-        if (item.receivedQty > item.orderedQty) newErrors[`qty_${idx}`] = 'Cannot exceed ordered qty.';
+        if (item.receivedQty > item.orderedQty) newErrors[`qty_${idx}`] = `Only ${item.orderedQty} still to come.`;
+        if (item.rejectedQty < 0) newErrors[`rej_${idx}`] = 'Cannot be negative.';
+        if (item.rejectedQty > 0 && !item.remarks.trim()) newErrors[`rem_${idx}`] = 'Say why it was rejected.';
       });
+      if (!lineItems.some((item) => item.receivedQty > 0)) newErrors.items = 'Enter the quantity that arrived for at least one item.';
     }
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
@@ -365,12 +393,15 @@ export default function CreateGRNModal({
   };
 
   const handleClose = () => {
+    if (saving) return;
     handleReset();
     onClose();
   };
 
   const handleBack = () => {
+    if (saving) return;
     setErrors({});
+    setSaveError('');
     if (lockedFromPo && step === 0) {
       handleClose();
       return;
@@ -442,15 +473,9 @@ export default function CreateGRNModal({
   const computedTax = Math.round(computedSubtotal * (gstPct / 100));
   const computedGrandTotal = computedSubtotal + computedTax;
 
-  const generateGRNNumber = () => {
-    const num = Math.floor(Math.random() * 900) + 100;
-    return `GRN-${new Date().getFullYear()}-0${num}`;
-  };
-
-  const handleSubmit = () => {
-    if (!selectedPOData) return;
+  const handleSubmit = async () => {
+    if (!selectedPOData || saving) return;
     const newGRN: NewGRNData = {
-      grnNumber: generateGRNNumber(),
       poNumber: selectedPOData.poNumber,
       vendor: selectedPOData.vendor,
       prId: selectedPOData.prId,
@@ -464,15 +489,23 @@ export default function CreateGRNModal({
       receivedDate,
       expectedDeliveryDate: selectedPOData.expectedDeliveryDate,
       lineItems,
+      ...transport,
       remarks: generalRemarks,
       subtotal: computedSubtotal,
       gstPercentage: gstPct,
       taxAmount: computedTax,
       grandTotal: computedGrandTotal,
     };
-    onSubmit(newGRN);
-    handleReset();
-    onClose();
+    setSaving(true);
+    setSaveError('');
+    try {
+      await onSubmit(newGRN);
+      handleReset();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Could not save. Please try again.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const formatCurrency = (amount: number) =>
@@ -481,11 +514,11 @@ export default function CreateGRNModal({
     );
 
   const OriginalPoPanel = ({ po }: { po: ApprovedPo }) => (
-    <div className="bg-[#E3F2FD] border border-[#BBDEFB] rounded-xl p-4 mb-5">
+    <div className="bg-[#e6f6f8] border border-[#c5e6eb] rounded-xl p-4 mb-5">
       <div className="flex items-center justify-between gap-2 mb-3">
         <div className="flex items-center gap-2">
-          <i className="ri-file-list-3-line text-[#1E88E5] text-sm"></i>
-          <span className="text-xs font-bold text-[#1565C0] uppercase tracking-wide">
+          <i className="ri-file-list-3-line text-[#0f6b7a] text-sm"></i>
+          <span className="text-xs font-bold text-[#0b5361] uppercase tracking-wide">
             Original PO Data
           </span>
         </div>
@@ -498,7 +531,7 @@ export default function CreateGRNModal({
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm">
         <div>
           <p className="text-xs text-gray-500">PO Number</p>
-          <p className="font-bold text-[#1565C0]">{po.poNumber}</p>
+          <p className="font-bold text-[#0b5361]">{po.poNumber}</p>
         </div>
         <div>
           <p className="text-xs text-gray-500">PR</p>
@@ -542,7 +575,7 @@ export default function CreateGRNModal({
         </div>
       </div>
       {po.lineItems.length > 0 && (
-        <div className="mt-3 pt-3 border-t border-[#BBDEFB] overflow-x-auto">
+        <div className="mt-3 pt-3 border-t border-[#c5e6eb] overflow-x-auto">
           <table className="w-full text-xs">
             <thead>
               <tr className="text-left text-gray-500">
@@ -555,7 +588,7 @@ export default function CreateGRNModal({
             </thead>
             <tbody>
               {po.lineItems.map((li, idx) => (
-                <tr key={li.id} className="border-t border-[#E3F2FD]">
+                <tr key={li.id} className="border-t border-[#e6f6f8]">
                   <td className="py-1.5 pr-2 text-gray-500">{idx + 1}</td>
                   <td
                     className="py-1.5 pr-2 font-medium text-gray-800 max-w-[220px] truncate"
@@ -580,7 +613,7 @@ export default function CreateGRNModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden">
-        <div className="bg-gradient-to-r from-[#1E88E5] to-[#1565C0] px-6 py-5 flex-shrink-0">
+        <div className="bg-gradient-to-r from-[#138899] to-[#0b5361] px-6 py-5 flex-shrink-0">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 bg-white/20 rounded-xl flex items-center justify-center">
@@ -588,9 +621,9 @@ export default function CreateGRNModal({
               </div>
               <div>
                 <h2 className="text-white font-bold text-lg">
-                  {lockedFromPo ? 'Enter GRN' : 'Create New GRN'}
+                  {openLines ? 'Receive the Rest' : lockedFromPo ? 'Enter GRN' : 'Create New GRN'}
                 </h2>
-                <p className="text-sky-100 text-xs mt-0.5">
+                <p className="text-[#d8f3f6] text-xs mt-0.5">
                   {lockedFromPo && selectedPOData
                     ? `Using original PO ${selectedPOData.poNumber} — Step ${step + 1} of ${steps.length}`
                     : `Goods Receipt Note — Step ${step + 1} of ${steps.length}`}
@@ -612,9 +645,9 @@ export default function CreateGRNModal({
                   <div
                     className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold transition-all ${
                       idx < step
-                        ? 'bg-white text-[#1E88E5]'
+                        ? 'bg-white text-[#0f6b7a]'
                         : idx === step
-                          ? 'bg-white text-[#1E88E5] ring-2 ring-white/50'
+                          ? 'bg-white text-[#0f6b7a] ring-2 ring-white/50'
                           : 'bg-white/20 text-white/60'
                     }`}
                   >
@@ -674,7 +707,7 @@ export default function CreateGRNModal({
                   placeholder="Search by PO number, vendor, title..."
                   value={poSearch}
                   onChange={(e) => setPOSearch(e.target.value)}
-                  className="w-full pl-9 pr-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#1E88E5]/20 focus:border-[#1E88E5]"
+                  className="w-full pl-9 pr-4 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#0f6b7a]/20 focus:border-[#0f6b7a]"
                 />
               </div>
 
@@ -698,13 +731,13 @@ export default function CreateGRNModal({
                       onClick={() => handleSelectPO(po.poNumber)}
                       className={`border-2 rounded-xl p-4 cursor-pointer transition-all ${
                         selectedPO === po.poNumber
-                          ? 'border-[#1E88E5] bg-[#E3F2FD]'
-                          : 'border-gray-200 hover:border-[#90CAF9] hover:bg-gray-50'
+                          ? 'border-[#0f6b7a] bg-[#e6f6f8]'
+                          : 'border-gray-200 hover:border-[#a9dbe2] hover:bg-gray-50'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex-1 min-w-0">
-                          <span className="text-sm font-bold text-[#1E88E5]">{po.poNumber}</span>
+                          <span className="text-sm font-bold text-[#0f6b7a]">{po.poNumber}</span>
                           <p className="text-sm font-medium text-gray-900 mt-0.5 truncate">{po.prTitle}</p>
                           <p className="text-xs text-gray-500 mt-1">
                             {po.vendor} · {po.department} · {po.lineItems.length} items
@@ -739,7 +772,7 @@ export default function CreateGRNModal({
                       setReceivedByUserId(e.target.value ? Number(e.target.value) : '')
                     }
                     disabled={loadingUsers}
-                    className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#1E88E5]/20 focus:border-[#1E88E5] bg-white ${
+                    className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#0f6b7a]/20 focus:border-[#0f6b7a] bg-white ${
                       errors.receivedBy ? 'border-red-300' : 'border-gray-200'
                     }`}
                   >
@@ -761,7 +794,7 @@ export default function CreateGRNModal({
                     type="text"
                     value={inspectedBy}
                     onChange={(e) => setInspectedBy(e.target.value)}
-                    className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#1E88E5]/20 focus:border-[#1E88E5]"
+                    className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#0f6b7a]/20 focus:border-[#0f6b7a]"
                     placeholder="Optional"
                   />
                 </div>
@@ -773,7 +806,7 @@ export default function CreateGRNModal({
                     type="date"
                     value={receivedDate}
                     onChange={(e) => setReceivedDate(e.target.value)}
-                    className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#1E88E5]/20 focus:border-[#1E88E5] ${
+                    className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#0f6b7a]/20 focus:border-[#0f6b7a] ${
                       errors.receivedDate ? 'border-red-300' : 'border-gray-200'
                     }`}
                   />
@@ -787,7 +820,7 @@ export default function CreateGRNModal({
                     value={deliveryAddress}
                     onChange={(e) => setDeliveryAddress(e.target.value)}
                     rows={2}
-                    className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#1E88E5]/20 focus:border-[#1E88E5] ${
+                    className={`w-full px-3 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#0f6b7a]/20 focus:border-[#0f6b7a] ${
                       errors.deliveryAddress ? 'border-red-300' : 'border-gray-200'
                     }`}
                   />
@@ -795,13 +828,19 @@ export default function CreateGRNModal({
                     <p className="text-xs text-red-500 mt-1">{errors.deliveryAddress}</p>
                   )}
                 </div>
+                {([['challanNumber', 'Delivery challan no.'], ['vehicleNumber', 'Vehicle no.'], ['ewayBillNumber', 'E-way bill no.']] as const).map(([key, label]) => (
+                  <div key={key}>
+                    <label htmlFor={`grn-${key}`} className="block text-xs font-semibold text-gray-600 mb-1.5">{label}</label>
+                    <input id={`grn-${key}`} type="text" maxLength={40} value={transport[key]} onChange={(e) => setTransport((t) => ({ ...t, [key]: e.target.value }))} placeholder="Optional" className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#0f6b7a]/20 focus:border-[#0f6b7a]" />
+                  </div>
+                ))}
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-gray-600 mb-1.5">Remarks</label>
                   <textarea
                     value={generalRemarks}
                     onChange={(e) => setGeneralRemarks(e.target.value)}
                     rows={2}
-                    className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#1E88E5]/20 focus:border-[#1E88E5]"
+                    className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#0f6b7a]/20 focus:border-[#0f6b7a]"
                     placeholder="Optional remarks"
                   />
                 </div>
@@ -813,7 +852,7 @@ export default function CreateGRNModal({
             <div>
               <h3 className="text-base font-bold text-gray-900 mb-1">Line Items Receipt</h3>
               <p className="text-sm text-gray-500 mb-5">
-                Quantities are prefilled from the original PO. Attach photos or delivery documents on each line if needed.
+                {openLines ? 'Only the goods still to come are listed.' : 'Change the quantity if only a part arrived. The rest can come on another GRN.'} Attach photos or delivery documents if needed.
               </p>
               {selectedPOData && <OriginalPoPanel po={selectedPOData} />}
 
@@ -824,7 +863,7 @@ export default function CreateGRNModal({
                       <div>
                         <p className="text-sm font-semibold text-gray-900">{item.description}</p>
                         <p className="text-xs text-gray-500 mt-0.5">
-                          Ordered: {item.orderedQty} · Unit: {formatCurrency(item.unitPrice)}
+                          {item.earlierQty ? `Received before: ${item.earlierQty} · Still to come: ${item.orderedQty}` : `Ordered: ${item.orderedQty}`} · Unit: {formatCurrency(item.unitPrice)}
                         </p>
                       </div>
                       <p className="text-sm font-bold text-gray-900">
@@ -833,7 +872,7 @@ export default function CreateGRNModal({
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
-                        <label className="block text-xs font-semibold text-gray-600 mb-1">Received Qty</label>
+                        <label className="block text-xs font-semibold text-gray-600 mb-1">Accepted Qty</label>
                         <input
                           type="number"
                           min={0}
@@ -869,14 +908,28 @@ export default function CreateGRNModal({
                         </select>
                       </div>
                       <div>
+                        <label htmlFor={`grn-rej-${idx}`} className="block text-xs font-semibold text-gray-600 mb-1">Rejected Qty</label>
+                        <input id={`grn-rej-${idx}`} type="number" min={0} value={item.rejectedQty || ''} placeholder="0" onChange={(e) => handleLineItemChange(idx, 'rejectedQty', Number(e.target.value))} className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm" />
+                        {errors[`rej_${idx}`] && <p className="text-xs text-red-500 mt-1">{errors[`rej_${idx}`]}</p>}
+                      </div>
+                      <div>
+                        <label htmlFor={`grn-batch-${idx}`} className="block text-xs font-semibold text-gray-600 mb-1">Batch / Serial No.</label>
+                        <input id={`grn-batch-${idx}`} type="text" maxLength={100} value={item.batchNumber} placeholder="Optional" onChange={(e) => handleLineItemChange(idx, 'batchNumber', e.target.value)} className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm" />
+                      </div>
+                      <div>
+                        <label htmlFor={`grn-exp-${idx}`} className="block text-xs font-semibold text-gray-600 mb-1">Expiry Date</label>
+                        <input id={`grn-exp-${idx}`} type="date" value={item.expiryDate} onChange={(e) => handleLineItemChange(idx, 'expiryDate', e.target.value)} className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm" />
+                      </div>
+                      <div>
                         <label className="block text-xs font-semibold text-gray-600 mb-1">Remarks</label>
                         <input
                           type="text"
                           value={item.remarks}
                           onChange={(e) => handleLineItemChange(idx, 'remarks', e.target.value)}
                           className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm"
-                          placeholder="Optional"
+                          placeholder={item.rejectedQty > 0 ? 'Why rejected' : 'Optional'}
                         />
+                        {errors[`rem_${idx}`] && <p className="text-xs text-red-500 mt-1">{errors[`rem_${idx}`]}</p>}
                       </div>
                     </div>
                     <div className="mt-3">
@@ -887,7 +940,7 @@ export default function CreateGRNModal({
                             (optional · max {MAX_GRN_LINE_FILES} · 10 MB each)
                           </span>
                         </label>
-                        <label className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-[#1565C0] bg-[#E3F2FD] border border-[#90CAF9] rounded-lg cursor-pointer hover:bg-[#BBDEFB]">
+                        <label className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-[#0b5361] bg-[#e6f6f8] border border-[#a9dbe2] rounded-lg cursor-pointer hover:bg-[#c5e6eb]">
                           <i className="ri-attachment-2"></i>
                           Add files
                           <input
@@ -985,7 +1038,7 @@ export default function CreateGRNModal({
                       <tr key={item.id} className="border-t">
                         <td className="px-3 py-2">{item.description}</td>
                         <td className="px-3 py-2">{item.orderedQty}</td>
-                        <td className="px-3 py-2 font-semibold">{item.receivedQty}</td>
+                        <td className="px-3 py-2 font-semibold">{item.receivedQty}{item.rejectedQty > 0 ? <span className="block text-xs font-normal text-red-600">{item.rejectedQty} rejected</span> : null}</td>
                         <td className="px-3 py-2">{item.condition}</td>
                         <td className="px-3 py-2 text-xs text-gray-600">
                           {item.attachments.length
@@ -1001,7 +1054,7 @@ export default function CreateGRNModal({
                 </table>
               </div>
 
-              <div className="bg-[#E3F2FD] border border-[#BBDEFB] rounded-xl p-4 space-y-2">
+              <div className="bg-[#e6f6f8] border border-[#c5e6eb] rounded-xl p-4 space-y-2">
                 <div className="flex justify-between text-sm">
                   <span className="text-gray-600">Subtotal</span>
                   <span className="font-semibold">{formatCurrency(computedSubtotal)}</span>
@@ -1010,9 +1063,9 @@ export default function CreateGRNModal({
                   <span className="text-gray-600">GST ({gstPct}%)</span>
                   <span className="font-semibold">{formatCurrency(computedTax)}</span>
                 </div>
-                <div className="flex justify-between text-base font-bold pt-2 border-t border-[#90CAF9]">
+                <div className="flex justify-between text-base font-bold pt-2 border-t border-[#a9dbe2]">
                   <span>Grand Total</span>
-                  <span className="text-[#1E88E5]">{formatCurrency(computedGrandTotal)}</span>
+                  <span className="text-[#0f6b7a]">{formatCurrency(computedGrandTotal)}</span>
                 </div>
               </div>
 
@@ -1026,6 +1079,11 @@ export default function CreateGRNModal({
           )}
         </div>
 
+        {(saveError || errors.items) && (
+          <p role="alert" className="mx-6 mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+            {saveError || errors.items}
+          </p>
+        )}
         <div className="flex-shrink-0 px-6 py-4 border-t border-gray-100 bg-gray-50 flex items-center justify-between">
           <button
             onClick={step === 0 && !lockedFromPo ? handleClose : handleBack}
@@ -1043,16 +1101,17 @@ export default function CreateGRNModal({
               <button
                 onClick={handleNext}
                 disabled={contentStep === 0 && !selectedPO}
-                className="px-5 py-2.5 text-sm font-semibold text-white bg-[#1E88E5] rounded-xl hover:bg-[#1565C0] transition-colors cursor-pointer whitespace-nowrap flex items-center gap-2 disabled:opacity-50"
+                className="px-5 py-2.5 text-sm font-semibold text-white bg-[#0f6b7a] rounded-xl hover:bg-[#0b5361] transition-colors cursor-pointer whitespace-nowrap flex items-center gap-2 disabled:opacity-50"
               >
                 Next <i className="ri-arrow-right-line"></i>
               </button>
             ) : !loadingPo && !loadError ? (
               <button
-                onClick={handleSubmit}
-                className="px-6 py-2.5 text-sm font-semibold text-white bg-emerald-600 rounded-xl hover:bg-emerald-700 transition-colors cursor-pointer whitespace-nowrap flex items-center gap-2"
+                onClick={() => void handleSubmit()}
+                disabled={saving}
+                className="px-6 py-2.5 text-sm font-semibold text-white bg-emerald-600 rounded-xl hover:bg-emerald-700 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap flex items-center gap-2"
               >
-                <i className="ri-check-double-line"></i> Submit GRN
+                <i className="ri-check-double-line"></i> {saving ? 'Saving…' : 'Submit GRN'}
               </button>
             ) : null}
           </div>

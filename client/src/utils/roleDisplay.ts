@@ -5,23 +5,29 @@ const ROLE_DISPLAY_NAMES: Record<string, string> = {
   CFO: 'Group CEO',
 };
 
-const MUGESH_EMAIL = 'mugesh.m@refex.co.in';
-const SUSMITHA_EMAIL = 'susmitha.s@refex.co.in';
-const SRIVATHS_EMAIL = 'srivaths.varadharajan@refex.co.in';
+const MUGESH_EMAIL = 'mugesh.m@sipl.local';
+const SUSMITHA_EMAIL = 'susmitha.s@sipl.local';
+const SRIVATHS_EMAIL = 'srivaths.varadharajan@sipl.local';
 const SRIVATHS_DESIGNATION = 'Group CTO';
-const DINESH_EMAIL = 'dinesh@refex.co.in';
-const MEET_EMAIL = 'meet.g@refex.co.in';
+const DINESH_EMAIL = 'dinesh@sipl.local';
+const MEET_EMAIL = 'meet.g@sipl.local';
 export const DINESH_DISPLAY_NAME = 'Dinesh Agarwal';
 export const DINESH_DESIGNATION = 'Group Chief Executive Officer';
 export const MEET_DESIGNATION = 'COO-RGML';
 
 function personEmail(userOrEmail?: { email?: string | null; name?: string | null } | string | null): string {
   if (!userOrEmail) return '';
-  return typeof userOrEmail === 'string'
-    ? userOrEmail.trim().toLowerCase()
-    : String(userOrEmail.email || '')
-        .trim()
-        .toLowerCase();
+  const raw =
+    typeof userOrEmail === 'string'
+      ? userOrEmail.trim().toLowerCase()
+      : String(userOrEmail.email || '')
+          .trim()
+          .toLowerCase();
+  return raw
+    .replace(/@refex\.co\.in/gi, '@sipl.local')
+    .replace(/@refexfleet\.com/gi, '@siplfleet.local')
+    .replace(/@refexgroup\.com/gi, '@siplgroup.local')
+    .replace(/@refexls\.com/gi, '@siplls.local');
 }
 
 function personName(userOrEmail?: { email?: string | null; name?: string | null } | string | null): string {

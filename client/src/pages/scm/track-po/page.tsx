@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import DashboardLayout from '../../../components/feature/DashboardLayout';
 import PoSampleCsvTable from '../../../components/feature/PoSampleCsvTable';
@@ -884,47 +884,38 @@ export default function TrackPoPage() {
               {loading ? (
                 <p className="p-8 text-sm text-slate-500">Loading purchase orders...</p>
               ) : (
-                <table className="trk-table w-full min-w-[1100px] table-fixed border-separate border-spacing-x-0 border-spacing-y-3 text-sm">
+                <table className="rfx-table w-full min-w-[1360px] border-separate border-spacing-x-0 border-spacing-y-2.5 text-sm">
                   <colgroup>
-                    <col className="w-[15%]" />
-                    <col className="w-[9%]" />
-                    <col className="w-[10%]" />
-                    <col className="w-[15%]" />
-                    <col className="w-[8%]" />
-                    <col className="w-[8%]" />
-                    <col className="w-[8%]" />
-                    <col className="w-[11%]" />
-                    <col className="w-[16%]" />
+                    <col style={{ width: '260px' }} />
+                    <col style={{ width: '100px' }} />
+                    <col style={{ width: '120px' }} />
+                    <col />
+                    <col style={{ width: '120px' }} />
+                    <col style={{ width: '120px' }} />
+                    <col style={{ width: '110px' }} />
+                    <col style={{ width: '150px' }} />
+                    <col style={{ width: '250px' }} />
                   </colgroup>
                   <thead>
                     <tr>
-                      <th className="whitespace-nowrap bg-[#f7fafb] py-1 pl-4 pr-3 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400 ">
-                        PR / PO Number
-                      </th>
-                      <th className="whitespace-nowrap bg-[#f7fafb] px-3 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                        PO Date
-                      </th>
-                      <th className="whitespace-nowrap bg-[#f7fafb] px-3 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                        Type
-                      </th>
-                      <th className="bg-[#f7fafb] px-3 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                        Title / Vendor
-                      </th>
-                      <th className="whitespace-nowrap bg-[#f7fafb] px-3 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                        Entity
-                      </th>
-                      <th className="whitespace-nowrap bg-[#f7fafb] px-3 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                        Department
-                      </th>
-                      <th className="whitespace-nowrap bg-[#f7fafb] px-3 py-1 text-right text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                        Amount
-                      </th>
-                      <th className="whitespace-nowrap bg-[#f7fafb] px-3 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                        Status
-                      </th>
-                      <th className="whitespace-nowrap bg-[#f7fafb] py-1 pl-3 pr-4 text-right text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400 ">
-                        Actions
-                      </th>
+                      {[
+                        ['PR / PO Number', 'text-left'],
+                        ['PO Date', 'text-left'],
+                        ['Type', 'text-left'],
+                        ['Title / Vendor', 'text-left'],
+                        ['Entity', 'text-left'],
+                        ['Department', 'text-left'],
+                        ['Amount', 'text-right'],
+                        ['Status', 'text-left'],
+                        ['Actions', 'text-right'],
+                      ].map(([label, align]) => (
+                        <th
+                          key={label}
+                          className={`tfx-th px-3 py-3 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500 first:pl-5 last:pr-5 ${align}`}
+                        >
+                          {label}
+                        </th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody>
@@ -938,52 +929,32 @@ export default function TrackPoPage() {
                         </td>
                       </tr>
                     ) : (
-                      rows.map((row) => {
+                      rows.map((row, rowIndex) => {
                         const open = expandedKey === row.key;
                         const isAmendment =
                           /\/R\d+$/i.test(String(row.poNumber || '')) ||
                           Boolean(String(row.referencePoNumber || '').trim());
-                        const rowBorder = open
-                          ? 'border-[#a9dbe2]'
-                          : isAmendment
-                            ? 'border-amber-300'
-                            : 'border-transparent group-hover:border-[#a9dbe2]';
-                        const rowShadow = open
-                          ? 'shadow-[0_14px_32px_-14px_rgba(15,23,42,0.18)]'
-                          : 'shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] group-hover:shadow-[0_14px_32px_-14px_rgba(15,23,42,0.16)]';
                         return (
                           <Fragment key={row.key}>
                             <tr
-                              className="group cursor-pointer"
+                              className={`rfx-row tone-teal cursor-pointer${open ? ' is-open' : ''}`}
+                              style={{ '--r': rowIndex } as CSSProperties}
                               onClick={() => setExpandedKey(open ? null : row.key)}
                             >
-                              <td className="relative h-px bg-[#f7fafb] p-0 before:pointer-events-none before:absolute before:inset-x-0 before:-bottom-3 before:-top-3 before:z-0 before:bg-[#f7fafb]">
-                                <div
-                                  className={`relative z-[1] flex h-full items-center gap-2.5 whitespace-nowrap rounded-l-2xl border border-r-0 py-4 pl-3 pr-3 transition-[border-color,box-shadow] sm:rounded-l-[18px] sm:py-5 ${isAmendment ? 'bg-amber-50' : 'bg-white'} ${rowBorder} ${rowShadow}`}
-                                >
-                                  <button
-                                    type="button"
-                                    className={`flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-colors ${
-                                      open
-                                        ? 'bg-[#0f6b7a] text-white'
-                                        : 'bg-[#e6f6f8] text-[#0f6b7a] hover:bg-[#c5e6eb]'
-                                    }`}
-                                    aria-expanded={open}
-                                    aria-label={open ? 'Collapse details' : 'Expand details'}
-                                  >
-                                    <i className={`ri-arrow-${open ? 'down' : 'right'}-s-line text-base`}></i>
-                                  </button>
+                              <td className="pl-5 pr-3">
+                                <div className="flex min-w-0 items-center gap-3">
+                                  <span className="rfx-ticon" aria-hidden>
+                                    <i className={open ? 'ri-arrow-down-s-line' : 'ri-file-text-line'} />
+                                  </span>
                                   <div
                                     className="min-w-0"
                                     title={[row.prNumber, row.poNumber].filter(Boolean).join(' · ') || undefined}
                                   >
-                                    <p className="whitespace-nowrap text-sm font-bold text-[#0f6b7a]">
-                                      {row.prNumber || '—'}
-                                    </p>
-                                    <p className="mt-0.5 whitespace-nowrap text-xs font-semibold text-[#2C3E50]">
+                                    <p className="rfx-prno whitespace-nowrap">{row.prNumber || '—'}</p>
+                                    <p className="mt-0.5 whitespace-nowrap text-xs font-semibold text-slate-600">
                                       {row.poNumber || '—'}
                                       {isAmendment ? (
-                                        <span className="ml-2 inline-flex rounded-full bg-amber-200 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-900">
+                                        <span className="ml-2 inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-900">
                                           Amendment
                                         </span>
                                       ) : null}
@@ -991,19 +962,11 @@ export default function TrackPoPage() {
                                   </div>
                                 </div>
                               </td>
-                              <td
-                                className={`whitespace-nowrap border border-x-0 bg-white px-3 py-4 text-sm text-slate-600 transition-[border-color] sm:py-5 ${rowBorder}`}
-                              >
-                                {row.poDate || '—'}
-                              </td>
-                              <td
-                                className={`whitespace-nowrap border border-x-0 bg-white px-3 py-4 transition-[border-color] sm:py-5 ${rowBorder}`}
-                              >
+                              <td className="whitespace-nowrap px-3 text-sm text-slate-600">{row.poDate || '—'}</td>
+                              <td className="whitespace-nowrap px-3">
                                 <span
-                                  className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                                    row.purchaseType === 'work_order'
-                                      ? 'bg-[#EDE9FE] text-[#7C3AED]'
-                                      : 'bg-[#e6f6f8] text-[#0f6b7a]'
+                                  className={`rfx-chip ${
+                                    row.purchaseType === 'work_order' ? 'bg-[#e6f6f8] text-[#0f6b7a]' : ''
                                   }`}
                                 >
                                   {row.purchaseTypeLabel ||
@@ -1011,43 +974,31 @@ export default function TrackPoPage() {
                                 </span>
                               </td>
                               <td
-                                className={`border border-x-0 bg-white px-3 py-4 transition-[border-color] sm:py-5 ${rowBorder}`}
+                                className="px-3"
                                 title={`${row.title}${row.vendorName ? ` · ${row.vendorName}` : ''}`}
                               >
-                                <p className="truncate text-sm font-semibold text-[#2C3E50]">{row.title}</p>
+                                <p className="truncate text-sm font-semibold text-slate-800">{row.title}</p>
                                 <p className="mt-0.5 truncate text-xs text-slate-500">
                                   {row.vendorName || 'Vendor pending'}
                                 </p>
                               </td>
-                              <td
-                                className={`whitespace-nowrap border border-x-0 bg-white px-3 py-4 text-sm text-[#2C3E50] transition-[border-color] sm:py-5 ${rowBorder}`}
-                                title={row.entityName || undefined}
-                              >
-                                {row.entityName || '—'}
+                              <td className="px-3 text-sm text-slate-700" title={row.entityName || undefined}>
+                                <span className="block truncate">{row.entityName || '—'}</span>
                               </td>
-                              <td
-                                className={`whitespace-nowrap border border-x-0 bg-white px-3 py-4 text-sm text-[#2C3E50] transition-[border-color] sm:py-5 ${rowBorder}`}
-                                title={row.department}
-                              >
-                                {row.department || '—'}
+                              <td className="px-3" title={row.department}>
+                                <span className="rfx-dept">
+                                  <i />
+                                  <span className="truncate">{row.department || '—'}</span>
+                                </span>
                               </td>
-                              <td
-                                className={`whitespace-nowrap border border-x-0 bg-white px-3 py-4 text-right text-sm font-bold tabular-nums text-[#2C3E50] transition-[border-color] sm:py-5 ${rowBorder}`}
-                              >
+                              <td className="whitespace-nowrap px-3 text-right text-sm font-bold tabular-nums text-slate-900">
                                 {formatCurrency(row.amount)}
                               </td>
-                              <td
-                                className={`whitespace-nowrap border border-x-0 bg-white px-3 py-4 transition-[border-color] sm:py-5 ${rowBorder}`}
-                              >
+                              <td className="px-3">
                                 <StatusBadge label={row.statusLabel} status={row.status} />
                               </td>
-                              <td
-                                className="relative h-px bg-[#f7fafb] p-0 before:pointer-events-none before:absolute before:inset-x-0 before:-bottom-3 before:-top-3 before:z-0 before:bg-[#f7fafb]"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <div
-                                  className={`relative z-[1] flex h-full flex-wrap items-center justify-end gap-1.5 rounded-r-2xl border border-l-0 bg-white py-4 pl-3 pr-4 transition-[border-color,box-shadow] sm:rounded-r-[18px] sm:py-5 ${rowBorder} ${rowShadow}`}
-                                >
+                              <td className="pl-3 pr-5" onClick={(e) => e.stopPropagation()}>
+                                <div className="flex flex-wrap items-center justify-end gap-1.5">
                                   {row.kind === 'ready' && (
                                     <>
                                       <button

@@ -18,9 +18,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INVOICE_DIR = path.resolve(__dirname, '../../uploads/invoices');
 if (!fs.existsSync(INVOICE_DIR)) fs.mkdirSync(INVOICE_DIR, { recursive: true });
 
-export const SASS_L2_EMAIL = 'srivaths.varadharajan@refex.co.in';
+export const SASS_L2_EMAIL = 'srivaths.varadharajan@sipl.local';
 export const SASS_L2_NAME = 'Srivaths Varadharajan';
-export const SASS_MUGESH_EMAIL = 'mugesh.m@refex.co.in';
+export const SASS_MUGESH_EMAIL = 'mugesh.m@sipl.local';
 export const SASS_MUGESH_NAME = 'Mugesh';
 
 export function isSassPurchaseType(value) {
@@ -598,12 +598,12 @@ export async function completeSassInvoiceUploadTask(connOrPool, prId) {
   );
 }
 
-export const SASS_ACCOUNTS_NOTIFY_EMAIL = 'accounts_rgml_refexev@refex.co.in';
+export const SASS_ACCOUNTS_NOTIFY_EMAIL = 'accounts_rgml_siplev@sipl.local';
 
 /**
  * After Mugesh uploads invoice — notify:
  * To: Requester
- * Cc: L1 (user approver), L2 (Srivaths), Accounts (accounts_rgml_refexev)
+ * Cc: L1 (user approver), L2 (Srivaths), Accounts (accounts_rgml_siplev)
  */
 export async function resolveSassInvoiceUploadedRecipients(prId) {
   const [prRows] = await pool.query(

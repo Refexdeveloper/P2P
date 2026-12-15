@@ -249,7 +249,13 @@ export function resolveRequesterPrDisplay(
               ? 'GRN Completed'
               : poStatus === 'invoice_entry'
                 ? 'Invoice Entry'
-                : `${doc} Released`;
+                : poStatus === 'pending_accounts_approval'
+                  ? 'With Accounts'
+                  : poStatus === 'approved_for_payment'
+                    ? 'Approved for Payment'
+                    : poStatus === 'paid'
+                      ? 'Paid'
+                      : `${doc} Released`;
       return {
         statusFrontend: 'po_issued',
         statusUI: releasedLabel,

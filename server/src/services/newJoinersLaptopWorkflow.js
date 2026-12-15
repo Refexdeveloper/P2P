@@ -7,7 +7,7 @@ import pool from '../config/db.js';
 import { ensureApproverUser } from './refexOneService.js';
 import { SASS_MUGESH_EMAIL, SASS_MUGESH_NAME, resolveSassMugeshAssignment } from './sassWorkflow.js';
 
-export const NEW_JOINERS_RFQ_EMAIL = 'reginold.j@refex.co.in';
+export const NEW_JOINERS_RFQ_EMAIL = 'reginold.j@sipl.local';
 export const NEW_JOINERS_RFQ_NAME = 'Reginold J';
 export const NEW_JOINERS_PURCHASE_TYPE = 'new_joiners_laptop';
 

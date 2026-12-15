@@ -92,7 +92,7 @@ export default function VendorPoAcceptPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-gray-500">
+      <div className="min-h-screen bg-[#f3fafc] flex items-center justify-center text-sm text-slate-500">
         Loading purchase order…
       </div>
     );
@@ -100,7 +100,7 @@ export default function VendorPoAcceptPage() {
 
   if (!data) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+      <div className="min-h-screen bg-[#f3fafc] flex items-center justify-center p-4">
         <div className="bg-white border border-red-100 rounded-xl p-8 max-w-md text-center">
           <h1 className="text-lg font-bold text-gray-900">Link unavailable</h1>
           <p className="text-sm text-red-600 mt-2">{error || 'Invalid or expired link'}</p>
@@ -110,12 +110,12 @@ export default function VendorPoAcceptPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 py-10 px-4">
-      <div className="max-w-2xl mx-auto bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="bg-gradient-to-r from-[#1565C0] to-[#1E88E5] px-6 py-5 text-white">
-          <p className="text-sky-100 text-sm">Vendor PO Acceptance</p>
+    <div className="min-h-screen bg-[#f3fafc] py-10 px-4">
+      <div className="max-w-2xl mx-auto bg-white rounded-2xl border border-white shadow-[0_14px_40px_-18px_rgba(13,95,110,.35)] overflow-hidden">
+        <div className="bg-gradient-to-r from-[#138899] to-[#0b5361] px-6 py-5 text-white">
+          <p className="text-teal-100 text-sm">Vendor PO Acceptance</p>
           <h1 className="text-xl font-bold mt-1">{data.poNumber}</h1>
-          <p className="text-sm text-sky-100 mt-1">{data.prTitle || data.prNumber}</p>
+          <p className="text-sm text-teal-100 mt-1">{data.prTitle || data.prNumber}</p>
         </div>
 
         <div className="p-6 space-y-4">
@@ -162,7 +162,7 @@ export default function VendorPoAcceptPage() {
                     type="button"
                     onClick={() => setAction(a)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize ${
-                      action === a ? 'bg-[#1E88E5] text-white' : 'bg-gray-100 text-gray-600'
+                      action === a ? 'bg-[#0f6b7a] text-white' : 'bg-[#e6f6f8] text-[#0f6b7a]'
                     }`}
                   >
                     {a}
@@ -212,7 +212,7 @@ export default function VendorPoAcceptPage() {
                 type="button"
                 disabled={saving}
                 onClick={submit}
-                className="w-full py-2.5 bg-[#1E88E5] text-white rounded-lg text-sm font-semibold disabled:opacity-50"
+                className="w-full py-2.5 bg-[#0f6b7a] text-white rounded-xl text-sm font-semibold disabled:opacity-50 hover:bg-[#0b5361]"
               >
                 {saving ? 'Submitting…' : 'Submit response'}
               </button>

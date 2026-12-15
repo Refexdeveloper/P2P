@@ -28,17 +28,17 @@ export default function VendorRFQWidget({ data }: Props) {
   const navigate = useNavigate();
 
   return (
-    <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+    <div className="tfx-panel overflow-hidden rounded-2xl border border-white/70 bg-white">
       <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
         <div className="flex items-center gap-2">
           <div className="w-5 h-5 flex items-center justify-center">
-            <i className="ri-file-list-3-line text-amber-500 text-lg"></i>
+            <i className="ri-file-list-3-line text-[#0f6b7a] text-lg"></i>
           </div>
           <h3 className="font-semibold text-gray-900 text-sm">RFQ / Quotations</h3>
         </div>
         <button
           onClick={() => navigate('/scm/vendor-quotation-portal')}
-          className="text-xs text-[#1E88E5] font-medium hover:underline cursor-pointer whitespace-nowrap"
+          className="text-xs font-semibold text-[#0f6b7a] hover:underline cursor-pointer whitespace-nowrap"
         >
           View All
         </button>
@@ -79,7 +79,7 @@ export default function VendorRFQWidget({ data }: Props) {
       <div className="px-5 py-3 bg-gray-50 border-t border-gray-100">
         <button
           onClick={() => navigate('/scm/vendor-quotation-portal')}
-          className="w-full text-center text-xs font-semibold text-[#1E88E5] hover:text-[#1565C0] cursor-pointer whitespace-nowrap"
+          className="w-full text-center text-xs font-semibold text-[#0f6b7a] hover:text-[#0b5361] cursor-pointer whitespace-nowrap"
         >
           Submit Quotation <i className="ri-arrow-right-line"></i>
         </button>

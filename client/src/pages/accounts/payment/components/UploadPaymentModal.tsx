@@ -1,17 +1,9 @@
-
-import { useState } from 'react';
-
-interface UploadPaymentModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  invoice: {
-    invoiceNumber: string;
-    vendorName: string;
-    invoiceAmount: number;
-    dueDate: string;
-  };
-  onSubmit: (paymentData: PaymentData) => void;
-}
+import { useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
+import FileDrop from '../../../../components/feature/FileDrop';
+import { today } from '../../../../components/invoice/InvoiceUploadForm';
+import type { InvoiceData } from '../../../../mocks/invoice-data';
+import { money, niceDate } from '../paymentStatus';
 
 export interface PaymentData {
   paymentDate: string;
@@ -19,404 +11,263 @@ export interface PaymentData {
   bankAccount: string;
   utrReference: string;
   amountPaid: number;
+  /** Less was paid and nothing more will follow. */
+  closeInvoice: boolean;
   remarks: string;
+  /** Taken off the invoice and paid to the tax office. */
+  tds?: { section: string; rate: number; base: number; amount: number };
+  /** Kept back and paid later. */
+  retention: number;
+  discount: number;
+  /** Advance or credit notes used instead of cash. */
+  credits: { kind: 'advance' | 'note'; id: number; amount: number }[];
+  /** Missing when nothing is transferred. */
   receiptFile: File | null;
 }
 
-interface UploadPaymentModalPropsFixed extends Omit<UploadPaymentModalProps, 'onSubmit'> {
-  onSubmit: (paymentData: PaymentData) => void | Promise<void>;
+interface Props {
+  invoice: InvoiceData;
+  onClose: () => void;
+  /** Saves the payment. Throws when the server refuses it. */
+  onSubmit: (data: PaymentData) => Promise<void>;
 }
 
-export default function UploadPaymentModal({ isOpen, onClose, invoice, onSubmit }: UploadPaymentModalPropsFixed) {
-  const [formData, setFormData] = useState<PaymentData>({
-    paymentDate: new Date().toISOString().split('T')[0],
+const MODES = [
+  ['NEFT', 'NEFT'],
+  ['RTGS', 'RTGS'],
+  ['IMPS', 'IMPS'],
+  ['Cheque', 'Cheque'],
+  ['DD', 'Demand Draft (DD)'],
+] as const;
+
+type Field = 'paymentDate' | 'paymentMode' | 'bankAccount' | 'utrReference' | 'amountPaid' | 'remarks' | 'receiptFile' | 'off' | 'save';
+
+export default function UploadPaymentModal({ invoice, onClose, onSubmit }: Props) {
+  const balance = invoice.balance ?? invoice.invoiceGrandTotal;
+  const alreadyPaid = invoice.paidAmount || 0;
+  const [closeInvoice, setCloseInvoice] = useState(false);
+  const [form, setForm] = useState({
+    paymentDate: today(),
     paymentMode: '',
     bankAccount: '',
     utrReference: '',
-    amountPaid: invoice.invoiceAmount,
+    amountPaid: String(balance),
     remarks: '',
-    receiptFile: null,
   });
+  const [off, setOff] = useState({ section: '', rate: '', tds: '', retention: '', discount: '' });
+  const [used, setUsed] = useState<Record<string, string>>({});
+  /** Follows the deductions until the person types an amount. */
+  const [ownAmount, setOwnAmount] = useState(false);
+  const [file, setFile] = useState<File | null>(null);
+  const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
+  const [saving, setSaving] = useState(false);
 
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [isDragging, setIsDragging] = useState(false);
-  const [showSuccess, setShowSuccess] = useState(false);
-
-  if (!isOpen) return null;
-
-  const handleInputChange = (field: keyof PaymentData, value: string | number | File | null) => {
-    setFormData(prev => ({ ...prev, [field]: value }));
-    if (errors[field]) {
-      setErrors(prev => ({ ...prev, [field]: '' }));
-    }
+  const set = (field: keyof typeof form, value: string) => {
+    setForm((f) => ({ ...f, [field]: value }));
+    setErrors((e) => ({ ...e, [field]: undefined, save: undefined }));
   };
-
-  const validateForm = (): boolean => {
-    const newErrors: Record<string, string> = {};
-
-    if (!formData.paymentDate) {
-      newErrors.paymentDate = 'Payment date is required';
-    }
-
-    if (!formData.paymentMode) {
-      newErrors.paymentMode = 'Payment mode is required';
-    }
-
-    if (!formData.bankAccount.trim()) {
-      newErrors.bankAccount = 'Bank account is required';
-    }
-
-    if (!formData.utrReference.trim()) {
-      newErrors.utrReference = 'UTR/Reference number is required';
-    } else if (formData.utrReference.trim().length < 6) {
-      newErrors.utrReference = 'UTR/Reference must be at least 6 characters';
-    }
-
-    if (!formData.amountPaid || formData.amountPaid <= 0) {
-      newErrors.amountPaid = 'Amount paid is required';
-    }
-
-    if (!formData.receiptFile) {
-      newErrors.receiptFile = 'Payment receipt/proof is required';
-    }
-
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
+  const credits = invoice.credits || [];
+  const base = invoice.invoiceSubtotal || invoice.invoiceGrandTotal;
+  const round = (n: number) => Math.round(n * 100) / 100;
+  const offOf = (o: typeof off, u: typeof used) =>
+    round((Number(o.tds) || 0) + (Number(o.retention) || 0) + (Number(o.discount) || 0) + credits.reduce((t, c) => t + (Number(u[c.kind + c.id]) || 0), 0));
+  const taken = offOf(off, used);
+  const follow = (o: typeof off, u: typeof used) => {
+    setOff(o);
+    setUsed(u);
+    setErrors((e) => ({ ...e, amountPaid: undefined, off: undefined, save: undefined }));
+    if (!ownAmount) setForm((f) => ({ ...f, amountPaid: String(Math.max(0, round(balance - offOf(o, u)))) }));
   };
+  const amount = Number(form.amountPaid) || 0;
+  const short = round(balance - amount - taken);
+  const isShort = amount + taken > 0 && short >= 1;
+  /** Money leaves the bank, so the transfer details are needed. */
+  const cash = amount > 0 || taken === 0;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (saving) return;
+    const found: Partial<Record<Field, string>> = {};
+    if (cash && !form.paymentDate) found.paymentDate = 'Choose the payment date';
+    else if (cash && form.paymentDate > today()) found.paymentDate = 'Payment date cannot be in the future';
+    if (cash && !form.paymentMode) found.paymentMode = 'Choose how it was paid';
+    if (cash && !form.bankAccount.trim()) found.bankAccount = 'Enter the bank account';
+    if (cash && form.utrReference.trim().length < 6) found.utrReference = 'Enter at least 6 characters';
+    if (amount < 0 || (!(amount > 0) && taken <= 0)) found.amountPaid = 'Enter the amount paid';
+    else if (short <= -1) found.amountPaid = `Only ${money(round(balance - taken))} is left to pay`;
+    const over = credits.find((c) => Number(used[c.kind + c.id]) > c.left + 0.005);
+    if (over) found.off = `Only ${money(over.left)} is left on ${over.number}`;
+    if (Number(off.tds) > 0 && !off.section.trim()) found.off = 'Enter the TDS section';
+    if ([off.tds, off.retention, off.discount, ...Object.values(used)].some((v) => Number(v) < 0)) found.off = 'Amounts cannot be negative';
+    if (isShort && closeInvoice && !form.remarks.trim()) found.remarks = 'Say why less was paid';
+    if (cash && !file) found.receiptFile = 'Add the payment proof';
+    setErrors(found);
+    if (Object.keys(found).length) return;
 
-    if (!validateForm()) return;
+    setSaving(true);
     try {
-      await Promise.resolve(onSubmit(formData));
-      setShowSuccess(true);
-      setTimeout(() => {
-        setShowSuccess(false);
-        onClose();
-        setFormData({
-          paymentDate: new Date().toISOString().split('T')[0],
-          paymentMode: '',
-          bankAccount: '',
-          utrReference: '',
-          amountPaid: invoice.invoiceAmount,
-          remarks: '',
-          receiptFile: null,
-        });
-      }, 1200);
-    } catch {
-      /* parent shows error toast */
+      await onSubmit({
+        ...form,
+        amountPaid: amount,
+        closeInvoice: isShort && closeInvoice,
+        tds: Number(off.tds) > 0 ? { section: off.section.trim(), rate: Number(off.rate) || 0, base, amount: Number(off.tds) } : undefined,
+        retention: Number(off.retention) || 0,
+        discount: Number(off.discount) || 0,
+        credits: credits.map((c) => ({ kind: c.kind, id: c.id, amount: Number(used[c.kind + c.id]) || 0 })).filter((c) => c.amount > 0),
+        receiptFile: cash ? file : null,
+      });
+    } catch (err) {
+      setErrors({ save: err instanceof Error ? err.message : 'Could not save. Please try again.' });
+      setSaving(false);
     }
   };
+  const problem = (field: Field) => (errors[field] ? <p className="pf-err">{errors[field]}</p> : null);
 
-  const handleFileSelect = (file: File) => {
-    const validTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
-    const maxSize = 5 * 1024 * 1024; // 5MB
-
-    if (!validTypes.includes(file.type)) {
-      setErrors(prev => ({ ...prev, receiptFile: 'Only PDF and image files are allowed' }));
-      return;
-    }
-
-    if (file.size > maxSize) {
-      setErrors(prev => ({ ...prev, receiptFile: 'File size must be less than 5MB' }));
-      return;
-    }
-
-    handleInputChange('receiptFile', file);
-  };
-
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragging(true);
-  };
-
-  const handleDragLeave = () => {
-    setIsDragging(false);
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragging(false);
-    const file = e.dataTransfer.files[0];
-    if (file) {
-      handleFileSelect(file);
-    }
-  };
-
-  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      handleFileSelect(file);
-    }
-  };
-
-  const removeFile = () => {
-    handleInputChange('receiptFile', null);
-    setErrors(prev => ({ ...prev, receiptFile: '' }));
-  };
-
-  const formatFileSize = (bytes: number): string => {
-    if (bytes < 1024) return bytes + ' B';
-    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
-    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-  };
-
-  return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-lg w-full max-w-2xl max-h-[90vh] overflow-y-auto">
-        {/* Header */}
-        <div className="sticky top-0 bg-white border-b px-6 py-4 flex items-center justify-between">
-          <h2 className="text-xl font-semibold text-gray-900">Upload Payment Details</h2>
-          <button
-            onClick={onClose}
-            className="w-8 h-8 flex items-center justify-center text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
-          >
-            <i className="ri-close-line text-xl"></i>
-          </button>
+  return createPortal(
+    <div className="pf-ov">
+      <div className="pf-modal" role="dialog" aria-modal="true" aria-labelledby="pay-title">
+        <div className="pf-modal-h">
+          <div className="min-w-0">
+            <h2 id="pay-title">Record payment</h2>
+            <p>{invoice.invoiceNumber} · {invoice.vendor}</p>
+          </div>
+          <button type="button" className="pf-x" aria-label="Close" disabled={saving} onClick={onClose}><i className="ri-close-line" aria-hidden></i></button>
         </div>
-
-        {/* Success Message */}
-        {showSuccess && (
-          <div className="mx-6 mt-4 p-4 bg-green-50 border border-green-200 rounded-lg flex items-center gap-3">
-            <div className="w-8 h-8 flex items-center justify-center bg-green-100 rounded-full">
-              <i className="ri-check-line text-green-600"></i>
+        <form className="pf-form" onSubmit={submit} noValidate>
+          <div className="pf-form-b">
+            <div className="pf-total">
+              <div>
+                <span>{alreadyPaid > 0 ? 'Left to pay on this invoice' : 'Invoice total with GST'}</span>
+                <strong>{money(balance)}</strong>
+              </div>
+              {alreadyPaid > 0 ? (
+                <div className="text-right"><span>Already paid</span><b className="text-[15px]">{money(alreadyPaid)} of {money(invoice.invoiceGrandTotal)}</b></div>
+              ) : (
+                <div className="text-right"><span>Due date</span><b className="text-[15px]">{niceDate(invoice.dueDate)}</b></div>
+              )}
             </div>
-            <div>
-              <p className="font-medium text-green-900">Payment Recorded Successfully!</p>
-              <p className="text-sm text-green-700">Invoice has been marked as paid.</p>
-            </div>
-          </div>
-        )}
-
-        {/* Invoice Summary */}
-        <div className="px-6 py-4 bg-gray-50 border-b">
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <p className="text-sm text-gray-600">Invoice Number</p>
-              <p className="font-semibold text-gray-900">{invoice.invoiceNumber}</p>
-            </div>
-            <div>
-              <p className="text-sm text-gray-600">Vendor</p>
-              <p className="font-semibold text-gray-900">{invoice.vendorName}</p>
-            </div>
-            <div>
-              <p className="text-sm text-gray-600">Invoice Amount</p>
-              <p className="font-semibold text-[#1E88E5] text-lg">₹{invoice.invoiceAmount.toLocaleString('en-IN')}</p>
-            </div>
-            <div>
-              <p className="text-sm text-gray-600">Due Date</p>
-              <p className="font-semibold text-gray-900">{invoice.dueDate}</p>
-            </div>
-          </div>
-        </div>
-
-        {/* Form */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-5">
-          {/* Payment Date */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">
-              Payment Date <span className="text-red-500">*</span>
-            </label>
-            <input
-              type="date"
-              value={formData.paymentDate}
-              onChange={(e) => handleInputChange('paymentDate', e.target.value)}
-              max={new Date().toISOString().split('T')[0]}
-              className={`w-full px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E88E5] ${
-                errors.paymentDate ? 'border-red-300 bg-red-50' : 'border-gray-300'
-              }`}
-            />
-            {errors.paymentDate && (
-              <p className="mt-1 text-sm text-red-600">{errors.paymentDate}</p>
+            {credits.length > 0 && (
+              <fieldset>
+                <legend className="pf-label">Money already with {invoice.vendor}</legend>
+                <div className="pf-2">
+                  {credits.map((c) => {
+                    const key = c.kind + c.id;
+                    return (
+                      <div key={key} className="pf-f">
+                        <label htmlFor={`pay-${key}`}>Use {c.kind === 'advance' ? 'advance' : `${c.noteType || 'credit'} note`} {c.number}</label>
+                        <div className="pf-money">
+                          <span aria-hidden>₹</span>
+                          <input id={`pay-${key}`} type="number" inputMode="decimal" min="0" max={c.left} step="0.01" placeholder="0" value={used[key] || ''} onChange={(e) => follow(off, { ...used, [key]: e.target.value })} />
+                        </div>
+                        <p className="pf-hint">{money(c.left)} can be used</p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </fieldset>
             )}
-          </div>
-
-          {/* Payment Mode */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">
-              Payment Mode <span className="text-red-500">*</span>
-            </label>
-            <select
-              value={formData.paymentMode}
-              onChange={(e) => handleInputChange('paymentMode', e.target.value)}
-              className={`w-full px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E88E5] ${
-                errors.paymentMode ? 'border-red-300 bg-red-50' : 'border-gray-300'
-              }`}
-            >
-              <option value="">Select payment mode</option>
-              <option value="NEFT">NEFT</option>
-              <option value="RTGS">RTGS</option>
-              <option value="IMPS">IMPS</option>
-              <option value="Cheque">Cheque</option>
-              <option value="DD">Demand Draft (DD)</option>
-            </select>
-            {errors.paymentMode && (
-              <p className="mt-1 text-sm text-red-600">{errors.paymentMode}</p>
+            <details className="pay-off" open={Boolean(errors.off) || undefined}>
+              <summary>TDS, discount or money kept back {taken > 0 ? <b>{money(taken)} taken off</b> : null}</summary>
+              <div className="pf-2">
+                <div className="pf-f">
+                  <label htmlFor="pay-section">TDS section</label>
+                  <input id="pay-section" maxLength={80} value={off.section} placeholder="As confirmed by Accounts" onChange={(e) => follow({ ...off, section: e.target.value }, used)} />
+                </div>
+                <div className="pf-f">
+                  <label htmlFor="pay-rate">TDS rate in %</label>
+                  <input id="pay-rate" type="number" inputMode="decimal" min="0" max="30" step="any" value={off.rate} onChange={(e) => follow({ ...off, rate: e.target.value, tds: Number(e.target.value) > 0 ? String(Math.round((base * Number(e.target.value)) / 100)) : '' }, used)} />
+                  <p className="pf-hint">On {money(base)} before GST</p>
+                </div>
+                {([['tds', 'TDS amount'], ['retention', 'Keep back, pay later'], ['discount', 'Discount from vendor']] as const).map(([key, label]) => (
+                  <div key={key} className="pf-f">
+                    <label htmlFor={`pay-${key}`}>{label}</label>
+                    <div className="pf-money">
+                      <span aria-hidden>₹</span>
+                      <input id={`pay-${key}`} type="number" inputMode="decimal" min="0" step="0.01" placeholder="0" value={off[key]} onChange={(e) => follow({ ...off, [key]: e.target.value }, used)} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </details>
+            {problem('off')}
+            <div className="pf-2">
+              <div className="pf-f">
+                <label htmlFor="pay-amount">Amount paid now</label>
+                <div className="pf-money">
+                  <span aria-hidden>₹</span>
+                  <input id="pay-amount" type="number" inputMode="decimal" min="0" step="0.01" value={form.amountPaid} aria-invalid={Boolean(errors.amountPaid)} onChange={(e) => { setOwnAmount(true); set('amountPaid', e.target.value); }} />
+                </div>
+                {problem('amountPaid')}
+              </div>
+              {cash && <>
+              <div className="pf-f">
+                <label htmlFor="pay-date">Payment date</label>
+                <input id="pay-date" type="date" max={today()} value={form.paymentDate} aria-invalid={Boolean(errors.paymentDate)} onChange={(e) => set('paymentDate', e.target.value)} />
+                {problem('paymentDate')}
+              </div>
+              <div className="pf-f">
+                <label htmlFor="pay-mode">Payment mode</label>
+                <select id="pay-mode" value={form.paymentMode} aria-invalid={Boolean(errors.paymentMode)} onChange={(e) => set('paymentMode', e.target.value)}>
+                  <option value="">Choose</option>
+                  {MODES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+                {problem('paymentMode')}
+              </div>
+              <div className="pf-f">
+                <label htmlFor="pay-utr">UTR / reference number</label>
+                <input id="pay-utr" value={form.utrReference} maxLength={120} aria-invalid={Boolean(errors.utrReference)} onChange={(e) => set('utrReference', e.target.value)} />
+                {problem('utrReference')}
+              </div>
+              </>}
+            </div>
+            {cash && (
+            <div className="pf-f">
+              <label htmlFor="pay-bank">Bank account</label>
+              <input id="pay-bank" value={form.bankAccount} maxLength={150} placeholder="Account paid from" aria-invalid={Boolean(errors.bankAccount)} onChange={(e) => set('bankAccount', e.target.value)} />
+              {problem('bankAccount')}
+            </div>
             )}
-          </div>
-
-          {/* Bank Account */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">
-              Bank Account <span className="text-red-500">*</span>
-            </label>
-            <input
-              type="text"
-              value={formData.bankAccount}
-              onChange={(e) => handleInputChange('bankAccount', e.target.value)}
-              placeholder="Enter bank account number or name"
-              className={`w-full px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E88E5] ${
-                errors.bankAccount ? 'border-red-300 bg-red-50' : 'border-gray-300'
-              }`}
-            />
-            {errors.bankAccount && (
-              <p className="mt-1 text-sm text-red-600">{errors.bankAccount}</p>
+            {isShort && (
+              <fieldset>
+                <legend className="pf-label">{money(short)} is not covered. What happens with it?</legend>
+                <div className="pf-pick">
+                  <label>
+                    <input type="radio" name="pay-rest" checked={!closeInvoice} onChange={() => setCloseInvoice(false)} />
+                    <span><b>Pay the rest later</b><small>The invoice stays open with {money(short)} left to pay</small></span>
+                  </label>
+                  <label>
+                    <input type="radio" name="pay-rest" checked={closeInvoice} onChange={() => setCloseInvoice(true)} />
+                    <span><b>Nothing more to pay</b><small>The invoice is closed. Give the reason in the remarks</small></span>
+                  </label>
+                </div>
+              </fieldset>
             )}
-          </div>
-
-          {/* UTR/Reference Number */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">
-              UTR / Reference Number <span className="text-red-500">*</span>
-            </label>
-            <input
-              type="text"
-              value={formData.utrReference}
-              onChange={(e) => handleInputChange('utrReference', e.target.value)}
-              placeholder="Enter UTR or transaction reference number"
-              className={`w-full px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E88E5] ${
-                errors.utrReference ? 'border-red-300 bg-red-50' : 'border-gray-300'
-              }`}
-            />
-            {errors.utrReference && (
-              <p className="mt-1 text-sm text-red-600">{errors.utrReference}</p>
-            )}
-          </div>
-
-          {/* Amount Paid */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">
-              Amount Paid <span className="text-red-500">*</span>
-            </label>
-            <div className="relative">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">₹</span>
-              <input
-                type="number"
-                value={formData.amountPaid}
-                onChange={(e) => handleInputChange('amountPaid', parseFloat(e.target.value) || 0)}
-                step="0.01"
-                min="0"
-                className={`w-full pl-8 pr-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E88E5] ${
-                  errors.amountPaid ? 'border-red-300 bg-red-50' : 'border-gray-300'
-                }`}
+            <div className="pf-f">
+              <label htmlFor="pay-remarks">Remarks {isShort && closeInvoice ? null : <em>(optional)</em>}</label>
+              <textarea id="pay-remarks" rows={2} maxLength={500} value={form.remarks} aria-invalid={Boolean(errors.remarks)} onChange={(e) => set('remarks', e.target.value)} />
+              {problem('remarks')}
+            </div>
+            {cash && (
+            <div>
+              <span className="pf-label">Payment proof</span>
+              <FileDrop
+                id="pay-file"
+                file={file}
+                onFile={(f) => { setFile(f); setErrors((e) => ({ ...e, receiptFile: undefined, save: undefined })); }}
+                error={errors.receiptFile}
+                prompt="Add the bank receipt"
               />
             </div>
-            {errors.amountPaid && (
-              <p className={`mt-1 text-sm ${errors.amountPaid.includes('Warning') ? 'text-amber-600' : 'text-red-600'}`}>
-                {errors.amountPaid}
-              </p>
             )}
+            {errors.save ? <p className="pf-note red" role="alert"><i className="ri-error-warning-line" aria-hidden></i>{errors.save}</p> : null}
           </div>
-
-          {/* Remarks */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">
-              Remarks
-            </label>
-            <textarea
-              value={formData.remarks}
-              onChange={(e) => handleInputChange('remarks', e.target.value)}
-              placeholder="Add any additional notes or comments"
-              rows={3}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E88E5] resize-none"
-            />
-          </div>
-
-          {/* File Upload */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1.5">
-              Payment Receipt / Proof <span className="text-red-500">*</span>
-            </label>
-            
-            {!formData.receiptFile ? (
-              <div
-                onDragOver={handleDragOver}
-                onDragLeave={handleDragLeave}
-                onDrop={handleDrop}
-                className={`border-2 border-dashed rounded-lg p-6 text-center transition-colors ${
-                  isDragging
-                    ? 'border-[#1E88E5] bg-[#E3F2FD]'
-                    : errors.receiptFile
-                    ? 'border-red-300 bg-red-50'
-                    : 'border-gray-300 hover:border-[#64B5F6] hover:bg-gray-50'
-                }`}
-              >
-                <div className="w-12 h-12 flex items-center justify-center mx-auto mb-3 bg-gray-100 rounded-full">
-                  <i className="ri-upload-cloud-2-line text-2xl text-gray-400"></i>
-                </div>
-                <p className="text-sm text-gray-600 mb-1">
-                  Drag and drop your file here, or
-                </p>
-                <label className="inline-block px-4 py-2 bg-[#1E88E5] text-white text-sm font-medium rounded-lg hover:bg-[#1565C0] transition-colors cursor-pointer whitespace-nowrap">
-                  Browse Files
-                  <input
-                    type="file"
-                    accept=".pdf,.jpg,.jpeg,.png"
-                    onChange={handleFileInputChange}
-                    className="hidden"
-                  />
-                </label>
-                <p className="text-xs text-gray-500 mt-2">
-                  Supported formats: PDF, JPG, PNG (Max 5MB)
-                </p>
-              </div>
-            ) : (
-              <div className="border border-gray-300 rounded-lg p-4 flex items-center justify-between bg-gray-50">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 flex items-center justify-center bg-[#E3F2FD] rounded-lg">
-                    <i className={`text-xl text-[#1E88E5] ${
-                      formData.receiptFile.type === 'application/pdf' ? 'ri-file-pdf-line' : 'ri-image-line'
-                    }`}></i>
-                  </div>
-                  <div>
-                    <p className="text-sm font-medium text-gray-900">{formData.receiptFile.name}</p>
-                    <p className="text-xs text-gray-500">{formatFileSize(formData.receiptFile.size)}</p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={removeFile}
-                  className="w-8 h-8 flex items-center justify-center text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                >
-                  <i className="ri-delete-bin-line"></i>
-                </button>
-              </div>
-            )}
-            
-            {errors.receiptFile && (
-              <p className="mt-1 text-sm text-red-600">{errors.receiptFile}</p>
-            )}
-          </div>
-
-          {/* Action Buttons */}
-          <div className="flex items-center justify-end gap-3 pt-4 border-t">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-5 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors whitespace-nowrap"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="px-5 py-2 text-sm font-medium text-white bg-[#1E88E5] rounded-lg hover:bg-[#1565C0] transition-colors whitespace-nowrap"
-            >
-              Submit Payment
-            </button>
+          <div className="pf-form-f">
+            <button type="button" className="tfx-btn secondary" disabled={saving} onClick={onClose}>Cancel</button>
+            <button type="submit" className="tfx-btn primary" disabled={saving}>{saving ? 'Saving…' : cash ? 'Save payment' : 'Save without transfer'}</button>
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

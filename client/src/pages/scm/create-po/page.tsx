@@ -3,6 +3,7 @@ import { useSearchParams, useNavigate } from 'react-router-dom';
 import DashboardLayout from '../../../components/feature/DashboardLayout';
 import { getRoleHomePath, useAuth } from '../../../contexts/AuthContext';
 import '../../../styles/dashboard-fx.css';
+import '../../../styles/create-pr-fx.css';
 import '../../../styles/po-workspace.css';
 import RichTextEditor from '../../../components/base/RichTextEditor';
 import AddableSelect from '../../../components/base/AddableSelect';
@@ -87,6 +88,24 @@ function plainTextFromHtml(html: string) {
     .trim();
 }
 
+/** Line-item description for a textarea. Keeps line breaks from stored HTML. */
+function descriptionForTextarea(value: string) {
+  const raw = String(value || '');
+  if (!/<[a-z][\s\S]*>/i.test(raw)) return raw;
+  return raw
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6])>/gi, '\n')
+    .replace(/<li[^>]*>/gi, '• ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 function isQuoteNoHeader(html: string) {
   const text = plainTextFromHtml(html)
     .replace(/\//g, ' ')
@@ -162,36 +181,36 @@ function upsertSiteLookup(list: PoSiteLookupRecord[], item: PoSiteLookupRecord) 
 }
 
 const DEFAULT_SITE_CONTACTS: PoSiteLookupRecord[] = [
-  { id: -1, type: 'site_contact', label: 'Sathish Karunanithi', email: 'sathishbabu.k@refex.co.in', phone: '8553656560', status: 'active' },
-  { id: -2, type: 'site_contact', label: 'Nirmalantony S', email: 'nirmalantony.s@refex.co.in', phone: '7397783563', status: 'active' },
-  { id: -3, type: 'site_contact', label: 'Nambu Santhiya N', email: 'nambu.santhiya@refex.co.in', phone: '8754595292', status: 'active' },
-  { id: -4, type: 'site_contact', label: 'Naveen N', email: 'naveen.n@refexfleet.com', phone: '9771127799', status: 'active' },
-  { id: -5, type: 'site_contact', label: 'Mohd Sameeuddin', email: 'mohd.sameeuddin@refex.co.in', phone: '7993689327', status: 'active' },
-  { id: -6, type: 'site_contact', label: 'Mohd Arif Shaikh', email: 'mohd.arifshaikh@refex.co.in', phone: '9920400371', status: 'active' },
-  { id: -7, type: 'site_contact', label: 'Mokthiyar', email: 'mokthiyar.n@refex.co.in', phone: '9844444520', status: 'active' },
-  { id: -8, type: 'site_contact', label: 'Arjun Singh', email: 'emco5mw@refex.co.in', phone: '8426895998', status: 'active' },
-  { id: -9, type: 'site_contact', label: 'Pushpendra Kumar', email: 'diwana3.25mw@refex.co.in', phone: '9414943645', status: 'active' },
-  { id: -10, type: 'site_contact', label: 'Narendra Kumar', email: 'narendra.k@refex.co.in', phone: '9792435433', status: 'active' },
-  { id: -11, type: 'site_contact', label: 'Abhilash Ghatage', email: 'abhilash.ag@refex.co.in', phone: '9834684067', status: 'active' },
-  { id: -12, type: 'site_contact', label: 'Dhanunjay Patlolla', email: 'dhanunjay.p@refex.co.in', phone: '9043984072', status: 'active' },
-  { id: -13, type: 'site_contact', label: 'Suresh Kumar', email: 'sureshkumar.m@refex.co.in', phone: '9782530640', status: 'active' },
-  { id: -14, type: 'site_contact', label: 'Nikhil Kumar', email: 'jaipur.cluster.om@refex.co.in', phone: '9837570662', status: 'active' },
-  { id: -15, type: 'site_contact', label: 'Jagan Tamilarasu', email: 'jagan.tamilarasu@refex.co.in', phone: '7418635321', status: 'active' },
-  { id: -16, type: 'site_contact', label: 'Jaganraj.R', email: 'jaganraj.r@refex.co.in', phone: '8220817153', status: 'active' },
-  { id: -17, type: 'site_contact', label: 'Venkatesha', email: 'venkatesha.ncv@refex.co.in', phone: '6381881348', status: 'active' },
+  { id: -1, type: 'site_contact', label: 'Sathish Karunanithi', email: 'sathishbabu.k@sipl.local', phone: '8553656560', status: 'active' },
+  { id: -2, type: 'site_contact', label: 'Nirmalantony S', email: 'nirmalantony.s@sipl.local', phone: '7397783563', status: 'active' },
+  { id: -3, type: 'site_contact', label: 'Nambu Santhiya N', email: 'nambu.santhiya@sipl.local', phone: '8754595292', status: 'active' },
+  { id: -4, type: 'site_contact', label: 'Naveen N', email: 'naveen.n@siplfleet.local', phone: '9771127799', status: 'active' },
+  { id: -5, type: 'site_contact', label: 'Mohd Sameeuddin', email: 'mohd.sameeuddin@sipl.local', phone: '7993689327', status: 'active' },
+  { id: -6, type: 'site_contact', label: 'Mohd Arif Shaikh', email: 'mohd.arifshaikh@sipl.local', phone: '9920400371', status: 'active' },
+  { id: -7, type: 'site_contact', label: 'Mokthiyar', email: 'mokthiyar.n@sipl.local', phone: '9844444520', status: 'active' },
+  { id: -8, type: 'site_contact', label: 'Arjun Singh', email: 'emco5mw@sipl.local', phone: '8426895998', status: 'active' },
+  { id: -9, type: 'site_contact', label: 'Pushpendra Kumar', email: 'diwana3.25mw@sipl.local', phone: '9414943645', status: 'active' },
+  { id: -10, type: 'site_contact', label: 'Narendra Kumar', email: 'narendra.k@sipl.local', phone: '9792435433', status: 'active' },
+  { id: -11, type: 'site_contact', label: 'Abhilash Ghatage', email: 'abhilash.ag@sipl.local', phone: '9834684067', status: 'active' },
+  { id: -12, type: 'site_contact', label: 'Dhanunjay Patlolla', email: 'dhanunjay.p@sipl.local', phone: '9043984072', status: 'active' },
+  { id: -13, type: 'site_contact', label: 'Suresh Kumar', email: 'sureshkumar.m@sipl.local', phone: '9782530640', status: 'active' },
+  { id: -14, type: 'site_contact', label: 'Nikhil Kumar', email: 'jaipur.cluster.om@sipl.local', phone: '9837570662', status: 'active' },
+  { id: -15, type: 'site_contact', label: 'Jagan Tamilarasu', email: 'jagan.tamilarasu@sipl.local', phone: '7418635321', status: 'active' },
+  { id: -16, type: 'site_contact', label: 'Jaganraj.R', email: 'jaganraj.r@sipl.local', phone: '8220817153', status: 'active' },
+  { id: -17, type: 'site_contact', label: 'Venkatesha', email: 'venkatesha.ncv@sipl.local', phone: '6381881348', status: 'active' },
   { id: -18, type: 'site_contact', label: 'Praveen', email: 'praveen@vyzagbioenergy.com', phone: '9739841093', status: 'active' },
-  { id: -19, type: 'site_contact', label: 'Rajesh Das', email: 'rajeshdas@refex.co.in', phone: '7014049317', status: 'active' },
-  { id: -20, type: 'site_contact', label: 'Nitesh Pawar', email: 'nitesh.p@refex.co.in', phone: '7489746407', status: 'active' },
+  { id: -19, type: 'site_contact', label: 'Rajesh Das', email: 'rajeshdas@sipl.local', phone: '7014049317', status: 'active' },
+  { id: -20, type: 'site_contact', label: 'Nitesh Pawar', email: 'nitesh.p@sipl.local', phone: '7489746407', status: 'active' },
 ];
 
 const DEFAULT_PROJECT_MANAGERS: PoSiteLookupRecord[] = [
-  { id: -101, type: 'project_manager', label: 'Palani', email: 'palani.c@refex.co.in', phone: '9766865267', status: 'active' },
-  { id: -102, type: 'project_manager', label: 'Ramesh', email: 'ramesh.c@refex.co.in', phone: '7550048222', status: 'active' },
-  { id: -103, type: 'project_manager', label: 'Sarath Kumar', email: 'sharathkumar.b@refex.co.in', phone: '8754444250', status: 'active' },
-  { id: -104, type: 'project_manager', label: 'Babu Rathinam', email: 'babu.r@refex.co.in', phone: '9600811102', status: 'active' },
-  { id: -105, type: 'project_manager', label: 'Jones Basil T', email: 'jones.t@refex.co.in', phone: '8220920195', status: 'active' },
-  { id: -106, type: 'project_manager', label: 'Sangeetha', email: 'sangeetha.r@refex.co.in', phone: '7305394575', status: 'active' },
-  { id: -107, type: 'project_manager', label: 'Chinna Ashok Kumar', email: 'chinna.ashok@refex.co.in', phone: '8122504180', status: 'active' },
+  { id: -101, type: 'project_manager', label: 'Palani', email: 'palani.c@sipl.local', phone: '9766865267', status: 'active' },
+  { id: -102, type: 'project_manager', label: 'Ramesh', email: 'ramesh.c@sipl.local', phone: '7550048222', status: 'active' },
+  { id: -103, type: 'project_manager', label: 'Sarath Kumar', email: 'sharathkumar.b@sipl.local', phone: '8754444250', status: 'active' },
+  { id: -104, type: 'project_manager', label: 'Babu Rathinam', email: 'babu.r@sipl.local', phone: '9600811102', status: 'active' },
+  { id: -105, type: 'project_manager', label: 'Jones Basil T', email: 'jones.t@sipl.local', phone: '8220920195', status: 'active' },
+  { id: -106, type: 'project_manager', label: 'Sangeetha', email: 'sangeetha.r@sipl.local', phone: '7305394575', status: 'active' },
+  { id: -107, type: 'project_manager', label: 'Chinna Ashok Kumar', email: 'chinna.ashok@sipl.local', phone: '8122504180', status: 'active' },
 ];
 
 function mergeLookups(defaults: PoSiteLookupRecord[], apiRows: PoSiteLookupRecord[]) {
@@ -431,6 +450,186 @@ function formatPoDateLabel(ymd: string) {
   const m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (!m) return ymd || '—';
   return `${m[3]}/${m[2]}/${m[1]}`;
+}
+
+/** SugarCRM / letterhead tokens such as $aos_quotes_inco_terms_c — never show these in the editor. */
+function containsMasterToken(html: string) {
+  return /\$aos_[a-z0-9_]+|\$accounts_[a-z0-9_]+|\$billing_[a-z0-9_]+|\[(?:Company|Vendor) Name\]/i.test(
+    String(html || '')
+  );
+}
+
+function clauseHeaderKey(clause: { termsHeader?: string }) {
+  return plainTextFromHtml(String(clause.termsHeader || ''))
+    .replace(/:/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function clausePlain(html: string) {
+  return plainTextFromHtml(html).replace(/\s+/g, ' ').trim();
+}
+
+function placeholderClauseHtml(value: string) {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  return escapeHtmlText(text).replace(/\n/g, '<br>');
+}
+
+function addressClauseHtml(raw: string) {
+  const text = String(raw || '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/\r\n/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (!text) return '';
+  return escapeHtmlText(text).replace(/\n/g, '<br>');
+}
+
+type MasterClauseContext = {
+  entity: string;
+  vendorName: string;
+  poNumber: string;
+  poDate: string;
+  prNumber: string;
+  subject: string;
+  quoteNo: string;
+  incoterms: string;
+  deliveryDate: string;
+  modeOfShipment: string;
+  paymentTerms: string;
+  notes: string;
+  siteAddress: string;
+  siteContactPerson: string;
+  siteContactPhone: string;
+  siteContactEmail: string;
+  projectManagerHo: string;
+  projectManagerContact: string;
+  projectManagerEmail: string;
+  invoicingAddress: string;
+  mailingAddress: string;
+};
+
+type ClauseFillBag = {
+  templates: PoLetterheadClause[];
+  lastAuto: Map<string, string>;
+};
+
+function emptyClauseFillBag(): ClauseFillBag {
+  return { templates: [], lastAuto: new Map() };
+}
+
+/** Replace master placeholders with the live PO values and drop any leftover AOS tokens. */
+function resolveMasterClauseHtml(html: string, ctx: MasterClauseContext) {
+  if (!html || !containsMasterToken(html)) return html;
+  const company = ctx.entity.trim() ? escapeHtmlText(ctx.entity.trim()) : '[Company Name]';
+  const vendor = ctx.vendorName.trim() ? escapeHtmlText(ctx.vendorName.trim()) : '[Vendor Name]';
+  const delivery = placeholderClauseHtml(ctx.deliveryDate ? formatPoDateLabel(ctx.deliveryDate) : '');
+  const poDate = placeholderClauseHtml(ctx.poDate ? formatPoDateLabel(ctx.poDate) : '');
+  return String(html)
+    .replace(/\[Company Name\]/gi, company)
+    .replace(/\[Vendor Name\]/gi, vendor)
+    .replace(/\$aos_quotes_company_name_c/gi, company)
+    .replace(/\$accounts_aos_quotes_1_name_name/gi, vendor)
+    .replace(/\$aos_quotes_number/gi, escapeHtmlText(ctx.poNumber || ''))
+    .replace(/\$aos_quotes_name/gi, '')
+    .replace(/\$aos_quotes_quote_no_c/gi, '')
+    .replace(/\$aos_quotes_rfq_no_c/gi, '')
+    .replace(/\$aos_quotes_inco_terms_c/gi, placeholderClauseHtml(ctx.incoterms))
+    .replace(/\$aos_quotes_delivery_schedule_c/gi, delivery)
+    .replace(/\$aos_quotes_shipment_mode_c/gi, placeholderClauseHtml(ctx.modeOfShipment))
+    .replace(/\$aos_quotes_payment_terms_c/gi, placeholderClauseHtml(ctx.paymentTerms))
+    .replace(/\$aos_quotes_notes_c/gi, placeholderClauseHtml(ctx.notes))
+    .replace(/\$aos_quotes_site_address_c/gi, addressClauseHtml(ctx.siteAddress))
+    .replace(/\$aos_quotes_contact_person_c/gi, placeholderClauseHtml(ctx.siteContactPerson))
+    .replace(/\$aos_quotes_site_contact_phone_c/gi, placeholderClauseHtml(ctx.siteContactPhone))
+    .replace(/\$aos_quotes_contact_person_mail_c/gi, placeholderClauseHtml(ctx.siteContactEmail))
+    .replace(/\$aos_quotes_project_manager_c/gi, placeholderClauseHtml(ctx.projectManagerHo))
+    .replace(/\$aos_quotes_projectmanagercontactnumber_c/gi, placeholderClauseHtml(ctx.projectManagerContact))
+    .replace(/\$aos_quotes_pm_email_c/gi, placeholderClauseHtml(ctx.projectManagerEmail))
+    .replace(/\$aos_quotes_invoicing_address_c/gi, addressClauseHtml(ctx.invoicingAddress))
+    .replace(/\$aos_quotes_original_address_c/gi, addressClauseHtml(ctx.mailingAddress))
+    .replace(/\$aos_invoices_company_name_c/gi, company)
+    .replace(/\$billing_account_name/gi, vendor)
+    .replace(/\$aos_invoices_wo_number_c/gi, escapeHtmlText(ctx.poNumber || ''))
+    .replace(/\$aos_invoices_create__c/gi, poDate)
+    .replace(/\$aos_invoices_ref_no_c/gi, placeholderClauseHtml(ctx.quoteNo || ctx.prNumber))
+    .replace(/\$aos_invoices_subject_c/gi, placeholderClauseHtml(ctx.subject))
+    .replace(/\$aos_invoices_scope_c/gi, placeholderClauseHtml(ctx.notes))
+    .replace(/\$aos_invoices_completion_schedule_c/gi, delivery)
+    .replace(/\$aos_invoices_payment_terms_c/gi, placeholderClauseHtml(ctx.paymentTerms))
+    .replace(/\$aos_invoices_notes_c/gi, placeholderClauseHtml(ctx.notes))
+    .replace(/\$aos_invoices_site_address_c/gi, addressClauseHtml(ctx.siteAddress))
+    .replace(/\$aos_invoices_site_contact_person_c/gi, placeholderClauseHtml(ctx.siteContactPerson))
+    .replace(/\$aos_invoices_site_contact_person_phone_c/gi, placeholderClauseHtml(ctx.siteContactPhone))
+    .replace(/\$aos_invoices_site_contact_person_mail_c/gi, placeholderClauseHtml(ctx.siteContactEmail))
+    .replace(/\$aos_invoices_projectmanageratho_c/gi, placeholderClauseHtml(ctx.projectManagerHo))
+    .replace(/\$aos_invoices_projectmanagercontactnumber_c/gi, placeholderClauseHtml(ctx.projectManagerContact))
+    .replace(/\$aos_invoices_projectmanageremail_c/gi, placeholderClauseHtml(ctx.projectManagerEmail))
+    .replace(/\$aos_invoices_invoice_address_c/gi, addressClauseHtml(ctx.invoicingAddress))
+    .replace(/\$aos_invoices_mailing_address_c/gi, addressClauseHtml(ctx.mailingAddress))
+    .replace(/\$aos_[a-z0-9_]+/gi, '')
+    .replace(/\$accounts_[a-z0-9_]+/gi, '')
+    .replace(/\$billing_[a-z0-9_]+/gi, '');
+}
+
+function adoptMasterTemplates(clauses: PoLetterheadClause[], bag: ClauseFillBag) {
+  bag.templates = (clauses || []).map((clause) => ({ ...clause }));
+  bag.lastAuto = new Map();
+}
+
+/** Fill master tokens. Leave a row alone once the buyer has typed over the auto value. */
+function fillMasterClauses(
+  clauses: PoLetterheadClause[],
+  bag: ClauseFillBag,
+  ctx: MasterClauseContext
+): PoLetterheadClause[] {
+  return (clauses || []).map((clause, index) => {
+    const key = clauseHeaderKey(clause) || `row-${index}`;
+    const template = bag.templates.find((row, i) => (clauseHeaderKey(row) || `row-${i}`) === key);
+    const templateHtml = String(template?.termsDescription || '');
+    const currentHtml = String(clause.termsDescription || '');
+    const headerHtml = String(clause.termsHeader || '');
+    const source = containsMasterToken(templateHtml)
+      ? templateHtml
+      : containsMasterToken(currentHtml)
+        ? currentHtml
+        : '';
+    if (!source && !containsMasterToken(headerHtml)) return clause;
+    if (!template && containsMasterToken(`${headerHtml}${currentHtml}`)) {
+      bag.templates = [...bag.templates, { ...clause }];
+    }
+    const resolved = source ? resolveMasterClauseHtml(source, ctx) : currentHtml;
+    const last = bag.lastAuto.get(key);
+    const userEdited = last != null && clausePlain(currentHtml) !== clausePlain(last);
+    if (userEdited) return clause;
+    const nextHeader = containsMasterToken(headerHtml) ? resolveMasterClauseHtml(headerHtml, ctx) : clause.termsHeader;
+    bag.lastAuto.set(key, resolved);
+    if (currentHtml === resolved && nextHeader === clause.termsHeader) return clause;
+    return { ...clause, termsHeader: nextHeader, termsDescription: resolved };
+  });
+}
+
+function presentMasterClauses(
+  clauses: PoLetterheadClause[],
+  bag: ClauseFillBag,
+  ctx: MasterClauseContext,
+  replaceTemplates = false
+) {
+  const hasTokens = (clauses || []).some((clause) =>
+    containsMasterToken(`${clause.termsHeader || ''}${clause.termsDescription || ''}`)
+  );
+  if (replaceTemplates || hasTokens) adoptMasterTemplates(clauses, bag);
+  return fillMasterClauses(clauses, bag, ctx);
 }
 
 /** Gap between doc-type words (spaces, nbsp, or inline tags like </strong>) */
@@ -726,7 +925,7 @@ function ClauseTableEditor({
             {rows.length} row{rows.length !== 1 ? 's' : ''}
           </span>
           <span className="px-2 py-0.5 bg-[#E3F2FD] text-[#1565C0] rounded text-xs font-medium">
-            Rich text · paste keeps bold · shown on {docLabel} PDF
+            Master values · shown on the {docLabel} PDF
           </span>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -1107,13 +1306,13 @@ function AnnexureIiTableEditor({
 }
 
 const SCM_PO_APPROVERS = [
-  { name: 'Meet G', email: 'meet.g@refex.co.in' },
-  { name: 'Rajeev V', email: 'rajeev.v@refex.co.in' },
+  { name: 'Meet G', email: 'meet.g@sipl.local' },
+  { name: 'Rajeev V', email: 'rajeev.v@sipl.local' },
 ] as const;
 
 const REQUESTER_PO_SIGNERS = [
-  { name: 'Mugesh', email: 'mugesh.m@refex.co.in' },
-  { name: 'Susmitha S', email: 'susmitha.s@refex.co.in' },
+  { name: 'Mugesh', email: 'mugesh.m@sipl.local' },
+  { name: 'Susmitha S', email: 'susmitha.s@sipl.local' },
 ] as const;
 
 function isRgmlEntityCode(code?: string | null, name?: string | null) {
@@ -1123,7 +1322,7 @@ function isRgmlEntityCode(code?: string | null, name?: string | null) {
 }
 
 function defaultScmApprover(code?: string | null, name?: string | null) {
-  const email = isRgmlEntityCode(code, name) ? 'meet.g@refex.co.in' : 'rajeev.v@refex.co.in';
+  const email = isRgmlEntityCode(code, name) ? 'meet.g@sipl.local' : 'rajeev.v@sipl.local';
   return SCM_PO_APPROVERS.find((row) => row.email === email) || SCM_PO_APPROVERS[1];
 }
 
@@ -1353,6 +1552,56 @@ export default function CreatePOPage() {
   const keepLocalDraftAfterSaveRef = useRef(false);
   const contextLoadSeq = useRef(0);
   const manualContextInitializedRef = useRef(false);
+  const termsFillRef = useRef<ClauseFillBag>(emptyClauseFillBag());
+  const annexureFillRef = useRef<ClauseFillBag>(emptyClauseFillBag());
+  const clauseContextRef = useRef<MasterClauseContext>({
+    entity: '',
+    vendorName: '',
+    poNumber: '',
+    poDate: '',
+    prNumber: '',
+    subject: '',
+    quoteNo: '',
+    incoterms: '',
+    deliveryDate: '',
+    modeOfShipment: '',
+    paymentTerms: '',
+    notes: '',
+    siteAddress: '',
+    siteContactPerson: '',
+    siteContactPhone: '',
+    siteContactEmail: '',
+    projectManagerHo: '',
+    projectManagerContact: '',
+    projectManagerEmail: '',
+    invoicingAddress: '',
+    mailingAddress: '',
+  });
+  clauseContextRef.current = {
+    entity: entity || '',
+    vendorName: isManualPoFlow
+      ? manualVendorName.trim() || vendorMeta.name.trim()
+      : pr?.recommendedVendor?.trim() || vendorMeta.name.trim() || '',
+    poNumber: poNumber || '',
+    poDate: poDate || '',
+    prNumber: (isManualPoFlow ? manualPrDetails.prNumber : pr?.prNumber) || '',
+    subject: poTermsDetails.subject || (isManualPoFlow ? manualPrDetails.title : pr?.title) || '',
+    quoteNo: poTermsDetails.quoteNo || '',
+    incoterms: normalizeIncoterm(incoterms),
+    deliveryDate: expectedDeliveryDate || '',
+    modeOfShipment: normalizeModeOfShipment(poTermsDetails.modeOfShipment),
+    paymentTerms: poTermsDetails.paymentTermsText || paymentTerms || '',
+    notes: specialInstructions || '',
+    siteAddress: poTermsDetails.siteAddress || deliveryAddress || '',
+    siteContactPerson: poTermsDetails.siteContactPerson || '',
+    siteContactPhone: poTermsDetails.siteContactPhone || '',
+    siteContactEmail: poTermsDetails.siteContactEmail || '',
+    projectManagerHo: poTermsDetails.projectManagerHo || '',
+    projectManagerContact: poTermsDetails.projectManagerContact || '',
+    projectManagerEmail: poTermsDetails.projectManagerEmail || '',
+    invoicingAddress: poTermsDetails.invoicingAddress || '',
+    mailingAddress: poTermsDetails.mailingAddress || '',
+  };
 
   const markDraftEdited = useCallback(() => {
     userEditedDraftRef.current = true;
@@ -1379,26 +1628,33 @@ export default function CreatePOPage() {
       const terms = res.data.terms || [];
       const annexure = res.data.annexure || [];
       let nextTerms = stripQuoteNoFromTermsClauses(adaptClausesForDocumentType(terms, targetDoc));
+      let nextAnnexure = adaptClausesForDocumentType(annexure, targetDoc);
+      const clauseCtx = clauseContextRef.current;
+      nextTerms = presentMasterClauses(nextTerms, termsFillRef.current, clauseCtx, true);
+      nextAnnexure = presentMasterClauses(nextAnnexure, annexureFillRef.current, clauseCtx, true);
       const sow = String(prScopeOfWorkRef.current || '').trim();
       if (sow) {
         nextTerms = nextTerms.map((c) => {
           const header = String(c.termsHeader || '').toLowerCase();
           if (!header.includes('scope of work')) return c;
-          const existing = String(c.termsDescription || '')
-            .replace(/<[^>]+>/g, ' ')
-            .replace(/\s+/g, ' ')
-            .trim();
-          if (existing) return c;
+          if (clausePlain(String(c.termsDescription || ''))) return c;
           const safe = sow
             .replace(/&/g, '&amp;')
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;')
             .replace(/\n/g, '<br/>');
-          return { ...c, termsDescription: `<p>${safe}</p>` };
+          const filled = { ...c, termsDescription: `<p>${safe}</p>` };
+          const key = clauseHeaderKey(c);
+          if (key) termsFillRef.current.lastAuto.set(key, filled.termsDescription);
+          return filled;
         });
       }
-      const nextAnnexure = adaptClausesForDocumentType(annexure, targetDoc);
-      setLetterheadHeader(adaptWordingForDocumentType(res.data.letterheadHeader || '', targetDoc));
+      setLetterheadHeader(
+        resolveMasterClauseHtml(
+          adaptWordingForDocumentType(res.data.letterheadHeader || '', targetDoc),
+          clauseCtx
+        )
+      );
       termsDraftRef.current = nextTerms;
       annexureDraftRef.current = nextAnnexure;
       setTermsClauses(nextTerms);
@@ -1433,6 +1689,8 @@ export default function CreatePOPage() {
       if (seq !== letterheadLoadSeq.current) return;
       if ((letterheadLockedRef.current || userEditedDraftRef.current) && !force) return;
       setLetterheadHeader('');
+      termsFillRef.current = emptyClauseFillBag();
+      annexureFillRef.current = emptyClauseFillBag();
       termsDraftRef.current = [];
       annexureDraftRef.current = [];
       setTermsClauses([]);
@@ -1874,6 +2132,38 @@ export default function CreatePOPage() {
   useEffect(() => {
     termsDraftRef.current = termsClauses;
   }, [termsClauses]);
+
+  useEffect(() => {
+    const ctx = clauseContextRef.current;
+    const nextTerms = fillMasterClauses(termsDraftRef.current, termsFillRef.current, ctx);
+    const nextAnnexure = fillMasterClauses(annexureDraftRef.current, annexureFillRef.current, ctx);
+    if (clauseListSignature(nextTerms) !== clauseListSignature(termsDraftRef.current)) {
+      termsDraftRef.current = nextTerms;
+      setTermsClauses(nextTerms);
+    }
+    if (clauseListSignature(nextAnnexure) !== clauseListSignature(annexureDraftRef.current)) {
+      annexureDraftRef.current = nextAnnexure;
+      setAnnexureClauses(nextAnnexure);
+    }
+  }, [
+    entity,
+    incoterms,
+    paymentTerms,
+    expectedDeliveryDate,
+    specialInstructions,
+    poNumber,
+    poDate,
+    poTermsDetails,
+    documentType,
+    deliveryAddress,
+    manualVendorName,
+    manualPrDetails.prNumber,
+    manualPrDetails.title,
+    vendorMeta.name,
+    pr?.recommendedVendor,
+    pr?.prNumber,
+    pr?.title,
+  ]);
   useEffect(() => {
     annexureDraftRef.current = annexureClauses;
   }, [annexureClauses]);
@@ -2232,7 +2522,12 @@ export default function CreatePOPage() {
     try {
       const alignedType = alignPoTypeWithDocument(poType, documentType);
       const res = await poLetterheadApi.get(alignedType);
-      const nextAnnexure = adaptClausesForDocumentType(res.data.annexure || [], documentType);
+      const nextAnnexure = presentMasterClauses(
+        adaptClausesForDocumentType(res.data.annexure || [], documentType),
+        annexureFillRef.current,
+        clauseContextRef.current,
+        true
+      );
       markDraftEdited();
       annexureDraftRef.current = nextAnnexure;
       setAnnexureClauses(nextAnnexure);
@@ -2431,11 +2726,19 @@ export default function CreatePOPage() {
       prevDocumentTypeRef.current = loadedDocType;
       const loadedTerms = (po.termsClauses as PoLetterheadClause[]) || [];
       const loadedAnnexure = (po.annexureClauses as PoLetterheadClause[]) || [];
-      setLetterheadHeader(
-        adaptWordingForDocumentType(String(po.letterheadHeader || ''), loadedDocType)
+      const adaptedAnnexure = presentMasterClauses(
+        adaptClausesForDocumentType(loadedAnnexure, loadedDocType),
+        annexureFillRef.current,
+        clauseContextRef.current
       );
-      setAnnexureClauses(adaptClausesForDocumentType(loadedAnnexure, loadedDocType));
-      annexureDraftRef.current = adaptClausesForDocumentType(loadedAnnexure, loadedDocType);
+      setLetterheadHeader(
+        resolveMasterClauseHtml(
+          adaptWordingForDocumentType(String(po.letterheadHeader || ''), loadedDocType),
+          clauseContextRef.current
+        )
+      );
+      setAnnexureClauses(adaptedAnnexure);
+      annexureDraftRef.current = adaptedAnnexure;
       {
         const loadedIi = parseAnnexureIi(po.annexureIiRows || po.annexureIiHtml || po.annexure_ii_html || '');
         const nextIi = loadedIi.length ? loadedIi : [emptyAnnexureIiRow()];
@@ -2461,8 +2764,13 @@ export default function CreatePOPage() {
             loadedDetails.modeOfShipment || (po as { modeOfShipment?: string }).modeOfShipment
           ),
         });
-        setTermsClauses(stripQuoteNoFromTermsClauses(adaptedTerms));
-        termsDraftRef.current = stripQuoteNoFromTermsClauses(adaptedTerms);
+        const shownTerms = presentMasterClauses(
+          stripQuoteNoFromTermsClauses(adaptedTerms),
+          termsFillRef.current,
+          clauseContextRef.current
+        );
+        setTermsClauses(shownTerms);
+        termsDraftRef.current = shownTerms;
         setLocationGstNo(loadedDetails.buyerGstNo || '');
         setLetterheadLocationKey(loadedDetails.letterheadLocationId || '');
       }
@@ -3767,9 +4075,13 @@ export default function CreatePOPage() {
     setEntity(String(po.entity || ''));
     setHeaderLogo(String(po.headerLogo || ''));
     setFooterLogo(String(po.footerLogo || ''));
-    setAnnexureClauses(
-      adaptClausesForDocumentType((po.annexureClauses as PoLetterheadClause[]) || [], nextDocType)
+    const adaptedAnnexure = presentMasterClauses(
+      adaptClausesForDocumentType((po.annexureClauses as PoLetterheadClause[]) || [], nextDocType),
+      annexureFillRef.current,
+      clauseContextRef.current
     );
+    setAnnexureClauses(adaptedAnnexure);
+    annexureDraftRef.current = adaptedAnnexure;
     {
       const loadedIi = parseAnnexureIi(po.annexureIiRows || po.annexureIiHtml || po.annexure_ii_html || '');
       if (loadedIi.length) setAnnexureIiRows(loadedIi);
@@ -3796,7 +4108,13 @@ export default function CreatePOPage() {
           loadedDetails.modeOfShipment || (po as { modeOfShipment?: string }).modeOfShipment
         ),
       });
-      setTermsClauses(stripQuoteNoFromTermsClauses(adaptedTerms));
+      const shownTerms = presentMasterClauses(
+        stripQuoteNoFromTermsClauses(adaptedTerms),
+        termsFillRef.current,
+        clauseContextRef.current
+      );
+      setTermsClauses(shownTerms);
+      termsDraftRef.current = shownTerms;
     }
 
     const refLineItems = ((po.lineItems as Array<Record<string, unknown>>) || []).map((li, index) => {
@@ -3942,9 +4260,23 @@ export default function CreatePOPage() {
     if (payload.letterheadHeader) setLetterheadHeader(payload.letterheadHeader);
     if (payload.referencePoNumber) setReferencePoNumber(payload.referencePoNumber);
     if (payload.termsClauses?.length) {
-      setTermsClauses(stripQuoteNoFromTermsClauses(payload.termsClauses as PoLetterheadClause[]));
+      const shownTerms = presentMasterClauses(
+        stripQuoteNoFromTermsClauses(payload.termsClauses as PoLetterheadClause[]),
+        termsFillRef.current,
+        clauseContextRef.current
+      );
+      termsDraftRef.current = shownTerms;
+      setTermsClauses(shownTerms);
     }
-    if (payload.annexureClauses?.length) setAnnexureClauses(payload.annexureClauses);
+    if (payload.annexureClauses?.length) {
+      const shownAnnexure = presentMasterClauses(
+        payload.annexureClauses,
+        annexureFillRef.current,
+        clauseContextRef.current
+      );
+      annexureDraftRef.current = shownAnnexure;
+      setAnnexureClauses(shownAnnexure);
+    }
     if (payload.poNumber) setImportedPoNumber(payload.poNumber);
     if (payload.vendorName) setImportedVendorName(payload.vendorName);
     if (payload.vendorEmail) setImportedVendorEmail(payload.vendorEmail);
@@ -4412,8 +4744,8 @@ export default function CreatePOPage() {
               <h1 className="text-lg font-bold text-gray-900">{poNumber}</h1>
               <p className="text-sm text-gray-500">
                 {user?.role === 'Requester'
-                  ? `Refex PO document — sent to ${requesterPoSigner.name} for sign and upload`
-                  : 'Refex PO document — sent for SCM Manager approval'}
+                  ? `SIPL PO document — sent to ${requesterPoSigner.name} for sign and upload`
+                  : 'SIPL PO document — sent for SCM Manager approval'}
               </p>
             </div>
             <div className="flex gap-2">
@@ -4583,52 +4915,112 @@ export default function CreatePOPage() {
 
   return (
     <DashboardLayout>
-      <div className="min-h-full">
-        {/* ── Top Header Bar ── */}
-        <div className="sticky top-0 z-20 bg-white border-b border-gray-200">
-          <div className="px-3 sm:px-6 lg:px-8 py-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                onClick={() => navigate(isEditMode ? editReturnPath : '/scm/create-po')}
-                className="w-8 h-8 flex items-center justify-center rounded-md border border-gray-200 bg-white hover:bg-gray-50 transition-colors cursor-pointer text-gray-500 shrink-0"
-                aria-label="Back"
-              >
-                <i className="ri-arrow-left-line"></i>
-              </button>
-              <h1 className="text-lg font-bold text-slate-900 whitespace-nowrap">
-                {isEditMode ? `Edit ${docLabel}` : `Create ${docLabel}`}
-              </h1>
-              <span
-                className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${
-                  isBuyerVerifyEdit
-                    ? 'bg-blue-100 text-blue-800'
+      <div className="cpr-fx min-h-full font-sans text-[#0F172A]">
+        <header className="cpr-hero">
+          <div className="cpr-art" aria-hidden="true" />
+          <div className="cpr-hero-bubbles" aria-hidden="true">
+            <i /><i /><i /><i /><i />
+          </div>
+          <div className="cpr-hero-inner">
+            <div className="cpr-hero-text min-w-0">
+              <div className="cpr-crumbs">
+                <button
+                  type="button"
+                  onClick={() => navigate(isEditMode ? editReturnPath : '/scm/create-po')}
+                >
+                  Create PO
+                </button>
+                <i className="ri-arrow-right-s-line"></i>
+                <span>{isEditMode ? `Edit ${docLabel}` : `New ${docLabel}`}</span>
+              </div>
+              <h1 className="cpr-title">{isEditMode ? `Edit ${docLabel}` : `New ${docLabel}`}</h1>
+              <p className="cpr-sub">
+                Fill the document the same way as a purchase request — site, vendor, items, then terms.
+              </p>
+              <div className="cpr-chips">
+                <span className="cpr-chip cpr-chip-dept">
+                  {isBuyerVerifyEdit
+                    ? 'Approved PO verification'
                     : isRejectedResubmit
-                      ? 'bg-rose-100 text-rose-700'
+                      ? 'Rejected — revise & resend'
                       : isEditMode && poEditStatus && poEditStatus !== 'draft'
-                        ? 'bg-amber-100 text-amber-800'
-                        : 'bg-orange-100 text-orange-700'
-                }`}
-              >
-                {isBuyerVerifyEdit
-                  ? 'Approved PO verification'
-                  : isRejectedResubmit
-                    ? 'Rejected — revise & resend'
-                    : isEditMode && poEditStatus && poEditStatus !== 'draft'
-                      ? 'Pending Review'
-                      : 'Draft'}
-              </span>
-              {draftSaved && (
-                <span className="flex items-center gap-1 text-xs text-emerald-600 font-medium">
-                  <i className="ri-checkbox-circle-fill"></i> Saved
+                        ? 'Pending Review'
+                        : 'Draft'}
                 </span>
-              )}
-              {autoSaving && !draftSaved && (
-                <span className="flex items-center gap-1 text-xs text-gray-500 font-medium">
-                  <i className="ri-loader-4-line animate-spin"></i> Saving…
+                <span className="cpr-chip cpr-chip-dept">
+                  <i className="ri-store-2-line mr-1"></i>
+                  {isManualPoFlow ? manualVendorName || 'Vendor not set' : pr?.recommendedVendor || 'Vendor not set'}
                 </span>
-              )}
+                <span className="cpr-chip cpr-chip-dept">
+                  <i className="ri-calendar-line mr-1"></i>
+                  {formatPoDateLabel(poDate)}
+                </span>
+                {draftSaved && (
+                  <span className="cpr-chip cpr-chip-dept">
+                    <i className="ri-checkbox-circle-fill mr-1"></i> Saved
+                  </span>
+                )}
+                {autoSaving && !draftSaved && (
+                  <span className="cpr-chip cpr-chip-dept">
+                    <i className="ri-loader-4-line animate-spin mr-1"></i> Saving…
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="cpr-hero-side">
+              <div className="cpr-stats">
+                <div className="cpr-stat">
+                  <span className="cpr-stat-ic tone-teal"><i className="ri-file-list-3-line"></i></span>
+                  <div className="min-w-0">
+                    <small>{docNoLabel}</small>
+                    <b className="cpr-stat-accent truncate">{poNumber || 'Auto on send'}</b>
+                  </div>
+                </div>
+                <div className="cpr-stat">
+                  <span className="cpr-stat-ic tone-green"><i className="ri-money-rupee-circle-line"></i></span>
+                  <div className="min-w-0">
+                    <small>Total Amount</small>
+                    <b className="truncate tabular-nums">{fmt(grandTotal)}</b>
+                  </div>
+                </div>
+                <div className="cpr-stat">
+                  <span className="cpr-stat-ic tone-violet"><i className="ri-shopping-cart-2-line"></i></span>
+                  <div className="min-w-0">
+                    <small>Line Items</small>
+                    <b className="tabular-nums">{lineItems.length}</b>
+                  </div>
+                </div>
+              </div>
+              <div className="cpr-status">
+                <span className="cpr-status-msg">
+                  <i className="cpr-status-dot" />
+                  {isEditMode ? `Editing this ${docLabel.toLowerCase()}` : `Starting a new ${docLabel.toLowerCase()}`}
+                </span>
+                <span className="cpr-status-count">
+                  {lineItems.length === 0
+                    ? 'No items yet'
+                    : `${lineItems.filter((item) => item.unitPrice > 0).length}/${lineItems.length} priced`}
+                </span>
+                <div className="cpr-status-track">
+                  <div
+                    className="cpr-status-fill"
+                    style={{
+                      width: `${
+                        lineItems.length
+                          ? (lineItems.filter((item) => item.unitPrice > 0).length / lineItems.length) * 100
+                          : 0
+                      }%`,
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </header>
 
-              <div className="flex items-center gap-2 ml-auto flex-wrap justify-end">
+        <div className="cpr-body w-full min-w-0 max-w-full space-y-4 pt-3">
+        <div className="flex flex-wrap items-center justify-end gap-2 rounded-[20px] border border-white bg-white/95 px-3 py-3 shadow-[0_14px_36px_-22px_rgba(13,95,110,0.35)]">
+              <div className="flex items-center gap-2 flex-wrap justify-end">
                 {isEditMode && (
                   <input
                     type="text"
@@ -4754,72 +5146,41 @@ export default function CreatePOPage() {
               </div>
             </div>
 
-            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-500">
-              <label className="inline-flex items-center gap-1.5 min-w-0">
-                <span className="shrink-0 font-medium">{docNoLabel}</span>
-                <input
-                  type="text"
-                  value={poNumber}
-                  onChange={(e) => handlePoNumberChange(e.target.value)}
-                  onBlur={() => setPoNumber((v) => v.trim().slice(0, 40))}
-                        placeholder="Select entity to auto-fill"
-                        maxLength={40}
-                        className="font-semibold text-[#1565C0] bg-white border border-gray-200 rounded-md px-2 py-1 w-[13rem] text-xs focus:outline-none focus:ring-2 focus:ring-[#1E88E5]"
-                />
-              </label>
-              <span>
-                Date: <span className="font-semibold text-slate-700">{formatPoDateLabel(poDate)}</span>
-              </span>
-              <span className="truncate max-w-[220px]" title={isManualPoFlow ? manualVendorName : pr.recommendedVendor}>
-                Vendor:{' '}
-                <span className="font-semibold text-slate-700">
-                  {isManualPoFlow ? manualVendorName || '—' : pr.recommendedVendor}
-                </span>
-              </span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-0 px-3 sm:px-6 lg:px-8">
-            {(
-              [
-                { key: 'details' as const, n: 1, title: 'Basic Details', sub: 'PO number, site & vendor' },
-                { key: 'lineItems' as const, n: 2, title: 'Line Items', sub: 'Qty, price & GST' },
-                { key: 'terms' as const, n: 3, title: 'Terms & Conditions', sub: 'Letterhead, clauses & annexure' },
-                { key: 'preview' as const, n: 4, title: 'Preview', sub: 'Review before send' },
-              ]
-            ).map((step) => {
-              const active = activeTab === step.key;
-              return (
+        <div className="cpr-steps">
+          {(
+            [
+              { key: 'details' as const, title: 'Basic Details', icon: 'ri-file-text-line' },
+              { key: 'lineItems' as const, title: 'Line Items', icon: 'ri-shopping-cart-2-line' },
+              { key: 'terms' as const, title: 'Terms', icon: 'ri-file-list-3-line' },
+              { key: 'preview' as const, title: 'Preview', icon: 'ri-eye-line' },
+            ]
+          ).map((step, index, steps) => {
+            const active = activeTab === step.key;
+            const activeIdx = steps.findIndex((item) => item.key === activeTab);
+            const done = index < activeIdx;
+            return (
+              <div key={step.key} className="flex min-w-0 flex-1 items-center">
+                {index > 0 ? (
+                  <i className={`cpr-step-sep ri-arrow-right-s-line${done || active ? ' is-on' : ''}`} aria-hidden />
+                ) : null}
                 <button
-                  key={step.key}
                   type="button"
                   onClick={() => setActiveTab(step.key)}
-                  className={`flex items-center gap-2.5 px-2 sm:px-3 pb-2.5 pt-1 cursor-pointer border-b-[3px] transition-colors text-left ${
-                    active ? 'border-[#1E88E5] bg-[#E3F2FD]/40' : 'border-transparent hover:bg-gray-50'
-                  }`}
+                  className={`cpr-step${active ? ' is-active' : ''}${done ? ' is-done' : ''}`}
                 >
-                  <span
-                    className={`w-7 h-7 flex items-center justify-center rounded-full text-xs font-bold shrink-0 ${
-                      active ? 'bg-[#1E88E5] text-white' : 'bg-gray-200 text-slate-500'
-                    }`}
-                  >
-                    {step.n}
+                  <span className="cpr-step-ic">
+                    <i className={done && !active ? 'ri-check-line' : step.icon}></i>
+                    {step.key === 'lineItems' && lineItems.length > 0 ? (
+                      <span className="cpr-step-badge">{lineItems.length}</span>
+                    ) : null}
                   </span>
-                  <span className="min-w-0">
-                    <span className={`block text-sm font-semibold leading-tight ${active ? 'text-[#1565C0]' : 'text-slate-600'}`}>
-                      {step.title}
-                    </span>
-                    <span className={`hidden sm:block text-[11px] mt-0.5 leading-tight ${active ? 'text-[#1E88E5]' : 'text-gray-400'}`}>
-                      {step.sub}
-                    </span>
-                  </span>
+                  <span className="cpr-step-label">{step.title}</span>
+                  {active ? <i className="cpr-step-go ri-arrow-right-s-line" aria-hidden /> : null}
                 </button>
-              );
-            })}
-          </div>
+              </div>
+            );
+          })}
         </div>
-
-        <div className="px-3 sm:px-6 lg:px-8 py-4 sm:py-6">
           {/* ══════════════════════════════════════════
               TAB 1 — BASIC DETAILS
           ══════════════════════════════════════════ */}
@@ -4827,14 +5188,14 @@ export default function CreatePOPage() {
             <div className="space-y-5">
 
                 {/* Basic Details — PR, PO number, site & delivery */}
-                <div className="bg-white rounded-xl border border-gray-200 p-5 sm:p-6 shadow-sm space-y-6">
-                  <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 flex items-center justify-center bg-[#E3F2FD] rounded-lg">
-                      <i className="ri-file-text-line text-[#1E88E5]"></i>
+                <div className="relative overflow-hidden rounded-2xl border border-white bg-white p-5 shadow-sm sm:p-6 space-y-6">
+                  <div className="cpr-sec-head -mx-5 -mt-5 mb-1 flex items-center gap-3 sm:-mx-6 sm:-mt-6">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-xl">
+                      <i className="ri-file-text-line"></i>
                     </div>
                     <div>
-                      <h3 className="text-sm font-bold text-gray-900">Basic Details</h3>
-                      <p className="text-xs text-gray-500">
+                      <h2 className="text-sm font-semibold text-[#0F172A]">Basic Details</h2>
+                      <p className="text-xs text-[#64748B]">
                         {docLabel} number, PR reference, site and delivery details
                       </p>
                     </div>
@@ -4994,28 +5355,28 @@ export default function CreatePOPage() {
                   )}
 
                   {!isManualPoFlow && (
-                    <div className="rounded-xl bg-gradient-to-r from-[#1E88E5] to-[#1565C0] p-4 sm:p-5 text-white">
+                    <div className="rounded-2xl border border-[#d7eef2] bg-[#f4fbfc] p-4 sm:p-5">
                       <div className="flex items-start justify-between gap-4 flex-wrap">
-                        <div>
-                          <p className="text-sky-100 text-xs font-medium uppercase tracking-wider mb-1">Purchase Request</p>
-                          <h2 className="text-lg font-bold">{pr.title}</h2>
-                          <div className="flex items-center gap-4 mt-2 text-sm text-sky-100 flex-wrap">
-                            <span className="flex items-center gap-1.5"><i className="ri-hashtag"></i>{pr.prNumber}</span>
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#0f6b7a] mb-1">Purchase Request</p>
+                          <h2 className="text-lg font-bold text-[#0F172A]">{pr.title}</h2>
+                          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-[#3a4656]">
+                            <span className="flex items-center gap-1.5"><i className="ri-hashtag text-[#0f6b7a]"></i>{pr.prNumber}</span>
                             {(pr.entityCode || pr.entityName) && (
                               <span className="flex items-center gap-1.5">
-                                <i className="ri-building-2-line"></i>
+                                <i className="ri-building-2-line text-[#0f6b7a]"></i>
                                 {pr.entityCode ? `${pr.entityCode}${pr.entityName ? ` — ${pr.entityName}` : ''}` : pr.entityName}
                               </span>
                             )}
-                            <span className="flex items-center gap-1.5"><i className="ri-building-line"></i>{pr.department}</span>
-                            <span className="flex items-center gap-1.5"><i className="ri-user-line"></i>{pr.requester}</span>
-                            <span className="flex items-center gap-1.5"><i className="ri-calendar-line"></i>Required: {pr.requiredDate}</span>
+                            <span className="flex items-center gap-1.5"><i className="ri-building-line text-[#0f6b7a]"></i>{pr.department}</span>
+                            <span className="flex items-center gap-1.5"><i className="ri-user-line text-[#0f6b7a]"></i>{pr.requester}</span>
+                            <span className="flex items-center gap-1.5"><i className="ri-calendar-line text-[#0f6b7a]"></i>Required: {pr.requiredDate}</span>
                           </div>
                         </div>
-                        <div className="text-right">
-                          <p className="text-sky-100 text-xs mb-1">Estimated Value</p>
-                          <p className="text-2xl font-bold">{fmt(pr.amount ?? grandTotal)}</p>
-                          <span className="inline-block mt-1 px-2 py-0.5 bg-white/20 rounded-full text-xs font-medium">
+                        <div className="rounded-xl bg-white px-4 py-3 text-right shadow-sm">
+                          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6b7684]">Estimated Value</p>
+                          <p className="text-2xl font-bold text-[#0f6b7a]">{fmt(pr.amount ?? grandTotal)}</p>
+                          <span className="mt-1 inline-block rounded-full bg-[#e6f6f8] px-2 py-0.5 text-xs font-medium text-[#0f6b7a]">
                             {pr.requestType}
                           </span>
                         </div>
@@ -5684,7 +6045,7 @@ export default function CreatePOPage() {
                     <thead>
                       <tr className="bg-gray-50 border-b border-gray-100">
                         <th className="px-2 py-2.5 text-left text-[11px] font-semibold text-gray-500 uppercase tracking-wide w-9">#</th>
-                        <th className="px-2 py-2.5 text-left text-[11px] font-semibold text-gray-500 uppercase tracking-wide min-w-[140px]">Item Name</th>
+                        <th className="px-2 py-2.5 text-left text-[11px] font-semibold text-gray-500 uppercase tracking-wide min-w-[220px]">Item Name</th>
                         <th className="px-2 py-2.5 text-left text-[11px] font-semibold text-gray-500 uppercase tracking-wide min-w-[200px]">Item Description</th>
                         <th className="px-2 py-2.5 text-center text-[11px] font-semibold text-gray-500 uppercase tracking-wide w-20">Qty</th>
                         <th className="px-2 py-2.5 text-center text-[11px] font-semibold text-gray-500 uppercase tracking-wide w-24">Unit</th>
@@ -5702,21 +6063,21 @@ export default function CreatePOPage() {
                             </span>
                           </td>
                           <td className="px-2 py-2.5 align-top">
-                            <input
-                              type="text"
+                            <textarea
                               value={item.itemName || ''}
                               onChange={(e) => handleItemNameChange(item.id, e.target.value)}
                               placeholder="Item name"
-                              className="w-full px-2.5 py-1.5 border border-gray-200 rounded-lg text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#1E88E5] focus:border-transparent bg-gray-50"
+                              rows={3}
+                              className="po-item-text w-full px-2.5 py-1.5 border border-gray-200 rounded-lg text-sm font-medium leading-snug focus:outline-none focus:ring-2 focus:ring-[#1E88E5] focus:border-transparent bg-gray-50 resize-y"
                             />
                           </td>
                           <td className="px-2 py-2.5 align-top">
-                            <RichTextEditor
-                              editorKey={`li-desc-${item.id}`}
-                              value={item.description || ''}
-                              onChange={(html) => handleDescriptionChange(item.id, html)}
-                              placeholder="Item description..."
-                              minHeight={56}
+                            <textarea
+                              value={descriptionForTextarea(item.description || '')}
+                              onChange={(e) => handleDescriptionChange(item.id, e.target.value)}
+                              placeholder="Item description"
+                              rows={3}
+                              className="po-item-text w-full px-2.5 py-1.5 border border-gray-200 rounded-lg text-sm leading-snug focus:outline-none focus:ring-2 focus:ring-[#1E88E5] focus:border-transparent bg-gray-50 resize-y"
                             />
                           </td>
                           <td className="px-2 py-2.5 align-top">
@@ -5886,6 +6247,19 @@ export default function CreatePOPage() {
           ══════════════════════════════════════════ */}
           {activeTab === 'terms' && (
             <div className="space-y-5">
+            <div className="rounded-xl border border-[#BBDEFB] bg-[#E3F2FD]/70 px-5 py-4 flex gap-3 items-start">
+              <div className="w-9 h-9 rounded-lg bg-white text-[#1565C0] flex items-center justify-center shrink-0 shadow-sm">
+                <i className="ri-file-list-3-line"></i>
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-[#0D47A1]">Terms from the master</p>
+                <p className="text-xs text-[#1565C0] mt-0.5 leading-relaxed">
+                  Clauses load from the PO Type Master. Incoterms, delivery, payment, shipment, site, and notes
+                  are filled from this {docLabel.toLowerCase()}. System variable names stay hidden. Open Preview
+                  to see these clauses on the PDF.
+                </p>
+              </div>
+            </div>
             {/* Document Type — Purchase Order / Work Order (drives all headings below) */}
             <div className="bg-white rounded-xl border border-gray-200 p-5 shadow-sm">
               <label className="block text-xs font-semibold text-gray-600 mb-2">
@@ -6194,7 +6568,7 @@ export default function CreatePOPage() {
                 <div className="px-5 py-3 border-b border-gray-100 bg-gray-50 flex items-center justify-between">
                   <div>
                     <h3 className="text-sm font-bold text-gray-900">PO Document Preview</h3>
-                    <p className="text-xs text-gray-500">Refex letterhead format with line items, terms, and annexure</p>
+                    <p className="text-xs text-gray-500">SIPL letterhead format with line items, terms, and annexure</p>
                   </div>
                   <div className="flex items-center gap-2">
                     <button
@@ -6640,7 +7014,7 @@ export default function CreatePOPage() {
                   <label className="block">
                     <span className="sr-only">SCM Manager approver</span>
                     <select
-                      value={scmManager?.email || 'rajeev.v@refex.co.in'}
+                      value={scmManager?.email || 'rajeev.v@sipl.local'}
                       onChange={(e) => {
                         const picked = SCM_PO_APPROVERS.find((row) => row.email === e.target.value);
                         if (picked) setScmManager({ name: picked.name, email: picked.email });

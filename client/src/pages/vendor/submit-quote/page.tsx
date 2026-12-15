@@ -204,7 +204,7 @@ export default function VendorSubmitQuotePage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+      <div className="min-h-screen bg-[#f3fafc] flex items-center justify-center">
         <p className="text-sm text-gray-500">Loading RFQ…</p>
       </div>
     );
@@ -212,16 +212,16 @@ export default function VendorSubmitQuotePage() {
 
   if (error && !rfqData) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
-        <div className="bg-white border border-red-200 rounded-xl p-6 max-w-md text-sm text-red-700">{error}</div>
+      <div className="min-h-screen bg-[#f3fafc] flex items-center justify-center p-4">
+        <div className="bg-white border border-red-200 rounded-2xl p-6 max-w-md text-sm text-red-700 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)]">{error}</div>
       </div>
     );
   }
 
   if (success) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
-        <div className="bg-white border border-emerald-200 rounded-xl p-8 max-w-md text-center">
+      <div className="min-h-screen bg-[#f3fafc] flex items-center justify-center p-4">
+        <div className="bg-white border border-emerald-200 rounded-2xl p-8 max-w-md text-center shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)]">
           <i className="ri-checkbox-circle-fill text-4xl text-emerald-500"></i>
           <h1 className="text-lg font-bold text-gray-900 mt-3">Quotation Submitted</h1>
           <p className="text-sm text-gray-500 mt-2">Thank you. The buyer has been notified.</p>
@@ -296,10 +296,10 @@ export default function VendorSubmitQuotePage() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 to-white py-10 px-4">
+    <div className="min-h-screen bg-[#f3fafc] py-10 px-4">
       <div className="max-w-4xl mx-auto">
         <div className="text-center mb-8">
-          <div className="inline-flex items-center gap-2 px-3 py-1 bg-[#E3F2FD] text-[#1565C0] rounded-full text-xs font-bold mb-3">
+          <div className="inline-flex items-center gap-2 px-3 py-1 bg-[#e6f6f8] text-[#0f6b7a] rounded-full text-xs font-bold mb-3">
             Round {invitation.round}
           </div>
           <h1 className="text-2xl font-bold text-gray-900">Submit Quotation</h1>
@@ -322,7 +322,7 @@ export default function VendorSubmitQuotePage() {
         )}
 
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm mb-6 overflow-hidden">
-          <div className="bg-[#1565C0] px-6 py-4 text-white">
+          <div className="bg-gradient-to-r from-[#138899] to-[#0b5361] px-6 py-4 text-white">
             <p className="text-xs opacity-80">Purchase Request</p>
             <p className="text-lg font-bold">{pr.prNumber}</p>
             <p className="text-sm opacity-90">{pr.title}</p>
@@ -475,7 +475,7 @@ export default function VendorSubmitQuotePage() {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full py-3 bg-[#1E88E5] text-white font-semibold rounded-lg hover:bg-[#1565C0] disabled:opacity-50"
+              className="w-full py-3 bg-[#0f6b7a] text-white font-semibold rounded-xl hover:bg-[#0b5361] disabled:opacity-50"
             >
               {submitting ? 'Submitting...' : `Submit Quotation · ${formatCurrency(quoteTotal)}`}
             </button>
@@ -505,7 +505,7 @@ export default function VendorSubmitQuotePage() {
                   setZeroConfirm(false);
                   void handleSubmit(e as unknown as FormEvent, true);
                 }}
-                className="px-4 py-2 text-sm font-semibold text-white bg-[#1E88E5] rounded-lg hover:bg-[#1565C0]"
+                className="px-4 py-2 text-sm font-semibold text-white bg-[#0f6b7a] rounded-xl hover:bg-[#0b5361]"
               >
                 Submit anyway
               </button>

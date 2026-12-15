@@ -3,7 +3,7 @@
  * Creates related PRs with pending RFQ_ENTRY tasks assigned to Reginold.
  *
  * Usage: node scripts/seed-it-rfq-combine-demo.js
- * Login: reginold.j@refex.co.in / demo1234
+ * Login: reginold.j@sipl.local / demo1234
  * Open /requester/rfq-entry → select IT + New Joiners → Group RFQs
  */
 import bcrypt from 'bcryptjs';

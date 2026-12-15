@@ -5,9 +5,7 @@ import ProtectedRoute from '../components/feature/ProtectedRoute';
 const HomePage = lazy(() => import('../pages/home/page'));
 const LoginPage = lazy(() => import('../pages/login/page'));
 const LogoutPage = lazy(() => import('../pages/logout/page'));
-const RefexOneSsoPage = lazy(() => import('../pages/auth/refexone/page'));
-const RefexOneCallbackPage = lazy(() => import('../pages/auth/refexone/callback'));
-const RefexOneLaunchPage = lazy(() => import('../pages/auth/refexone/launch'));
+const RedirectToSiplLogin = lazy(() => import('../pages/auth/refexone/redirectToSiplLogin'));
 const DashboardPage = lazy(() => import('../pages/dashboard/page'));
 const FinancialPoDetailPage = lazy(() => import('../pages/dashboard/po-detail/page'));
 const FinancialEntityDetailPage = lazy(() => import('../pages/dashboard/entity-detail/page'));
@@ -81,15 +79,15 @@ const routes: RouteObject[] = [
   },
   {
     path: '/auth/refexone',
-    element: <RefexOneSsoPage />,
+    element: <RedirectToSiplLogin />,
   },
   {
     path: '/auth/refexone/launch',
-    element: <RefexOneLaunchPage />,
+    element: <RedirectToSiplLogin />,
   },
   {
     path: '/auth/refexone/callback',
-    element: <RefexOneCallbackPage />,
+    element: <RedirectToSiplLogin />,
   },
   {
     path: '/vendor/submit-quote/:token',

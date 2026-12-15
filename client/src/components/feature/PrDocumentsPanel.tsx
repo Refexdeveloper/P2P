@@ -73,10 +73,10 @@ export default function PrDocumentsPanel({
       <div className={`flex items-start gap-3 ${compact ? 'mb-3' : 'mb-4'}`}>
         <div
           className={`rounded-lg flex items-center justify-center shrink-0 ${
-            compact ? 'w-9 h-9 bg-indigo-50' : 'w-10 h-10 bg-indigo-100'
+            compact ? 'w-9 h-9 bg-teal-50' : 'w-10 h-10 bg-teal-100'
           }`}
         >
-          <i className={`ri-file-list-3-line text-indigo-600 ${compact ? 'text-lg' : 'text-xl'}`} />
+          <i className={`ri-file-list-3-line text-teal-600 ${compact ? 'text-lg' : 'text-xl'}`} />
         </div>
         <div className="min-w-0">
           <h4 className={`font-semibold text-gray-900 ${compact ? 'text-sm' : 'text-base'}`}>
@@ -106,7 +106,7 @@ export default function PrDocumentsPanel({
               className="flex items-center gap-3 rounded-xl border border-gray-200 bg-gray-50 px-3 py-2.5"
             >
               <div className="w-9 h-9 rounded-lg bg-white border border-gray-200 flex items-center justify-center shrink-0">
-                <i className="ri-file-text-line text-indigo-600" />
+                <i className="ri-file-text-line text-teal-600" />
               </div>
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium text-gray-900 truncate" title={file.fileName}>
@@ -121,7 +121,7 @@ export default function PrDocumentsPanel({
                 type="button"
                 disabled={busyId === file.id}
                 onClick={() => void openFile(file)}
-                className="px-3 py-1.5 border border-indigo-200 text-indigo-700 bg-white rounded-lg text-xs font-semibold hover:bg-indigo-50 disabled:opacity-50 whitespace-nowrap"
+                className="px-3 py-1.5 border border-teal-200 text-teal-700 bg-white rounded-lg text-xs font-semibold hover:bg-teal-50 disabled:opacity-50 whitespace-nowrap"
               >
                 {busyId === file.id ? 'Opening…' : 'Open'}
               </button>

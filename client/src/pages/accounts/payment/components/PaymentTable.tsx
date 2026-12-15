@@ -1,183 +1,156 @@
-import { InvoiceData, PaymentStatus } from '../../../../mocks/invoice-data';
+import { Fragment, type CSSProperties } from 'react';
+import type { InvoiceData } from '../../../../mocks/invoice-data';
+import type { LedgerActions } from '../../../../components/feature/PoLedger';
+import PaymentExpandedRow from './PaymentExpandedRow';
+import { isOverdue, isPartPaid, money, niceDate } from '../paymentStatus';
 
-interface PaymentTableProps {
+interface Props {
   invoices: InvoiceData[];
-  expandedRow: string | null;
-  onToggleRow: (invoiceNumber: string) => void;
+  expandedRow: number | null;
+  /** This user may send an approved invoice back. */
+  canDecide: boolean;
+  onToggleRow: (id: number) => void;
   onUploadPayment: (invoice: InvoiceData) => void;
-  renderExpanded: (invoice: InvoiceData) => React.ReactNode;
+  onSendBack: (invoice: InvoiceData) => void;
+  actions: LedgerActions;
 }
 
-export default function PaymentTable({
-  invoices,
-  expandedRow,
-  onToggleRow,
-  onUploadPayment,
-  renderExpanded,
-}: PaymentTableProps) {
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('en-IN', {
-      style: 'currency',
-      currency: 'INR',
-      maximumFractionDigits: 0,
-    }).format(amount);
-  };
+function StatusBadge({ invoice }: { invoice: InvoiceData }) {
+  if (invoice.paymentStatus === 'Paid') return <span className="mfx-badge green">Paid</span>;
+  if (invoice.grnRejected) return <span className="mfx-badge red" title="This invoice cannot be paid">GRN rejected</span>;
+  if (isOverdue(invoice)) return <span className="mfx-badge red">Overdue</span>;
+  if (isPartPaid(invoice)) return <span className="mfx-badge teal">Part paid</span>;
+  return <span className="mfx-badge orange">To pay</span>;
+}
 
-  const formatDate = (dateStr: string) => {
-    const date = new Date(dateStr);
-    return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-  };
+const stageText = ({ stage }: InvoiceData) => (stage ? `${stage.label} · ${stage.no} of ${stage.count}` : '');
 
-  const getPaymentStatusBadge = (status: PaymentStatus) => {
-    const styles: Record<PaymentStatus, string> = {
-      'Pending Payment': 'bg-amber-50 text-amber-700 border-amber-200',
-      'Paid': 'bg-emerald-50 text-emerald-700 border-emerald-200',
-      'Overdue': 'bg-red-50 text-red-700 border-red-200',
-    };
-    return (
-      <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium border whitespace-nowrap ${styles[status]}`}>
-        {status}
-      </span>
-    );
-  };
+const toneOf = (invoice: InvoiceData) =>
+  invoice.paymentStatus === 'Paid' ? 'green' : invoice.grnRejected || isOverdue(invoice) ? 'red' : 'orange';
 
-  const isOverdue = (dueDate: string, paymentStatus?: PaymentStatus) => {
-    if (paymentStatus === 'Paid') return false;
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const due = new Date(dueDate);
-    due.setHours(0, 0, 0, 0);
-    return due < today;
-  };
+export default function PaymentTable({ invoices, expandedRow, canDecide, onToggleRow, onUploadPayment, onSendBack, actions }: Props) {
+  const payButton = (invoice: InvoiceData) =>
+    invoice.paymentStatus !== 'Paid' && !invoice.grnRejected ? (
+      <button type="button" onClick={() => onUploadPayment(invoice)} className="tfx-btn primary mfx-rowbtn">
+        <i className="ri-bank-card-line" aria-hidden></i> {isPartPaid(invoice) ? 'Pay the rest' : 'Record payment'}
+      </button>
+    ) : null;
+  const details = (invoice: InvoiceData) => (
+    <PaymentExpandedRow invoice={invoice} canDecide={canDecide} onUploadPayment={onUploadPayment} onSendBack={onSendBack} actions={actions} />
+  );
 
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full">
-        <thead>
-          <tr className="border-b border-gray-200 bg-gray-50">
-            <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
-              Invoice #
-            </th>
-            <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
-              Vendor
-            </th>
-            <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
-              PO / GRN
-            </th>
-            <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
-              Department
-            </th>
-            <th className="px-4 py-3 text-right text-xs font-semibold text-gray-600 uppercase tracking-wider">
-              Invoice Amount
-            </th>
-            <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
-              Due Date
-            </th>
-            <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
-              Payment Status
-            </th>
-            <th className="px-4 py-3 text-center text-xs font-semibold text-gray-600 uppercase tracking-wider">
-              Actions
-            </th>
-          </tr>
-        </thead>
-        <tbody className="bg-white divide-y divide-gray-200">
-          {invoices.length === 0 ? (
+    <>
+      {/* Phone / tablet */}
+      <div className="space-y-3 p-3 min-[992px]:hidden">
+        {invoices.map((invoice) => {
+          const open = expandedRow === invoice.id;
+          return (
+            <div key={invoice.id} className={`mfx-card ${open ? 'is-open' : ''}`}>
+              <button type="button" aria-expanded={open} onClick={() => onToggleRow(invoice.id || 0)} className="block w-full cursor-pointer text-left">
+                <span className="flex items-start justify-between gap-3">
+                  <span className="min-w-0 break-words text-sm font-bold text-[#0f6b7a]">{invoice.invoiceNumber}</span>
+                  <i className={`text-xl leading-none text-[#0f6b7a] ${open ? 'ri-arrow-up-s-line' : 'ri-arrow-down-s-line'}`} aria-hidden></i>
+                </span>
+                <span className="mt-1.5 block text-sm font-semibold text-[#16222f]">{invoice.vendor}</span>
+                <span className="mt-0.5 block text-[13px] text-slate-500">
+                  {invoice.poNumber}{invoice.dueDate ? ` · due ${niceDate(invoice.dueDate)}` : ''}
+                </span>
+                {invoice.stage && <span className="mt-1 block text-[13px] font-semibold text-[#0f6b7a]">{stageText(invoice)}</span>}
+                <span className="mt-2 block text-lg font-bold tabular-nums text-[#0e1726]">{money(invoice.invoiceGrandTotal)}</span>
+                <span className="mt-1 flex justify-between gap-3 text-[13px] text-slate-600">
+                  <span>Paid <b className="text-[#08764d]">{money(invoice.paidAmount || 0)}</b></span>
+                  <span>Left <b className="text-[#0e1726]">{money(invoice.balance || 0)}</b></span>
+                </span>
+              </button>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                <StatusBadge invoice={invoice} />
+                {payButton(invoice)}
+              </div>
+              {open && <div className="mt-4 border-t border-[#e6eff2] pt-4">{details(invoice)}</div>}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Desktop */}
+      <div className="hidden px-4 pb-4 pt-1 min-[992px]:block">
+        <table className="rfx-table mfx-table w-full border-separate border-spacing-x-0 border-spacing-y-2.5">
+          <colgroup>
+            <col className="w-[15%]" />
+            <col className="w-[13%]" />
+            <col className="w-[14%]" />
+            <col className="w-[12%]" />
+            <col className="w-[11%]" />
+            <col className="w-[12%]" />
+            <col className="w-[11%]" />
+            <col className="w-[12%]" />
+          </colgroup>
+          <thead>
             <tr>
-              <td colSpan={8} className="px-4 py-12 text-center text-sm text-gray-500">
-                No approved invoices found
-              </td>
+              {['Invoice', 'Vendor', 'PO / GRN', 'Invoice total', 'Already paid', 'Left to pay', 'Status', 'Actions'].map((label) => (
+                <th key={label} className={`tfx-th text-[12.5px] font-semibold text-slate-600 ${['Invoice total', 'Already paid', 'Left to pay', 'Actions'].includes(label) ? 'text-right' : 'text-left'}`}>
+                  {label}
+                </th>
+              ))}
             </tr>
-          ) : (
-            invoices.map((invoice) => {
-              const isExpanded = expandedRow === invoice.invoiceNumber;
-              const overdue = isOverdue(invoice.dueDate, invoice.paymentStatus);
+          </thead>
+          <tbody>
+            {invoices.map((invoice, rowIndex) => {
+              const open = expandedRow === invoice.id;
               return (
-                <>
+                <Fragment key={invoice.id}>
                   <tr
-                    key={invoice.invoiceNumber}
-                    className={`hover:bg-gray-50 transition-colors cursor-pointer ${
-                      isExpanded ? 'bg-[#E3F2FD]/30' : ''
-                    }`}
-                    onClick={() => onToggleRow(invoice.invoiceNumber)}
+                    className={`rfx-row tone-${toneOf(invoice)} cursor-pointer ${open ? 'is-open' : ''}`}
+                    style={{ '--r': Math.min(rowIndex, 8) } as CSSProperties}
+                    onClick={() => onToggleRow(invoice.id || 0)}
                   >
-                    <td className="px-4 py-3">
-                      <div className="flex items-center space-x-2">
-                        <div className="w-5 h-5 flex items-center justify-center">
-                          <i
-                            className={`text-gray-400 text-sm transition-transform ${
-                              isExpanded ? 'ri-arrow-down-s-line' : 'ri-arrow-right-s-line'
-                            }`}
-                          ></i>
-                        </div>
-                        <span className="text-sm font-medium text-gray-900">{invoice.invoiceNumber}</span>
+                    <td>
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <button type="button" className="mfx-toggle" aria-expanded={open} aria-label={`Payment details for ${invoice.invoiceNumber}`}>
+                          <i className="ri-arrow-right-s-line" aria-hidden></i>
+                        </button>
+                        <p className="rfx-prno min-w-0 break-words leading-snug">{invoice.invoiceNumber}</p>
                       </div>
                     </td>
-                    <td className="px-4 py-3">
-                      <div className="text-sm font-medium text-gray-900">{invoice.vendor}</div>
-                      <div className="text-xs text-gray-500">{invoice.vendorGSTIN}</div>
+                    <td>
+                      <p className="line-clamp-2 text-sm font-semibold leading-snug text-slate-800">{invoice.vendor || '—'}</p>
+                      <p className="mt-0.5 truncate text-xs text-slate-500">{invoice.department || '—'}</p>
                     </td>
-                    <td className="px-4 py-3">
-                      <div className="text-xs text-gray-600">
-                        <div className="font-medium">{invoice.poNumber}</div>
-                        <div className="text-gray-500">{invoice.grnNumber}</div>
-                      </div>
+                    <td>
+                      <p className="break-words text-[13px] font-semibold leading-snug text-slate-800" title={invoice.poNumber}>{invoice.poNumber || '—'}</p>
+                      <p className="mt-0.5 truncate text-xs text-slate-500" title={invoice.grnNumber}>{invoice.stage ? <b className="font-semibold text-[#0f6b7a]">{stageText(invoice)}</b> : invoice.grnNumber || '—'}</p>
                     </td>
-                    <td className="px-4 py-3">
-                      <div className="text-sm text-gray-900">{invoice.department}</div>
-                      <div className="text-xs text-gray-500">{invoice.requester}</div>
+                    <td className="text-right">
+                      <span className="text-sm font-bold tabular-nums text-slate-900">{money(invoice.invoiceGrandTotal)}</span>
                     </td>
-                    <td className="px-4 py-3 text-right">
-                      <span className="text-sm font-semibold text-gray-900">
-                        {formatCurrency(invoice.invoiceGrandTotal)}
-                      </span>
+                    <td className="text-right">
+                      <span className={`text-sm font-semibold tabular-nums ${invoice.paidAmount ? 'text-[#08764d]' : 'text-slate-500'}`}>{money(invoice.paidAmount || 0)}</span>
                     </td>
-                    <td className="px-4 py-3">
-                      <div className={`text-sm ${overdue ? 'text-red-600 font-medium' : 'text-gray-900'}`}>
-                        {formatDate(invoice.dueDate)}
-                      </div>
-                      {overdue && (
-                        <div className="text-xs text-red-500 flex items-center space-x-1 mt-0.5">
-                          <i className="ri-alert-line text-xs"></i>
-                          <span>Overdue</span>
-                        </div>
-                      )}
+                    <td className="text-right">
+                      <span className="text-sm font-bold tabular-nums text-slate-900">{money(invoice.balance || 0)}</span>
                     </td>
-                    <td className="px-4 py-3">
-                      {getPaymentStatusBadge(invoice.paymentStatus || 'Pending Payment')}
+                    <td>
+                      <StatusBadge invoice={invoice} />
+                      <p className={`mt-1 pl-1 text-xs ${isOverdue(invoice) ? 'font-semibold text-[#b91f38]' : 'text-slate-500'}`}>{invoice.dueDate ? `Due ${niceDate(invoice.dueDate)}` : 'No due date'}</p>
                     </td>
-                    <td className="px-4 py-3">
-                      <div className="flex items-center justify-center space-x-2">
-                        {invoice.paymentStatus === 'Pending Payment' || invoice.paymentStatus === 'Overdue' ? (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onUploadPayment(invoice);
-                            }}
-                            className="px-3 py-1.5 bg-[#1E88E5] text-white text-xs font-medium rounded-lg hover:bg-[#1565C0] transition-colors whitespace-nowrap cursor-pointer"
-                          >
-                            <i className="ri-upload-line mr-1"></i>
-                            Upload Payment
-                          </button>
-                        ) : (
-                          <span className="text-xs text-gray-400">Payment completed</span>
-                        )}
-                      </div>
+                    <td onClick={(e) => e.stopPropagation()}>
+                      <div className="flex justify-end">{payButton(invoice)}</div>
                     </td>
                   </tr>
-                  {isExpanded && (
+                  {open && (
                     <tr>
-                      <td colSpan={8} className="px-0 py-0 bg-[#F5F7FA]">
-                        {renderExpanded(invoice)}
+                      <td colSpan={8} className="p-0">
+                        <div className="mfx-detail">{details(invoice)}</div>
                       </td>
                     </tr>
                   )}
-                </>
+                </Fragment>
               );
-            })
-          )}
-        </tbody>
-      </table>
-    </div>
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }

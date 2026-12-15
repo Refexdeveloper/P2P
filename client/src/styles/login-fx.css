@@ -1,0 +1,116 @@
+/* Login — same visual language as the requester dashboard (see dashboard-fx.css). */
+
+.login-fx {
+  --tfx-ink: #0f1b2d;
+  --tfx-ink-2: #3a4656;
+  --tfx-muted: #5f6b79;
+  --tfx-teal: #0f6b7a;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: #f3f8fb;
+  color: var(--tfx-ink);
+}
+
+/* ---------------- SCENE (hero artwork) ---------------- */
+.login-scene {
+  position: relative;
+  height: 250px;
+  overflow: hidden;
+  background: #e5f8fd url('/images/tasks-hero.jpg') no-repeat 72% top / auto 340px;
+  -webkit-mask-image: linear-gradient(180deg, #000 70%, transparent);
+  mask-image: linear-gradient(180deg, #000 70%, transparent);
+}
+.login-scene-copy { display: none; }
+
+/* ---------------- FORM ---------------- */
+.login-main { position: relative; z-index: 2; margin-top: -56px; padding: 0 16px 32px; }
+.login-card {
+  position: relative;
+  width: 100%;
+  max-width: 440px;
+  margin: 0 auto;
+  overflow: hidden;
+  padding: 32px 24px 24px;
+  background: #fff;
+  border-radius: 20px;
+  box-shadow: 0 24px 56px -24px rgba(13, 95, 110, .32);
+  animation: tfx-fadeUp .6s cubic-bezier(.2, .8, .2, 1) both;
+}
+.login-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: linear-gradient(90deg, #17a2b4, #7cc144 50%, #f58a2a);
+}
+.login-card h1 { margin-top: 24px; font-size: 26px; font-weight: 700; letter-spacing: -.5px; line-height: 1.2; }
+
+.login-label { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 600; color: var(--tfx-ink-2); }
+.login-field { position: relative; }
+.login-field > i {
+  position: absolute; z-index: 1; left: 14px; top: 50%; transform: translateY(-50%);
+  font-size: 18px; color: #7d8b99; pointer-events: none; transition: color .25s;
+}
+.login-field:focus-within > i { color: var(--tfx-teal); }
+.login-input {
+  width: 100%; height: 48px; padding: 0 16px 0 44px;
+  font-size: 15px; color: var(--tfx-ink);
+  background: #fff; border: 1px solid #d5e1e7; border-radius: 12px; outline: none;
+  transition: border-color .25s, box-shadow .25s;
+}
+.login-input::placeholder { color: #71808e; }
+.login-input:hover { border-color: #a9dbe2; }
+.login-input:focus { border-color: #17a2b4; box-shadow: 0 0 0 4px rgba(19, 122, 138, .14); }
+/* Keep browser autofill on-theme instead of the default blue fill */
+.login-input:-webkit-autofill { -webkit-text-fill-color: var(--tfx-ink); box-shadow: 0 0 0 100px #f1fafb inset; }
+.login-input:-webkit-autofill:focus { box-shadow: 0 0 0 100px #f1fafb inset, 0 0 0 4px rgba(19, 122, 138, .14); }
+.login-eye {
+  position: absolute; right: 4px; top: 4px; width: 40px; height: 40px;
+  display: grid; place-items: center; border-radius: 10px;
+  font-size: 18px; color: var(--tfx-muted); cursor: pointer; transition: color .2s, background .2s;
+}
+.login-eye:hover { color: var(--tfx-teal); background: #e6f6f8; }
+
+.login-submit { width: 100%; height: 48px; font-size: 15px; animation: none; }
+.login-submit:disabled { opacity: .65; cursor: wait; transform: none; }
+
+.login-demo { margin-top: 24px; padding-top: 20px; border-top: 1px solid #e9f0f3; }
+.login-chip {
+  height: 36px; padding: 0 14px; border-radius: 10px;
+  font-size: 13px; font-weight: 600; color: var(--tfx-ink-2);
+  background: #fff; border: 1px solid #dbe6eb; cursor: pointer;
+  transition: color .2s, background .2s, border-color .2s;
+}
+.login-chip:hover { color: var(--tfx-teal); border-color: #a9dbe2; background: #f1fafb; }
+.login-chip[aria-pressed='true'] { color: #fff; border-color: transparent; background: linear-gradient(135deg, #138899, #0b5361); }
+
+.login-fx :is(button, a):focus-visible { outline: 2px solid #17a2b4; outline-offset: 2px; }
+.login-link { font-weight: 600; color: var(--tfx-teal); }
+.login-link:hover { text-decoration: underline; }
+
+/* ---------------- DESKTOP: artwork left, form right ---------------- */
+@media (min-width: 1024px) {
+  .login-fx { display: grid; grid-template-columns: 56vw minmax(0, 1fr); }
+  .login-scene {
+    /* Artwork sits ~70% across the image; scale and shift so it centres in this 56vw column. */
+    --art-w: max(100vw, min(147vw, 240vh));
+    height: auto;
+    background-color: #fff;
+    background-size: var(--art-w) auto;
+    background-position: calc(28vw - .697 * var(--art-w)) 0;
+    -webkit-mask-image: linear-gradient(90deg, #000 78%, transparent);
+    mask-image: linear-gradient(90deg, #000 78%, transparent);
+  }
+  .login-scene-copy {
+    display: block; position: absolute; z-index: 2; left: 56px; right: 18%; bottom: 56px;
+    animation: tfx-fadeUp .7s cubic-bezier(.2, .8, .2, 1) .1s both;
+  }
+  .login-scene-copy h2 { font-size: clamp(30px, 2.9vw, 44px); font-weight: 700; letter-spacing: -.8px; line-height: 1.15; color: #0e1726; text-wrap: balance; }
+  .login-scene-copy p { margin-top: 12px; max-width: 46ch; font-size: 16px; line-height: 1.55; color: var(--tfx-ink-2); }
+  .login-main { display: grid; align-items: center; margin: 0; padding: 32px 48px 32px 16px; }
+  .login-card { padding: 40px 36px 28px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-fx *, .login-fx *::before, .login-fx *::after { animation: none !important; transition: none !important; }
+}

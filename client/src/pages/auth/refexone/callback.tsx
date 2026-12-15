@@ -12,7 +12,7 @@ export default function RefexOneCallbackPage() {
   const { loginWithRefexOneToken, completeSessionLogin, isAuthenticated, user, isLoading } =
     useAuth();
   const [error, setError] = useState('');
-  const [status, setStatus] = useState('Completing RefexOne SSO…');
+  const [status, setStatus] = useState('Completing sign-in…');
 
   useEffect(() => {
     if (isLoading) return;
@@ -45,7 +45,7 @@ export default function RefexOneCallbackPage() {
 
     if (!p2pToken && !token) {
       setError(
-        'No RefexOne token was returned. Sign in with your RefexOne email and password instead.'
+        'No sign-in token was returned. Sign in with your email and password instead.'
       );
       setStatus('');
       return;
@@ -63,7 +63,7 @@ export default function RefexOneCallbackPage() {
       } catch (err) {
         if (!cancelled) {
           setError(
-            err instanceof Error ? err.message : 'RefexOne SSO failed. Please sign in again.'
+            err instanceof Error ? err.message : 'Sign-in failed. Please try again.'
           );
           setStatus('');
         }
@@ -89,7 +89,7 @@ export default function RefexOneCallbackPage() {
         {!error ? (
           <>
             <i className="ri-loader-4-line text-3xl text-indigo-600 animate-spin"></i>
-            <h1 className="text-lg font-bold text-slate-900 mt-4">RefexOne SSO</h1>
+            <h1 className="text-lg font-bold text-slate-900 mt-4">Signing in</h1>
             <p className="text-sm text-slate-600 mt-2">{status || 'Signing you into P2P…'}</p>
           </>
         ) : (
@@ -103,7 +103,7 @@ export default function RefexOneCallbackPage() {
               to="/auth/refexone"
               className="mt-6 inline-flex items-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-lg text-sm font-semibold"
             >
-              Continue with RefexOne email &amp; password
+              Continue with email &amp; password
             </Link>
           </>
         )}

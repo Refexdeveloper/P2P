@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import '../../styles/track-pr-fx.css';
 import ManagerRfqQuoteSummary, {
   SelectedVendorQuoteLines,
 } from '../rfq/ManagerRfqQuoteSummary';
@@ -86,22 +87,50 @@ function normalizeHistory(raw: unknown): ApprovalHistoryEntry[] {
   });
 }
 
-/** Soft white card + primary blue pastel wash (dashboard detail tiles) */
-const softDetailCard =
-  'relative min-w-0 overflow-hidden rounded-2xl border border-transparent bg-white p-3.5 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:rounded-[18px] sm:p-4';
+const FIELD_ICONS: Record<string, string> = {
+  'PR Number': 'ri-hashtag',
+  'PR Date': 'ri-calendar-line',
+  Entity: 'ri-building-line',
+  Department: 'ri-building-2-line',
+  Requester: 'ri-user-line',
+  'Request Type': 'ri-price-tag-3-line',
+  'Request Category': 'ri-folder-3-line',
+  'Project Detail': 'ri-briefcase-4-line',
+  Priority: 'ri-flag-2-line',
+  'Required Date': 'ri-calendar-event-line',
+  'Work Start Date': 'ri-calendar-check-line',
+  'Work End Date': 'ri-calendar-close-line',
+  'Expected Timeline': 'ri-time-line',
+  'Payment Terms': 'ri-bank-card-line',
+  'Billing Region': 'ri-map-pin-line',
+  'Billing GSTIN': 'ri-government-line',
+  'POC for Delivery': 'ri-contacts-line',
+  Submitted: 'ri-send-plane-line',
+  'Total Amount': 'ri-money-rupee-circle-line',
+  'Vendor Path': 'ri-store-2-line',
+  Status: 'ri-checkbox-circle-line',
+};
 
-const softDetailWash = {
-  background:
-    'radial-gradient(120% 90% at 100% 0%, rgba(30, 136, 229, 0.10) 0%, rgba(255,255,255,0) 55%)',
-} as const;
-
-function SoftDetailField({ label, value }: { label: string; value?: string | null }) {
+function SoftDetailField({
+  label,
+  value,
+  index = 0,
+}: {
+  label: string;
+  value?: string | null;
+  index?: number;
+}) {
   return (
-    <div className={softDetailCard}>
-      <div className="pointer-events-none absolute inset-0" style={softDetailWash} />
-      <div className="relative z-[1]">
-        <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">{label}</p>
-        <div className="mt-1.5 break-words text-sm font-semibold text-[#2C3E50]">{value?.trim() ? value : '—'}</div>
+    <div
+      className="tpr-field flex min-w-0 items-start gap-3 rounded-2xl border border-[#e7f3f6] bg-white p-3.5 shadow-[0_8px_20px_-16px_rgba(13,95,110,0.45)]"
+      style={{ '--i': index } as CSSProperties}
+    >
+      <span className="tpr-field-ic">
+        <i className={FIELD_ICONS[label] || 'ri-information-line'} aria-hidden />
+      </span>
+      <div className="min-w-0">
+        <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#6b7684]">{label}</p>
+        <p className="mt-1 break-words text-sm font-semibold text-[#0f172a]">{value?.trim() ? value : '—'}</p>
       </div>
     </div>
   );
@@ -120,20 +149,18 @@ function HighlightInfoCard({
   tone: 'address' | 'notes';
   className?: string;
 }) {
-  const iconStyles =
-    tone === 'address'
-      ? 'bg-[#E3F2FD] text-[#1E88E5]'
-      : 'bg-amber-50 text-amber-600';
+  const iconStyles = tone === 'address' ? 'bg-[#e6f6f8] text-[#0f6b7a]' : 'bg-amber-50 text-amber-600';
 
   return (
-    <div className={`${softDetailCard} flex min-h-[120px] gap-3 ${className}`}>
-      <div className="pointer-events-none absolute inset-0" style={softDetailWash} />
-      <div className={`relative z-[1] flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${iconStyles}`}>
+    <div
+      className={`flex min-h-[108px] min-w-0 gap-3 rounded-2xl border border-[#e7f3f6] bg-white p-3.5 shadow-[0_8px_20px_-16px_rgba(13,95,110,0.45)] ${className}`}
+    >
+      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${iconStyles}`}>
         <i className={`${icon} text-lg`}></i>
-      </div>
-      <div className="relative z-[1] min-w-0 flex-1">
-        <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">{label}</p>
-        <p className="break-words text-sm font-semibold leading-relaxed whitespace-pre-wrap text-[#2C3E50]">
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#6b7684]">{label}</p>
+        <p className="mt-1 break-words whitespace-pre-wrap text-sm font-semibold leading-relaxed text-[#0f172a]">
           {value?.trim() ? value : '—'}
         </p>
       </div>
@@ -152,6 +179,27 @@ export default function RfqListExpandedRow({
   const [error, setError] = useState('');
   const [pr, setPr] = useState<PRDetail | null>(null);
   const [comparison, setComparison] = useState<VendorComparisonData | null>(null);
+  const expandWrapRef = useRef<HTMLDivElement>(null);
+  const [panelWidth, setPanelWidth] = useState<number | null>(null);
+
+  /** Keep the expand panel inside the visible table width so details stay on screen. */
+  useEffect(() => {
+    const el = expandWrapRef.current;
+    if (!el) return;
+    const scrollParent = el.closest('.overflow-x-auto') as HTMLElement | null;
+    const update = () => {
+      const w = scrollParent?.clientWidth ?? el.parentElement?.clientWidth ?? 0;
+      if (w > 0) setPanelWidth(Math.max(280, w - 28));
+    };
+    update();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
+    if (scrollParent && ro) ro.observe(scrollParent);
+    window.addEventListener('resize', update);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', update);
+    };
+  }, [loading]);
 
   const handlePreviewFile = useCallback(async (submissionId: number, _vendorName: string, fileName: string) => {
     try {
@@ -309,42 +357,56 @@ export default function RfqListExpandedRow({
     <tr>
       {/* max-w-0 keeps wide expand content from stretching / double-scrolling the parent table */}
       <td colSpan={colSpan} className="max-w-0 bg-transparent p-0 align-top">
-        <div className="relative m-2 box-border w-full max-w-full overflow-hidden rounded-2xl border border-transparent bg-[#F5F7FA] shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:m-3 sm:rounded-[18px]">
-          <div
-            className="pointer-events-none absolute inset-0"
-            style={{
-              background:
-                'radial-gradient(120% 90% at 100% 0%, rgba(30, 136, 229, 0.10) 0%, rgba(255,255,255,0) 55%)',
-            }}
-          />
-          <div className="relative z-[1] flex flex-wrap items-center justify-between gap-3 border-b border-slate-100/80 bg-gradient-to-r from-white to-[#E3F2FD]/40 px-4 py-3.5 sm:px-5">
+        <div
+          ref={expandWrapRef}
+          className="tpr-panel relative my-1 box-border overflow-hidden rounded-2xl border border-[#e7f3f6] bg-[#f4fbfd] px-3 py-3 shadow-[0_12px_28px_-18px_rgba(13,95,110,0.35)] sm:rounded-[18px] sm:px-4 sm:py-4"
+          style={{
+            width: panelWidth ?? '100%',
+            maxWidth: '100%',
+            position: 'sticky',
+            left: 0,
+          }}
+        >
+          <div className="tpr-expand-hero mb-4 flex flex-wrap items-center gap-3 px-4 py-4 sm:px-5">
+            <span className="tpr-hero-ic">
+              <i className="ri-file-list-3-line" aria-hidden />
+            </span>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-bold text-[#2C3E50]" title={pr ? `${pr.prNumber} — ${pr.title}` : undefined}>
-                <span className="text-[#1E88E5]">{pr?.prNumber || `PR #${prId}`}</span>
-                {pr?.title ? ` — ${pr.title}` : ''}
+              <p className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-[#0f6b7a]">PR Number</p>
+              <p className="break-words text-lg font-extrabold text-[#0f172a]" title={pr?.prNumber || undefined}>
+                {pr?.prNumber || `PR #${prId}`}
               </p>
-              <p className="text-xs text-slate-500">PR details · Documents · Line items · Vendor comparison · Approval history</p>
+              <p className="mt-0.5 break-words text-sm font-semibold text-[#0f172a]" title={pr?.title || undefined}>
+                {pr?.title || 'Loading purchase request…'}
+              </p>
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                {pr?.department ? <span className="text-xs font-normal text-slate-500">{pr.department}</span> : null}
+                {pr?.requester ? <span className="text-xs text-slate-500">· {pr.requester}</span> : null}
+                {pr?.requestType ? (
+                  <span className="inline-flex rounded-full bg-[#e6f6f8] px-2 py-0.5 text-[11px] font-semibold text-[#0f6b7a]">
+                    {pr.requestType}
+                  </span>
+                ) : null}
+                {(pr?.statusUI || statusLabel) && (
+                  <span className="inline-flex rounded-full bg-white/80 px-2 py-0.5 text-[11px] font-semibold text-[#0f6b7a]">
+                    {pr?.statusUI || statusLabel}
+                  </span>
+                )}
+              </div>
             </div>
-            <div className="flex max-w-full flex-shrink-0 flex-wrap items-center gap-2">
-              {actionSlot}
-              {(pr?.statusUI || statusLabel) && (
-                <span className="whitespace-nowrap rounded-full bg-[#E3F2FD] px-2.5 py-1 text-xs font-semibold text-[#1E88E5]">
-                  {pr?.statusUI || statusLabel}
-                </span>
-              )}
-            </div>
+            {actionSlot ? <div className="flex max-w-full flex-wrap items-center gap-2">{actionSlot}</div> : null}
           </div>
 
-          <div className="relative z-[1] flex flex-wrap gap-x-1 border-b border-slate-100/80 px-2 sm:px-3">
+          <div className="mb-4 flex flex-wrap gap-2">
             {tabs.map((t) => (
               <button
                 key={t.key}
                 type="button"
                 onClick={() => setTab(t.key)}
-                className={`flex cursor-pointer items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 text-xs font-semibold transition-colors sm:px-4 ${
+                className={`inline-flex h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-2xl px-3.5 text-xs font-semibold transition-all ${
                   tab === t.key
-                    ? 'border-[#1E88E5] text-[#1E88E5]'
-                    : 'border-transparent text-slate-500 hover:text-[#2C3E50]'
+                    ? 'bg-[#0f6b7a] text-white shadow-sm hover:bg-[#0b5361]'
+                    : 'border border-slate-200 bg-white text-slate-700 hover:border-[#0f6b7a]/40 hover:bg-[#e6f6f8]'
                 }`}
               >
                 <i className={t.icon}></i>
@@ -353,14 +415,10 @@ export default function RfqListExpandedRow({
             ))}
           </div>
 
-          <div
-            className={`relative z-[1] max-w-full overflow-x-auto p-4 sm:p-5 ${
-              tab === 'details' ? 'bg-[#F5F7FA]' : ''
-            }`}
-          >
+          <div className="relative z-[1] max-w-full overflow-x-auto">
             {loading && (
               <div className="py-8 text-center text-sm text-slate-500">
-                <i className="ri-loader-4-line mr-2 animate-spin text-lg text-[#1E88E5]"></i>
+                <i className="ri-loader-4-line mr-2 animate-spin text-lg text-[#0f6b7a]"></i>
                 Loading details...
               </div>
             )}
@@ -371,13 +429,10 @@ export default function RfqListExpandedRow({
 
             {!loading && !error && pr && tab === 'details' && (
               <div className="space-y-4">
-                <div className={softDetailCard}>
-                  <div className="pointer-events-none absolute inset-0" style={softDetailWash} />
-                  <div className="relative z-[1]">
-                    <PrDocumentsPanel prId={pr.id} attachments={pr.attachments} compact />
-                  </div>
+                <div className="rounded-2xl border border-[#e7f3f6] bg-white p-4 shadow-[0_8px_20px_-16px_rgba(13,95,110,0.45)]">
+                  <PrDocumentsPanel prId={pr.id} attachments={pr.attachments} compact />
                 </div>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
                   {[
                     ['PR Number', pr.prNumber],
                     ['PR Date', pr.prDate || pr.scmRfqEntryDate || '—'],
@@ -418,8 +473,8 @@ export default function RfqListExpandedRow({
                             : '—',
                     ],
                     ['Status', pr.statusUI || '—'],
-                  ].map(([label, value]) => (
-                    <SoftDetailField key={label} label={label} value={value} />
+                  ].map(([label, value], fieldIndex) => (
+                    <SoftDetailField key={label} label={label} value={value} index={fieldIndex} />
                   ))}
                 </div>
 
@@ -456,20 +511,16 @@ export default function RfqListExpandedRow({
                   className="min-h-[120px]"
                 />
 
-                <div>
-                  <h4 className="mb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                    Business Justification
-                  </h4>
-                  <div className={softDetailCard}>
-                    <div className="pointer-events-none absolute inset-0" style={softDetailWash} />
-                    <p className="relative z-[1] min-h-[80px] break-words whitespace-pre-wrap text-sm leading-relaxed text-[#2C3E50]">
-                      {pr.justification || 'No justification provided.'}
-                    </p>
-                  </div>
-                </div>
+                <HighlightInfoCard
+                  label="Business Justification"
+                  value={pr.justification || 'No justification provided.'}
+                  icon="ri-chat-quote-line"
+                  tone="notes"
+                  className="min-h-[100px]"
+                />
 
                 <div>
-                  <h4 className="mb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
+                  <h4 className="mb-2 text-[10px] font-bold uppercase tracking-[0.08em] text-[#6b7684]">
                     Manager &amp; L2 Comments
                   </h4>
                   <ManagerL2CommentsHighlight history={pr.approvalHistory} />
@@ -479,7 +530,9 @@ export default function RfqListExpandedRow({
             )}
 
             {!loading && !error && pr && tab === 'documents' && (
-              <PrDocumentsPanel prId={pr.id} attachments={pr.attachments} />
+              <div className="rounded-2xl border border-[#e7f3f6] bg-white p-4 shadow-[0_8px_20px_-16px_rgba(13,95,110,0.45)]">
+                <PrDocumentsPanel prId={pr.id} attachments={pr.attachments} />
+              </div>
             )}
 
             {!loading && !error && pr && tab === 'items' && (
@@ -503,41 +556,41 @@ export default function RfqListExpandedRow({
                     ) : null}
                   </div>
                 ) : null}
-                <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                <div className="overflow-x-auto rounded-2xl border border-[#e7f3f6] bg-white shadow-[0_8px_20px_-16px_rgba(13,95,110,0.45)]">
                 {pr.lineItems.length === 0 ? (
                   <p className="text-sm text-gray-500 py-6 text-center">No line items found</p>
                 ) : (
                   <table className="w-full text-sm">
-                    <thead className="border-b border-slate-100 bg-[#F8FBFF]">
+                    <thead className="border-b border-[#e7f3f6] bg-[#f4fbfd]">
                       <tr>
-                        <th className="px-3 py-2.5 text-left text-xs font-semibold text-gray-600 uppercase w-10">#</th>
-                        <th className="px-3 py-2.5 text-left text-xs font-semibold text-gray-600 uppercase">Description</th>
-                        <th className="px-3 py-2.5 text-left text-xs font-semibold text-gray-600 uppercase w-[140px]">Category</th>
-                        <th className="px-3 py-2.5 text-right text-xs font-semibold text-gray-600 uppercase w-16">Qty</th>
-                        <th className="px-3 py-2.5 text-right text-xs font-semibold text-gray-600 uppercase w-[110px]">Unit Price</th>
-                        <th className="px-3 py-2.5 text-right text-xs font-semibold text-gray-600 uppercase w-[110px]">Total</th>
+                        <th className="w-10 px-3 py-2.5 text-left text-[11px] font-extrabold uppercase tracking-[0.08em] text-[#6b7684]">#</th>
+                        <th className="px-3 py-2.5 text-left text-[11px] font-extrabold uppercase tracking-[0.08em] text-[#6b7684]">Description</th>
+                        <th className="w-[140px] px-3 py-2.5 text-left text-[11px] font-extrabold uppercase tracking-[0.08em] text-[#6b7684]">Category</th>
+                        <th className="w-16 px-3 py-2.5 text-right text-[11px] font-extrabold uppercase tracking-[0.08em] text-[#6b7684]">Qty</th>
+                        <th className="w-[110px] px-3 py-2.5 text-right text-[11px] font-extrabold uppercase tracking-[0.08em] text-[#6b7684]">Unit Price</th>
+                        <th className="w-[110px] px-3 py-2.5 text-right text-[11px] font-extrabold uppercase tracking-[0.08em] text-[#6b7684]">Total</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-gray-100">
+                    <tbody className="divide-y divide-[#eef5f7]">
                       {pr.lineItems.map((item, idx) => {
                         const unit = Number(item.unitPrice ?? item.unitCost ?? 0);
                         const total = Number(item.total ?? Number(item.quantity || 0) * unit);
                         return (
-                          <tr key={item.id ?? idx} className="hover:bg-gray-50">
-                            <td className="px-3 py-2.5 text-gray-500">{idx + 1}</td>
-                            <td className="px-3 py-2.5 font-medium text-gray-900 break-words">
+                          <tr key={item.id ?? idx} className="hover:bg-[#f4fbfd]">
+                            <td className="px-3 py-2.5 text-slate-500">{idx + 1}</td>
+                            <td className="break-words px-3 py-2.5 font-semibold text-[#0f172a]">
                               {item.description || '—'}
                             </td>
-                            <td className="px-3 py-2.5 text-gray-700 truncate" title={item.category || undefined}>
+                            <td className="truncate px-3 py-2.5 text-slate-600" title={item.category || undefined}>
                               {item.category || '—'}
                             </td>
-                            <td className="px-3 py-2.5 text-right text-gray-700 tabular-nums">
+                            <td className="px-3 py-2.5 text-right tabular-nums text-slate-700">
                               {item.quantity ?? '—'}
                             </td>
-                            <td className="px-3 py-2.5 text-right text-gray-700 tabular-nums whitespace-nowrap">
+                            <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-slate-700">
                               {formatCurrency(unit)}
                             </td>
-                            <td className="px-3 py-2.5 text-right font-semibold text-gray-900 tabular-nums whitespace-nowrap">
+                            <td className="whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums text-[#0f172a]">
                               {formatCurrency(total)}
                             </td>
                           </tr>
@@ -545,11 +598,11 @@ export default function RfqListExpandedRow({
                       })}
                     </tbody>
                     <tfoot>
-                      <tr className="bg-gray-50 border-t border-gray-200">
-                        <td colSpan={5} className="px-3 py-2.5 text-right text-xs font-semibold text-gray-600 uppercase">
+                      <tr className="border-t border-[#e7f3f6] bg-[#f4fbfd]">
+                        <td colSpan={5} className="px-3 py-2.5 text-right text-[11px] font-extrabold uppercase tracking-[0.08em] text-[#6b7684]">
                           Grand Total
                         </td>
-                        <td className="px-3 py-2.5 text-right text-sm font-bold tabular-nums text-[#1E88E5] whitespace-nowrap">
+                        <td className="px-3 py-2.5 text-right text-sm font-bold tabular-nums text-[#0f6b7a] whitespace-nowrap">
                           {formatCurrency(pr.totalAmount)}
                         </td>
                       </tr>
@@ -563,7 +616,7 @@ export default function RfqListExpandedRow({
 
             {!loading && !error && pr && tab === 'vendors' && (
               comparison ? (
-                <div className="min-w-0 w-full max-w-full space-y-4 rounded-2xl bg-[#F5F7FA] p-3 sm:rounded-[18px] sm:p-4">
+                <div className="min-w-0 w-full max-w-full space-y-4 rounded-2xl border border-[#e7f3f6] bg-white p-3 shadow-[0_8px_20px_-16px_rgba(13,95,110,0.45)] sm:p-4">
                   {isStandardFlow ? (
                     <ManagerRfqQuoteSummary
                       data={comparison}
@@ -583,16 +636,9 @@ export default function RfqListExpandedRow({
                   )}
                 </div>
               ) : (
-                <div className="relative overflow-hidden rounded-2xl border border-transparent bg-white px-4 py-10 text-center shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:rounded-[18px]">
-                  <div
-                    className="pointer-events-none absolute inset-0"
-                    style={{
-                      background:
-                        'radial-gradient(120% 90% at 100% 0%, rgba(30, 136, 229, 0.10) 0%, rgba(255,255,255,0) 55%)',
-                    }}
-                  />
+                <div className="relative overflow-hidden rounded-2xl border border-[#e7f3f6] bg-white px-4 py-10 text-center shadow-[0_8px_20px_-16px_rgba(13,95,110,0.45)]">
                   <div className="relative z-[1]">
-                    <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#E3F2FD] text-[#1E88E5]">
+                    <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#e6f6f8] text-[#0f6b7a]">
                       <i className="ri-store-2-line text-xl"></i>
                     </div>
                     <p className="text-sm font-medium text-slate-600">No vendor comparison data yet</p>
@@ -603,7 +649,7 @@ export default function RfqListExpandedRow({
             )}
 
             {!loading && !error && pr && tab === 'history' && (
-              <div className="space-y-4 rounded-2xl bg-[#F5F7FA] p-3 sm:rounded-[18px] sm:p-4">
+              <div className="space-y-4 rounded-2xl border border-[#e7f3f6] bg-white p-3 shadow-[0_8px_20px_-16px_rgba(13,95,110,0.45)] sm:p-4">
                 <ManagerL2CommentsHighlight history={pr.approvalHistory} />
                 <ApprovalHistoryPanel history={pr.approvalHistory} />
               </div>

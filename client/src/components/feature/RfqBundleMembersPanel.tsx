@@ -155,9 +155,9 @@ function MemberLineItems({ member }: { member: RfqBundleMember }) {
 
 function AggQuoteLines({ lines }: { lines: AggLine[] }) {
   return (
-    <div className="mb-4 overflow-hidden rounded-xl border border-[#90CAF9]/60 bg-[#F8FBFF]">
-      <div className="border-b border-[#BBDEFB] px-3 py-2">
-        <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#1565C0]">
+    <div className="mb-4 overflow-hidden rounded-xl border border-[#a9dbe2]/60 bg-[#f7fbfc]">
+      <div className="border-b border-[#c5e6eb] px-3 py-2">
+        <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#0b5361]">
           Quote line items ({lines.length}) — same item once
         </p>
       </div>
@@ -166,7 +166,7 @@ function AggQuoteLines({ lines }: { lines: AggLine[] }) {
         {lines.map((line, idx) => (
           <li key={line.key} className="bg-white/90 px-3 py-2.5">
             <div className="flex items-start gap-2">
-              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#E3F2FD] text-[10px] font-bold text-[#1565C0]">
+              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#e6f6f8] text-[10px] font-bold text-[#0b5361]">
                 {idx + 1}
               </span>
               <div className="min-w-0 flex-1">
@@ -239,7 +239,7 @@ function MemberCard({
   const currency = member.currency || 'INR';
   const shellClass = `rounded-xl border px-3 py-2.5 sm:px-3.5 sm:py-3 ${
     current
-      ? 'border-[#90CAF9] bg-[#E3F2FD]/50'
+      ? 'border-[#a9dbe2] bg-[#e6f6f8]/50'
       : member.isPrimary
         ? 'border-emerald-200 bg-emerald-50/40'
         : 'border-slate-200 bg-white'
@@ -249,7 +249,7 @@ function MemberCard({
     <>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-1.5">
-          <p className="text-[13px] font-bold leading-snug text-[#1E88E5] break-all sm:text-sm">
+          <p className="text-[13px] font-bold leading-snug text-[#0f6b7a] break-all sm:text-sm">
             {member.prNumber}
           </p>
           {member.isPrimary ? (
@@ -258,7 +258,7 @@ function MemberCard({
             </span>
           ) : null}
           {current ? (
-            <span className="rounded-full bg-[#1E88E5] px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white sm:text-[10px]">
+            <span className="rounded-full bg-[#0f6b7a] px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white sm:text-[10px]">
               This PR
             </span>
           ) : null}
@@ -355,7 +355,7 @@ export default function RfqBundleMembersPanel({
 
   return (
     <section
-      className={`min-w-0 overflow-hidden rounded-2xl border border-[#90CAF9]/80 bg-white p-3 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:p-5 ${className}`}
+      className={`min-w-0 overflow-hidden rounded-2xl border border-[#a9dbe2]/80 bg-white p-3 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:p-5 ${className}`}
     >
       <div className="mb-3 flex flex-col gap-2.5 sm:mb-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-2">
         <div className="min-w-0 flex-1">
@@ -371,11 +371,11 @@ export default function RfqBundleMembersPanel({
               : 'Same items (e.g. Laptop) are shown once for vendor quotes. Full PR details appear on L1 / L2 approval.'}
           </p>
         </div>
-        <div className="flex w-full items-center justify-between rounded-xl bg-[#E3F2FD] px-3 py-2 sm:w-auto sm:flex-col sm:items-end sm:justify-center">
-          <p className="text-[10px] font-semibold uppercase tracking-wide text-[#1565C0]">
+        <div className="flex w-full items-center justify-between rounded-xl bg-[#e6f6f8] px-3 py-2 sm:w-auto sm:flex-col sm:items-end sm:justify-center">
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-[#0b5361]">
             Combined total
           </p>
-          <p className="text-sm font-bold tabular-nums text-[#0D47A1] sm:mt-0.5">
+          <p className="text-sm font-bold tabular-nums text-[#0a4350] sm:mt-0.5">
             {money(combinedTotal, currency)}
           </p>
         </div>

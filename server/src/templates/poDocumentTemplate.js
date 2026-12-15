@@ -1,6 +1,7 @@
 import { PO_STYLES, PO_PDF_LAYOUT } from './poDocumentTemplate.styles.js';
 import { parseAnnexureIi, annexureIiRowIsEmpty } from '../utils/annexureIi.js';
 import { PO_TYPE_LABELS } from '../services/poLetterheadService.js';
+import { getSiplLogoDataUrl } from '../utils/siplBrand.js';
 
 export { PO_PDF_LAYOUT };
 
@@ -148,7 +149,7 @@ function logoHtml(po = {}, opts = {}) {
     }
     return `<div class="${cls}">${escapeHtml(headerLogo)}</div>`;
   }
-  return `<div class="header doc-header${opts.running ? ' running-header' : ''}"><div class="logo"><span class="r1">r</span><span class="e1">e</span><span class="f">f</span><span class="e2">e</span><span class="x">x</span></div></div>`;
+  return `<div class="header doc-header${opts.running ? ' running-header' : ''}"><img class="header-logo-img" src="${getSiplLogoDataUrl()}" alt="SIPL" /></div>`;
 }
 
 function footerHtml(po = {}, pageLabel = '', opts = {}) {
@@ -183,17 +184,17 @@ function footerHtml(po = {}, pageLabel = '', opts = {}) {
   }
 
   // Default footer only when Letterhead Master has no footer logo
-  const brandName = entity || 'Refex Green Mobility Limited';
+  const brandName = entity || 'SIPL';
   return `
   <div class="footer doc-footer${extra}">
     <div class="brand">${escapeHtml(brandName)}</div>
-    <div class="sub">(Wholly-Owned Subsidiary of Refex Industries Limited)</div>
+    <div class="sub">(Wholly-Owned Subsidiary of SIPL)</div>
     <hr>
     <div class="cin-bar">CIN:U74909TN2023PLC158849</div>
     <div class="reg offices">
       <div class="office-col">
-        <strong>Registered Office:</strong> 2<sup>nd</sup> Floor, No.313, Refex Towers, Sterling Road, Valluvar Kottam High Road, Nungambakkam, Chennai, Tamil Nadu 600 034<br>
-        P: 044 - 3504 0050 | E: info@refex.co.in | W: www.refex.co.in
+        <strong>Registered Office:</strong> 2<sup>nd</sup> Floor, No.313, SIPL, Sterling Road, Valluvar Kottam High Road, Nungambakkam, Chennai, Tamil Nadu 600 034<br>
+        P: 044 - 3504 0050 | E: info@sipl.local | W: www.sipl.local
       </div>
     </div>
     ${pageNum}
@@ -210,7 +211,7 @@ function resolveDocChromeMeta(po = {}) {
     poNumber: escapeHtml(po.poNumber || '—'),
     poDate: escapeHtml(fmtDateDisplay(po.poDate || po.createdAt || new Date()) || '—'),
     entity: escapeHtml(
-      resolveBrandingValue(po, 'entity', 'entity') || 'Refex Green Mobility Limited'
+      resolveBrandingValue(po, 'entity', 'entity') || 'SIPL'
     ),
   };
 }
@@ -265,7 +266,7 @@ function buildRunningHeader(po = {}) {
       inner = `<div class="run-header-text">${escapeHtml(headerLogo)}</div>`;
     }
   } else {
-    inner = `<div class="logo"><span class="r1">r</span><span class="e1">e</span><span class="f">f</span><span class="e2">e</span><span class="x">x</span></div>`;
+    inner = `<img class="run-header-img" src="${getSiplLogoDataUrl()}" alt="SIPL" />`;
   }
   return `
   <div class="pdf-run-header">
@@ -275,7 +276,7 @@ function buildRunningHeader(po = {}) {
 
 function letterheadFooterInner(po = {}) {
   const footerLogo = resolveBrandingValue(po, 'footerLogo', 'footer_logo');
-  const entity = resolveBrandingValue(po, 'entity', 'entity') || 'Refex Green Mobility Limited';
+  const entity = resolveBrandingValue(po, 'entity', 'entity') || 'SIPL';
   if (footerLogo) {
     if (looksLikeHtml(footerLogo)) {
       // Force letterhead footer HTML to the same content width as the page body
@@ -345,9 +346,9 @@ export function buildPoPdfChromeTemplates(po = {}) {
     }
   } else {
     headerInner =
-      `<div style="width:100%;text-align:right;font-size:22px;font-weight:800;font-style:italic;letter-spacing:-1px;">` +
-      `<span style="color:#2e3192;">r</span><span style="color:#27aae1;">e</span><span style="color:#39b54a;">f</span>` +
-      `<span style="color:#8dc63f;">e</span><span style="color:#f7941d;">x</span></div>`;
+      `<div style="width:100%;text-align:right;">` +
+      `<img src="${getSiplLogoDataUrl()}" style="max-height:40px;max-width:220px;height:auto;width:auto;object-fit:contain;display:inline-block;" alt="SIPL" />` +
+      `</div>`;
   }
 
   const footerInner = letterheadFooterInner(po);
@@ -417,7 +418,7 @@ function lineItemRowHtml(item, index, po) {
   return `
     <tr class="line-item po-line-item" data-block="item-${index}">
       <td class="center col-sl">${index + 1}</td>
-      <td class="description col-description"><div class="spec-block">${item.itemName ? `<p><strong>${escapeHtml(item.itemName)}</strong></p>` : ''}${looksLikeHtml(item.description) ? item.description : item.description ? `<p>${escapeHtml(item.description)}</p>` : ''}</div></td>
+      <td class="description col-description"><div class="spec-block">${item.itemName ? `<p><strong>${escapeHtml(item.itemName).replace(/\n/g, '<br>')}</strong></p>` : ''}${looksLikeHtml(item.description) ? item.description : item.description ? `<p>${escapeHtml(item.description).replace(/\n/g, '<br>')}</p>` : ''}</div></td>
       <td class="center col-uom">${escapeHtml(item.unit || item.uom || 'Nos')}</td>
       <td class="center col-qty">${escapeHtml(fmtQty(item.quantity))}</td>
       ${amountCellHtml(item.unitPrice, po.currency, 'col-rate col-unit-rate unit-rate-cell')}
@@ -657,7 +658,7 @@ function flattenListsWithTypedMarkers(html) {
 
 /** Replace clause placeholders with live PO entity + vendor + commercial fields */
 function applyClausePlaceholders(html, po) {
-  const company = escapeHtml(po.entity || po.entityName || 'Refex Group of Companies');
+  const company = escapeHtml(po.entity || po.entityName || 'SIPL');
   const vendor = escapeHtml(po.vendorName || 'Vendor');
   const td = po.poTermsDetails || {};
   const deliveryDate = fmtDateDisplay(po.expectedDeliveryDate) || String(po.expectedDeliveryDate || '').trim();
@@ -1734,7 +1735,7 @@ function mugeshDisplayName(name) {
 
 function specialNotesInnerHtml(po, options = {}) {
   const signature = options.signature;
-  const entityLabel = po.entity || 'Refex Group of Companies';
+  const entityLabel = po.entity || 'SIPL';
   const mugeshApproval =
     options.mugeshApproval === true ||
     isMugeshSignName(signature?.name) ||
@@ -1757,7 +1758,7 @@ function specialNotesInnerHtml(po, options = {}) {
         ].filter(Boolean);
         return `<div class="inv-addr-plain">${escapeHtml(lines.join('\n')).replace(/\n/g, '<br>')}</div>`;
       })()}</div>` : ''}
-      ${td.mailingAddress ? `<p><span class="lbl">Original invoice to be sent at:</span></p><p><strong>Refex Group of Companies,</strong></p><p>${escapeHtml(td.mailingAddress).replace(/\n/g, '<br>')}</p>` : ''}
+      ${td.mailingAddress ? `<p><span class="lbl">Original invoice to be sent at:</span></p><p><strong>SIPL,</strong></p><p>${escapeHtml(td.mailingAddress).replace(/\n/g, '<br>')}</p>` : ''}
       ${td.reasonForCancellation ? `<p><span class="lbl">Reason For Cancellation:</span> ${escapeHtml(td.reasonForCancellation).replace(/\n/g, '<br>')}</p>` : ''}
       ${po.specialInstructions ? `<p><span class="lbl">Note:</span> ${escapeHtml(po.specialInstructions).replace(/\n/g, '<br>')}</p>` : ''}
       ${signature ? `

@@ -2,13 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { resolvePostLoginPath, useAuth } from '../../../contexts/AuthContext';
 import { authApi } from '../../../services/api';
-import {
-  clearSsoBounce,
-  getUnauthenticatedSsoUrl,
-  goToRefexOneSamlSso,
-  markSsoBounce,
-  ssoBouncePending,
-} from '../../../utils/refexOneUrl';
+import { clearSsoBounce } from '../../../utils/refexOneUrl';
 
 /**
  * RefexOne app-launcher entry.
@@ -65,7 +59,7 @@ export default function RefexOneLaunchPage() {
     user,
   } = useAuth();
 
-  const [status, setStatus] = useState('Connecting from RefexOne…');
+  const [status, setStatus] = useState('Connecting…');
   const [error, setError] = useState('');
   const [samlHint, setSamlHint] = useState<{ entityId: string; acsUrl: string; homeUrl: string } | null>(
     null
@@ -108,14 +102,7 @@ export default function RefexOneLaunchPage() {
       })();
 
     if (!found) {
-      if (ssoBouncePending()) {
-        setStatus('');
-        setError('Refex One opened P2P without a session. Sign in with your Refex One email and password.');
-        return;
-      }
-      setStatus('Opening Refex One sign-in…');
-      markSsoBounce();
-      goToRefexOneSamlSso(getUnauthenticatedSsoUrl('/'));
+      navigate('/login', { replace: true });
       return;
     }
     clearSsoBounce();
@@ -170,7 +157,7 @@ export default function RefexOneLaunchPage() {
             <p className="text-sm text-slate-600 mt-2">{error}</p>
             {samlHint && (
               <div className="mt-4 text-left bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs text-slate-600 space-y-1.5">
-                <p className="font-semibold text-slate-800">Set these in RefexOne → SAML App:</p>
+                <p className="font-semibold text-slate-800">SSO app settings:</p>
                 <p>
                   <span className="font-medium">Entity ID:</span>{' '}
                   <span className="font-mono break-all">{samlHint.entityId}</span>
@@ -184,7 +171,7 @@ export default function RefexOneLaunchPage() {
                   <span className="font-mono break-all">{samlHint.homeUrl}</span>
                 </p>
                 <p className="pt-1 text-amber-700">
-                  Click the app from Refex One My Apps so it POSTs to ACS. Opening HOME alone will not SSO.
+                  Open the app from the portal so it POSTs to ACS. Opening HOME alone will not complete sign-in.
                 </p>
               </div>
             )}
@@ -193,7 +180,7 @@ export default function RefexOneLaunchPage() {
                 to="/auth/refexone"
                 className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-indigo-600 text-white rounded-lg text-sm font-semibold"
               >
-                Continue with RefexOne email &amp; password
+                Continue with email &amp; password
               </Link>
               <Link to="/login" className="text-sm text-slate-600 hover:underline text-center">
                 Back to login

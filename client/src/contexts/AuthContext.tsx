@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, ReactNode, useEffect, useCallback } from 'react';
 import { ensureNavigation } from '../constants/roleNavigation';
 import { adminApi, authApi, AuthUser, NavItem } from '../services/api';
-import { clearSsoBounce, goToRefexOne, markLoggingOut } from '../utils/refexOneUrl';
+import { clearSsoBounce, markLoggingOut } from '../utils/refexOneUrl';
 import { DINESH_DESIGNATION, DINESH_DISPLAY_NAME, MEET_DESIGNATION, getUserDesignation, isDineshUser, isMeetUser, isSrivathsUser } from '../utils/roleDisplay';
 
 export type UserRole =
@@ -72,9 +72,9 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 /** Srivaths (L2 / Group CTO) login lands on My Tasks */
 const EMAIL_HOME_OVERRIDES: Record<string, string> = {
-  'srivaths.varadharajan@refex.co.in': '/tasks',
-  'accounts_rgml_refexev@refex.co.in': '/accounts/invoice-verification',
-  'tapas.s@refex.co.in': '/accounts/dashboard',
+  'srivaths.varadharajan@sipl.local': '/tasks',
+  'accounts_rgml_siplev@sipl.local': '/accounts/invoice-verification',
+  'tapas.s@sipl.local': '/accounts/dashboard',
 };
 
 /** Starting page for each role after login */
@@ -103,7 +103,10 @@ export function isRequesterPortalRole(role?: string | null): boolean {
 }
 
 export function getRoleHomePath(role: UserRole, navigation?: NavItem[], email?: string): string {
-  const normalizedEmail = String(email || '').trim().toLowerCase();
+  const normalizedEmail = String(email || '')
+    .trim()
+    .toLowerCase()
+    .replace(/@refex\.co\.in/gi, '@sipl.local');
   if (EMAIL_HOME_OVERRIDES[normalizedEmail]) {
     return EMAIL_HOME_OVERRIDES[normalizedEmail];
   }
@@ -288,19 +291,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setUser(null);
         }
       } else if (refexToken) {
-        try {
-          const res = await authApi.loginWithRefexOneToken(refexToken);
-          const mapped = mapAuthUser(res.user);
-          persistUser(mapped, res.token);
-          clearSsoBounce();
-          ['access_token', 'accessToken', 'token', 'refexone_token', 'refexoneToken'].forEach((key) => {
-            params.delete(key);
-          });
-          const clean = `${window.location.pathname}${params.toString() ? `?${params}` : ''}`;
-          window.history.replaceState({}, '', clean);
-          redirectByRole(mapped.role, mapped.navigation, clean, mapped.email);
-        } catch {
-          // Login / launch page will show a clearer error
+        const returnPath = `${window.location.pathname}${window.location.search || ''}`;
+        const redirect = params.get('redirect') || params.get('returnUrl') || '';
+        const target =
+          redirect && redirect.startsWith('/')
+            ? `/login?redirect=${encodeURIComponent(redirect)}`
+            : window.location.pathname.startsWith('/login')
+              ? '/login'
+              : `/login?redirect=${encodeURIComponent(returnPath.split('?')[0] || '/')}`;
+        if (!window.location.pathname.startsWith('/login')) {
+          window.location.replace(target);
+          return;
         }
       }
 
@@ -432,7 +433,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       /* ignore */
     }
     setIsImpersonating(false);
-    goToRefexOne();
+    window.location.replace('/login');
   };
 
   return (

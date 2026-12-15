@@ -58,6 +58,11 @@ import {
   normalizeRequestCategory,
 } from '../../../constants/prRequisition';
 import { formatPrNumberDisplay } from '../../../utils/prNumberDisplay';
+import {
+  downloadPrLineItemExcelTemplate,
+  isPrLineItemExcelFile,
+  parsePrLineItemExcelFile,
+} from '../../../utils/prLineItemExcelImport';
 
 const ADMIN_EDIT_ROLES = [
   'Super Admin',
@@ -282,6 +287,11 @@ export default function CreatePRPage() {
   const [lineItems, setLineItems] = useState<LineItem[]>([]);
   const [lineEditor, setLineEditor] = useState<{ mode: 'add' | 'edit'; item: LineItem } | null>(null);
   const [deleteLineItemId, setDeleteLineItemId] = useState<string | null>(null);
+  const lineExcelInputRef = useRef<HTMLInputElement>(null);
+  const [lineExcelParsing, setLineExcelParsing] = useState(false);
+  const [lineExcelError, setLineExcelError] = useState('');
+  const [lineExcelInfo, setLineExcelInfo] = useState('');
+  const [pendingLineImport, setPendingLineImport] = useState<LineItem[] | null>(null);
   const [masterItems, setMasterItems] = useState<ItemRecord[]>([]);
   const [masterCategories, setMasterCategories] = useState<CategoryRecord[]>([]);
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
@@ -615,7 +625,11 @@ export default function CreatePRPage() {
     setProjectDetail(draft.projectDetail || '');
     setSpecialNotes(draft.specialNotes || '');
     const draftPurchaseType = normalizeLoadedPurchaseType(draft.purchaseType);
-    setPurchaseType(isHrLogin ? 'new_joiners_laptop' : draftPurchaseType);
+    const visibleDraftType =
+      draftPurchaseType === 'work_order' || draftPurchaseType === 'purchase_order'
+        ? draftPurchaseType
+        : 'purchase_order';
+    setPurchaseType(isHrLogin ? 'new_joiners_laptop' : visibleDraftType);
     setSassSubscriptionMode(
       draft.sassSubscriptionMode === 'recurring'
         ? 'recurring'
@@ -1971,6 +1985,105 @@ export default function CreatePRPage() {
     lineEditorModeRef.current = null;
     setLineEditor(null);
     setSoftSaveHint('Line item saved');
+  };
+
+  const persistImportedLineItems = (next: LineItem[]) => {
+    setLineItems(next);
+    const snap: CreatePrDraftSnapshot = {
+      ...(snapshotRef.current || {
+        v: 1 as const,
+        savedAt: Date.now(),
+        backendPrId: persistPrId,
+        prTitle,
+        department,
+        entityId,
+        requestType,
+        purchaseType,
+        requestCategory,
+        projectDetail,
+        specialNotes,
+        vendorSelection,
+        prFlow,
+        approvalUserIds,
+        rfqMaxRounds,
+        rfqVendors: [],
+        priority,
+        currency,
+        businessJustification,
+        scopeOfWork,
+        requiredDate,
+        workStartDate,
+        workEndDate,
+        billingLocationId,
+        billingLocation,
+        billingGstNo,
+        billingAddress,
+        deliveryPoc,
+        placeOfDelivery,
+        expectedDeliveryTimeline,
+        paymentTerms,
+        attachedFiles: [],
+      }),
+      lineItems: next,
+      backendPrId: persistPrId,
+      savedAt: Date.now(),
+    };
+    snapshotRef.current = snap;
+    writeCreatePrDraft(user?.id, persistPrId ?? editPrId, snap);
+    writeCreatePrDraft(user?.id || 'anon', persistPrId ?? editPrId, snap);
+    setErrors((prev) => {
+      const cleared = { ...prev };
+      delete cleared.lineItems;
+      return cleared;
+    });
+  };
+
+  const applyImportedLineItems = (imported: LineItem[], mode: 'replace' | 'append') => {
+    const next = mode === 'append' ? [...lineItems, ...imported] : imported;
+    persistImportedLineItems(next);
+    setPendingLineImport(null);
+    setLineExcelInfo(
+      `${mode === 'append' ? 'Added' : 'Loaded'} ${imported.length} line item${
+        imported.length === 1 ? '' : 's'
+      } from Excel`
+    );
+    setSoftSaveHint('Line items imported');
+  };
+
+  const handleLineItemExcelUpload = async (file: File | null) => {
+    setLineExcelError('');
+    setLineExcelInfo('');
+    if (!file) return;
+    if (!isPrLineItemExcelFile(file)) {
+      setLineExcelError('Please upload an Excel (.xlsx / .xls) or CSV (.csv) file');
+      return;
+    }
+    setLineExcelParsing(true);
+    try {
+      const parsed = await parsePrLineItemExcelFile(file, masterItems, masterCategories);
+      if (!parsed.items.length) {
+        setLineExcelError(
+          parsed.warnings[0] || 'No line items found. Check the header row and item names.'
+        );
+        return;
+      }
+      if (parsed.warnings.length) {
+        setLineExcelInfo(parsed.warnings.slice(0, 3).join(' · '));
+      }
+      if (lineItems.length) {
+        setPendingLineImport(parsed.items);
+        setLineExcelInfo(
+          `Found ${parsed.items.length} item${parsed.items.length === 1 ? '' : 's'} in ${file.name}. Choose replace or add.`
+        );
+      } else {
+        applyImportedLineItems(parsed.items, 'replace');
+      }
+    } catch (err) {
+      setLineExcelError(err instanceof Error ? err.message : 'Could not read the Excel file');
+    } finally {
+      setLineExcelParsing(false);
+      if (lineExcelInputRef.current) lineExcelInputRef.current.value = '';
+    }
   };
 
   /** Commit open Add/Edit form into the table before Save Draft / autosave. */
@@ -3562,29 +3675,11 @@ export default function CreatePRPage() {
               <label className="block text-xs font-semibold text-[#7F8C8D] uppercase tracking-wider mb-2">
                 Purchase Type <span className="text-red-500">*</span>
               </label>
-              <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 w-full">
+              <div className="grid grid-cols-2 gap-2 w-full">
                 {(
                   [
                     { id: 'purchase_order' as const, label: 'Purchase Order', hint: 'Number: PO-Entity-FY-####', icon: 'ri-file-list-3-line' },
                     { id: 'work_order' as const, label: 'Work Order', hint: 'Number: WO-Entity-FY-####', icon: 'ri-file-settings-line' },
-                    {
-                      id: 'sass' as const,
-                      label: 'Cloud Subscription',
-                      hint: 'No PO · L1 → invoice path',
-                      icon: 'ri-cloud-fill',
-                    },
-                    {
-                      id: 'online_purchase' as const,
-                      label: 'Online Purchase',
-                      hint: 'Number: OP-Entity-FY-####',
-                      icon: 'ri-shopping-cart-2-line',
-                    },
-                    {
-                      id: 'new_joiners_laptop' as const,
-                      label: 'New Joiners Laptop',
-                      hint: 'HR roster → Mugesh → Reginold RFQ',
-                      icon: 'ri-macbook-line',
-                    },
                   ]
                 ).map((opt) => (
                   <button
@@ -3981,7 +4076,7 @@ export default function CreatePRPage() {
                     <p className="text-xs text-red-500 mt-1">{errors.approvalUserId}</p>
                   )}
                   <p className="text-xs text-gray-500 mt-1.5">
-                    After L1: Mugesh (mugesh.m@refex.co.in) L1 → Srivaths (L2) → Mugesh Invoice
+                    After L1: Mugesh (mugesh.m@sipl.local) L1 → Srivaths (L2) → Mugesh Invoice
                     Upload → Completed. If you select Srivaths as L1, L2 is skipped automatically.
                   </p>
                 </div>
@@ -3995,7 +4090,7 @@ export default function CreatePRPage() {
                   <p className="text-xs text-[#1565C0] mt-1">
                     {String(user?.email || '')
                       .trim()
-                      .toLowerCase() === 'mugesh.m@refex.co.in' ? (
+                      .toLowerCase() === 'mugesh.m@sipl.local' ? (
                       <>
                         You are Mugesh — select L1 user approver → after L1 approval, this comes
                         back to you for <strong>Invoice Upload</strong> (Mugesh approval &amp;
@@ -4029,7 +4124,7 @@ export default function CreatePRPage() {
                   <p className="text-xs text-gray-500 mt-1.5">
                     {String(user?.email || '')
                       .trim()
-                      .toLowerCase() === 'mugesh.m@refex.co.in'
+                      .toLowerCase() === 'mugesh.m@sipl.local'
                       ? 'After L1 approves, you get an assigned My Task to upload the invoice. Do not select yourself as L1.'
                       : 'User approvals run in order: the person you select, then Mugesh, then Srivaths. Then Mugesh uploads the invoice. CFO approval is not part of this flow.'}
                   </p>
@@ -4274,15 +4369,44 @@ export default function CreatePRPage() {
                 <p className="text-xs text-gray-500">Add all items required for this requisition</p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={openAddLineItem}
-              disabled={Boolean(lineEditor)}
-              className="flex items-center gap-2 px-4 py-2 bg-[#1E88E5] text-white text-xs font-semibold rounded-xl hover:bg-[#1565C0] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <i className="ri-add-line"></i>
-              Add Line Item
-            </button>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => downloadPrLineItemExcelTemplate()}
+                className="flex items-center gap-2 px-3 py-2 border border-slate-200 bg-white text-slate-700 text-xs font-semibold rounded-xl hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <i className="ri-download-2-line"></i>
+                Template
+              </button>
+              <button
+                type="button"
+                disabled={lineExcelParsing || Boolean(lineEditor)}
+                onClick={() => lineExcelInputRef.current?.click()}
+                className="flex items-center gap-2 px-3 py-2 border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-semibold rounded-xl hover:bg-emerald-100 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <i className="ri-file-excel-2-line"></i>
+                {lineExcelParsing ? 'Reading…' : 'Import Excel'}
+              </button>
+              <input
+                ref={lineExcelInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0] || null;
+                  void handleLineItemExcelUpload(f);
+                }}
+              />
+              <button
+                type="button"
+                onClick={openAddLineItem}
+                disabled={Boolean(lineEditor)}
+                className="flex items-center gap-2 px-4 py-2 bg-[#1E88E5] text-white text-xs font-semibold rounded-xl hover:bg-[#1565C0] transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <i className="ri-add-line"></i>
+                Add Line Item
+              </button>
+            </div>
           </div>
 
           <div className="space-y-3 p-3 sm:p-4">
@@ -4292,6 +4416,39 @@ export default function CreatePRPage() {
                 {errors.lineItems}
               </p>
             )}
+            {lineExcelError ? <p className="text-xs text-red-600">{lineExcelError}</p> : null}
+            {lineExcelInfo ? <p className="text-xs text-emerald-700">{lineExcelInfo}</p> : null}
+            {pendingLineImport ? (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2">
+                <p className="text-xs text-amber-900 mr-auto">
+                  This PR already has line items. Replace them or add the imported rows?
+                </p>
+                <button
+                  type="button"
+                  onClick={() => applyImportedLineItems(pendingLineImport, 'replace')}
+                  className="px-3 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Replace
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyImportedLineItems(pendingLineImport, 'append')}
+                  className="px-3 py-1.5 rounded-lg bg-[#1E88E5] text-white text-xs font-semibold cursor-pointer"
+                >
+                  Add to list
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingLineImport(null);
+                    setLineExcelInfo('');
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-600 cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : null}
 
             {lineEditor && (
               <LineItemEditorForm
@@ -4327,7 +4484,7 @@ export default function CreatePRPage() {
                   />
                   <div className="relative z-[1]">
                     <p className="text-sm font-medium text-slate-600">No line items yet</p>
-                    <p className="mt-1 text-xs text-slate-400">Tap Add Line Item to enter the first item</p>
+                    <p className="mt-1 text-xs text-slate-400">Add a line item or import from Excel</p>
                     {!lineEditor && (
                       <button
                         type="button"
@@ -4475,7 +4632,7 @@ export default function CreatePRPage() {
                         className="rounded-2xl border border-transparent bg-white px-4 py-6 text-center shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:rounded-[18px]"
                       >
                         <p className="text-sm font-medium text-slate-600">No line items yet</p>
-                        <p className="mt-1 text-xs text-slate-400">Click Add Line Item to enter the first item</p>
+                        <p className="mt-1 text-xs text-slate-400">Click Add Line Item or Import Excel to enter items</p>
                         {!lineEditor && (
                           <button
                             type="button"

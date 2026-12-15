@@ -1,10 +1,11 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { resolvePostLoginPath, useAuth } from '../../../contexts/AuthContext';
+import BrandLogo from '../../../components/feature/BrandLogo';
 
 /**
  * Local admin login — email/password against P2P auth.
- * /login still sends users to RefexOne; this route keeps a direct login form.
+ * /login also uses the same local credentials form on this branch.
  */
 export default function AdminLoginPage() {
   const navigate = useNavigate();
@@ -51,7 +52,7 @@ export default function AdminLoginPage() {
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
         <div className="bg-white rounded-2xl border border-slate-200 shadow-lg p-10 max-w-md w-full text-center">
           <i className="ri-loader-4-line text-3xl text-[#1E88E5] animate-spin"></i>
-          <h1 className="text-lg font-bold text-slate-900 mt-4">Opening P2P…</h1>
+          <h1 className="text-lg font-bold text-slate-900 mt-4">Opening SIPL…</h1>
         </div>
       </div>
     );
@@ -62,11 +63,11 @@ export default function AdminLoginPage() {
       <div className="w-full max-w-md">
         <div className="bg-white rounded-2xl shadow-xl border border-slate-200 p-8">
           <div className="text-center mb-7">
-            <div className="w-14 h-14 bg-[#1E88E5] rounded-xl flex items-center justify-center mx-auto mb-4">
-              <i className="ri-admin-line text-2xl text-white"></i>
+            <div className="mb-4 flex justify-center rounded-xl bg-black px-4 py-3">
+              <BrandLogo imgClassName="h-20 w-auto object-contain" />
             </div>
             <h1 className="text-xl font-bold text-slate-900">Admin Login</h1>
-            <p className="text-sm text-slate-600 mt-2">Sign in with your P2P account credentials</p>
+            <p className="text-sm text-slate-600 mt-2">Sign in with your SIPL account credentials</p>
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -83,7 +84,7 @@ export default function AdminLoginPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full pl-10 pr-3 py-2.5 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-[#1E88E5] focus:border-[#1E88E5] outline-none"
-                  placeholder="you@refex.co.in"
+                  placeholder="you@sipl.local"
                   required
                 />
               </div>
@@ -147,10 +148,16 @@ export default function AdminLoginPage() {
             </p>
             <div className="space-y-1.5">
               {[
-                { label: 'HR', email: 'hr@procure.com', password: 'demo1234' },
-                { label: 'Mugesh', email: 'mugesh.m@refex.co.in', password: 'demo1234' },
-                { label: 'Reginold', email: 'reginold.j@refex.co.in', password: 'demo1234' },
                 { label: 'Requester', email: 'requester@procure.com', password: 'demo1234' },
+                { label: 'L1 Manager', email: 'manager@procure.com', password: 'demo1234' },
+                { label: 'L2 Manager', email: 'prmanager@procure.com', password: 'demo1234' },
+                { label: 'CFO', email: 'cfo@procure.com', password: 'demo1234' },
+                { label: 'SCM Buyer', email: 'scm@procure.com', password: 'demo1234' },
+                { label: 'SCM Deepa', email: 'deepa.murthy@sipl.local', password: 'demo1234' },
+                { label: 'SCM Manager', email: 'rajeev.v@sipl.local', password: 'demo1234' },
+                { label: 'Accounts', email: 'accounts@procure.com', password: 'demo1234' },
+                { label: 'Accounts Manager', email: 'accountsmanager@procure.com', password: 'demo1234' },
+                { label: 'Vendor', email: 'vendor@procure.com', password: 'demo1234' },
                 { label: 'Admin', email: 'admin@procure.com', password: 'demo1234' },
               ].map((demo) => (
                 <button
@@ -173,9 +180,9 @@ export default function AdminLoginPage() {
 
           <div className="mt-6 pt-5 border-t border-slate-100 text-center">
             <p className="text-xs text-slate-500">
-              Prefer RefexOne SSO?{' '}
+              Other accounts?{' '}
               <Link to="/login" className="text-[#1565C0] font-medium hover:underline">
-                Continue via RefexOne
+                Sign in
               </Link>
             </p>
           </div>

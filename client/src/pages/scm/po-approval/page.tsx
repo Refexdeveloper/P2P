@@ -602,7 +602,7 @@ export default function POApprovalPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const mugeshMode = isRequesterPoSignerUser(user);
-  const meetMode = String(user?.email || '').trim().toLowerCase() === 'meet.g@refex.co.in';
+  const meetMode = String(user?.email || '').trim().toLowerCase() === 'meet.g@sipl.local';
   const [searchParams] = useSearchParams();
   const [poList, setPoList] = useState<POData[]>([]);
   const [poIdMap, setPoIdMap] = useState<Record<string, number>>({});

@@ -67,9 +67,14 @@ export function buildRefexOneSamlSsoUrl(
   return `${web}/api/saml/${encodeURIComponent(appId)}/sso?RelayState=${encodeURIComponent(returnUrl)}`;
 }
 
-/** Unauthenticated redirect: RefexOne SSO → live P2P. */
+/** Unauthenticated users go to the SIPL company login. */
 export function getUnauthenticatedSsoUrl(returnPath?: string): string {
-  return buildRefexOneSamlSsoUrl(null, getSamlReturnUrl(returnPath));
+  const raw = String(returnPath || '').trim();
+  const path = raw.startsWith('/') ? raw : raw ? `/${raw}` : '';
+  if (!path || path === '/' || path.startsWith('/login') || path.startsWith('/admin/login')) {
+    return '/login';
+  }
+  return `/login?redirect=${encodeURIComponent(path)}`;
 }
 
 let loggingOut = false;
@@ -83,20 +88,25 @@ export function markLoggingOut(): void {
   loggingOut = true;
 }
 
-/** Full-page navigate to RefexOne portal (logout). */
+/** Full-page navigate to SIPL company login after logout. */
 export function goToRefexOne(): void {
   markLoggingOut();
-  window.location.replace(getRefexOneUrl());
+  window.location.replace('/login');
 }
 
-/** Full-page navigate to RefexOne SAML SSO (login). */
+/** Full-page navigate to SIPL company login. */
 export function goToRefexOneSamlSso(url?: string): void {
-  window.location.replace(url || getUnauthenticatedSsoUrl());
+  const target = String(url || '');
+  if (target.startsWith('/login')) {
+    window.location.replace(target);
+    return;
+  }
+  window.location.replace(getUnauthenticatedSsoUrl());
 }
 
 const SSO_BOUNCE_KEY = 'p2p_sso_bounce';
 
-/** True when this tab already returned from Refex One without a P2P session. */
+/** True when this tab already returned from SIPL One without a P2P session. */
 export function ssoBouncePending(): boolean {
   try {
     return sessionStorage.getItem(SSO_BOUNCE_KEY) === '1';

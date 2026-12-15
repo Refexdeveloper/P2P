@@ -121,7 +121,7 @@ describe('Daily SLA — email template', () => {
     assert.match(text, /Waiting: 4 days/);
     assert.match(text, /Status: SLA Breached/);
     assert.match(text, /SLA exceeded — awaiting action/);
-    assert.match(text, /P2P Procurement/);
+    assert.match(text, /SIPL/);
     assert.match(html, /L1 Manager Approval/);
     assert.match(html, /Sasikumar S/);
     assert.match(html, /SLA Breached/);

@@ -76,31 +76,41 @@ export default function RfqExtraQuestionsPanel({
   };
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-transparent bg-white px-5 py-4 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:rounded-[18px]">
-      <button type="button" onClick={onToggle} className="w-full flex items-start justify-between gap-3 text-left">
-        <div>
-          <p className="text-sm font-semibold text-gray-900">What do you want to compare?</p>
-          <p className="text-xs text-gray-500 mt-0.5">
-            Price is always compared. Tick anything else you want to see side by side for every vendor.
-          </p>
-          <p className="text-xs text-[#1565C0] mt-1.5 font-medium">{summary}</p>
+    <div className="rfe-sec px-[22px] py-[18px]">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between gap-3 text-left"
+      >
+        <div className="rfe-sec-t">
+          <span className="rfe-sec-ic">
+            <i className="ri-list-check-2" />
+          </span>
+          <div>
+            <h2>What do you want to compare?</h2>
+            <p>Price is always compared. Tick anything else you want to see side by side.</p>
+          </div>
         </div>
-        <i className={`${open ? 'ri-arrow-up-s-line' : 'ri-arrow-down-s-line'} text-xl text-gray-400 mt-0.5`} />
+        <span className="flex shrink-0 items-center gap-2">
+          <span className="mfx-badge teal hidden sm:inline-flex">{summary}</span>
+          <i className={`${open ? 'ri-arrow-up-s-line' : 'ri-arrow-down-s-line'} text-2xl text-[#0f6b7a]`} />
+        </span>
       </button>
 
       {open && (
         <div className="mt-4 pt-4 border-t border-gray-100 space-y-5">
-          <label className="flex items-start gap-3 rounded-xl border border-[#90CAF9] bg-[#E3F2FD]/60 px-3 py-3">
-            <input type="checkbox" checked disabled className="mt-0.5 w-4 h-4 accent-[#1E88E5]" />
+          <label className="flex items-start gap-3 rounded-xl border border-[#a9dbe2] bg-[#e6f6f8]/60 px-3 py-3">
+            <input type="checkbox" checked disabled className="mt-0.5 w-4 h-4 accent-[#0f6b7a]" />
             <span>
               <span className="block text-sm font-semibold text-gray-900">Quoted price</span>
-              <span className="block text-xs text-gray-500">Always compared. You cannot turn this off.</span>
+              <span className="block text-xs text-[#5f6b79]">Always compared. You cannot turn this off.</span>
             </span>
           </label>
 
           <div>
             <p className="text-sm font-semibold text-gray-800 mb-1">Tick what else to compare</p>
-            <p className="text-xs text-gray-500 mb-3">Vendors will answer these on their quote. Untick to remove.</p>
+            <p className="text-xs text-[#5f6b79] mb-3">Vendors will answer these on their quote. Untick to remove.</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {presets.map((p) => {
                 const on = fieldIds.has(p.id);
@@ -108,18 +118,18 @@ export default function RfqExtraQuestionsPanel({
                   <label
                     key={p.id}
                     className={`flex items-start gap-3 rounded-xl border px-3 py-2.5 cursor-pointer ${
-                      on ? 'border-[#64B5F6] bg-[#E3F2FD]/50' : 'border-gray-200 bg-white hover:bg-gray-50'
+                      on ? 'border-[#5cc3cf] bg-[#e6f6f8]/50' : 'border-gray-200 bg-white hover:bg-gray-50'
                     }`}
                   >
                     <input
                       type="checkbox"
                       checked={on}
                       onChange={() => togglePreset(p)}
-                      className="mt-0.5 w-4 h-4 accent-[#1E88E5]"
+                      className="mt-0.5 w-4 h-4 accent-[#0f6b7a]"
                     />
                     <span>
                       <span className="block text-sm font-semibold text-gray-900">{p.label}</span>
-                      <span className="block text-xs text-gray-500">{PRESET_HINTS[p.id] || 'Add to comparison'}</span>
+                      <span className="block text-xs text-[#5f6b79]">{PRESET_HINTS[p.id] || 'Add to comparison'}</span>
                     </span>
                   </label>
                 );
@@ -152,7 +162,7 @@ export default function RfqExtraQuestionsPanel({
 
           <div>
             <p className="text-sm font-semibold text-gray-800 mb-1">Add your own question</p>
-            <p className="text-xs text-gray-500 mb-2">Example: Installation included? or GST extra?</p>
+            <p className="text-xs text-[#5f6b79] mb-2">Example: Installation included? or GST extra?</p>
             <div className="flex flex-col sm:flex-row gap-2">
               <input
                 value={ownQuestion}
@@ -164,13 +174,13 @@ export default function RfqExtraQuestionsPanel({
                   }
                 }}
                 placeholder="Type a question"
-                className="flex-1 h-11 px-3 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#1E88E5]"
+                className="flex-1 h-11 px-3 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#0f6b7a]"
               />
               <button
                 type="button"
                 onClick={addOwnQuestion}
                 disabled={!ownQuestion.trim()}
-                className="h-11 px-5 bg-[#12284A] text-white text-sm font-semibold rounded-xl disabled:opacity-40"
+                className="tfx-btn primary"
               >
                 Add
               </button>

@@ -1,6 +1,6 @@
 /**
  * Default Short PO letterhead, terms & annexure
- * Adapted from Refex SugarCRM AOS Quotes PO template.
+ * Adapted from SIPL SugarCRM AOS Quotes PO template.
  */
 
 export const SHORT_PO_LETTERHEAD_DEFAULTS = {

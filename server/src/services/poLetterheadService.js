@@ -390,7 +390,7 @@ async function seedCustomTypeIfEmpty(customType, sourceDefaults) {
 }
 
 export async function seedLetterheadDefaults() {
-  // Short PO: apply Refex commercial template when missing, or when still on old stub defaults
+  // Short PO: apply SIPL commercial template when missing, or when still on old stub defaults
   const shortClauses = await clauseHeadersForType('short_po');
   const hasShortParties = shortClauses.some(
     (c) => c.section_type === 'annexure' && headerPlain(c.terms_header) === 'parties'
@@ -399,7 +399,7 @@ export async function seedLetterheadDefaults() {
     await saveLetterhead('short_po', SHORT_PO_LETTERHEAD_DEFAULTS);
   }
 
-  // Long PO: apply Refex long commercial template (live terms + 25 annexure clauses)
+  // Long PO: apply SIPL long commercial template (live terms + 25 annexure clauses)
   const longClauses = await clauseHeadersForType('long_po');
   const hasLongPacking = longClauses.some(
     (c) => c.section_type === 'annexure' && headerPlain(c.terms_header) === 'packing'
@@ -414,7 +414,7 @@ export async function seedLetterheadDefaults() {
     await saveLetterhead('long_po', LONG_PO_LETTERHEAD_DEFAULTS);
   }
 
-  // Short WO — Refex short commercial annexure (Work Schedule + invoice placeholders)
+  // Short WO — SIPL short commercial annexure (Work Schedule + invoice placeholders)
   const shortWoClauses = await clauseHeadersForType('short_wo');
   const hasShortWoWorkSchedule = shortWoClauses.some(
     (c) => c.section_type === 'annexure' && headerPlain(c.terms_header) === 'work schedule'

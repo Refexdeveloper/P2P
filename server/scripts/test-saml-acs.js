@@ -4,7 +4,7 @@ const xml = `<?xml version="1.0"?>
 <samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion">
   <saml:Assertion>
     <saml:Subject>
-      <saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">sathishkumar.r@refex.co.in</saml:NameID>
+      <saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">sathishkumar.r@sipl.local</saml:NameID>
     </saml:Subject>
     <saml:AttributeStatement>
       <saml:Attribute Name="displayName"><saml:AttributeValue>Sathishkumar R</saml:AttributeValue></saml:Attribute>

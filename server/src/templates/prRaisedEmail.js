@@ -137,7 +137,7 @@ export function buildPrRaisedEmail({ pr, requester, isResubmit = false }) {
         <table width="640" cellpadding="0" cellspacing="0" border="0" style="max-width:640px;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #dbe3ee;">
           <tr>
             <td style="background:linear-gradient(135deg,#0f172a,#1e293b);padding:28px 32px;">
-              <div style="font-size:11px;letter-spacing:0.12em;text-transform:uppercase;color:#94a3b8;font-weight:700;">P2P Procurement</div>
+              <div style="font-size:11px;letter-spacing:0.12em;text-transform:uppercase;color:#94a3b8;font-weight:700;">SIPL</div>
               <div style="font-size:24px;color:#ffffff;font-weight:800;margin-top:8px;">${headline}</div>
               <div style="font-size:14px;color:#cbd5e1;margin-top:8px;line-height:1.5;">${intro}</div>
             </td>
@@ -222,7 +222,7 @@ export function buildPrRaisedEmail({ pr, requester, isResubmit = false }) {
                 <tr>
                   <td style="background:#0f172a;border-radius:10px;">
                     <a href="${escapeHtml(wrapPortalUrlWithSso(`${process.env.APP_URL || 'http://localhost:3000'}/requester/dashboard`))}" style="display:inline-block;padding:14px 22px;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;">
-                      View in P2P Portal
+                      View in SIPL
                     </a>
                   </td>
                 </tr>
@@ -233,7 +233,7 @@ export function buildPrRaisedEmail({ pr, requester, isResubmit = false }) {
           <tr>
             <td style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:18px 32px;">
               <div style="font-size:12px;color:#64748b;line-height:1.6;">
-                This is an automated notification from the P2P Procurement System.<br />
+                This is an automated notification from the SIPL System.<br />
                 Please review the purchase request in the approval workflow.
               </div>
             </td>

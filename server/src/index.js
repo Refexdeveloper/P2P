@@ -23,6 +23,8 @@ import { startCloudSubscriptionScheduler } from './services/cloudSubscriptionSer
 import { pingDatabase } from './config/db.js';
 import { pingGcs } from './services/gcsStorage.js';
 import { authenticate } from './middleware/auth.js';
+import { scrubRefexMentions } from './utils/siplBrand.js';
+import { rebrandStoredCompanyData } from './services/siplRebrandService.js';
 import { attachUserFromToken, auditUserActivity } from './middleware/activityAudit.js';
 import swaggerUi from 'swagger-ui-express';
 import { buildOpenapi } from './docs/buildOpenapi.js';
@@ -43,6 +45,12 @@ app.use(
 // Vendor docs + quotation PDFs as base64 can be large; Cloud Run still caps HTTP at ~32MB
 app.use(express.json({ limit: '32mb' }));
 app.use(express.urlencoded({ extended: true, limit: '32mb' }));
+
+app.use((_req, res, next) => {
+  const originalJson = res.json.bind(res);
+  res.json = (body) => originalJson(scrubRefexMentions(body));
+  next();
+});
 
 // Clear JSON instead of opaque HTML when body-parser rejects oversized payloads
 app.use((err, _req, res, next) => {
@@ -262,6 +270,11 @@ async function start() {
   try {
     await runStartupMigrations();
     console.log('Database migrations checked.');
+    try {
+      await rebrandStoredCompanyData();
+    } catch (err) {
+      console.warn('SIPL company rebrand skipped:', err.message);
+    }
   } catch (err) {
     console.error('Startup migration failed:', err.message);
   }

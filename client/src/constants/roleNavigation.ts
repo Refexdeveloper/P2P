@@ -55,7 +55,7 @@ const NAV_BY_CODE: Record<string, NavItem> = {
     code: 'nav.requester_vendor_invoice',
     label: 'Vendor Invoice',
     path: '/requester/vendor-invoice',
-    icon: 'ri-file-invoice-line',
+    icon: 'ri-bill-line',
     group: 'Requester',
   },
   'nav.pr_manager_dashboard': {
@@ -230,7 +230,7 @@ const NAV_BY_CODE: Record<string, NavItem> = {
     code: 'nav.vendor_invoice',
     label: 'Vendor Invoice',
     path: '/scm/vendor-invoice',
-    icon: 'ri-file-invoice-line',
+    icon: 'ri-bill-line',
     group: 'SCM',
   },
   'nav.grn': {
@@ -362,9 +362,6 @@ const ROLE_DEFAULT_CODES: Record<string, string[]> = {
     'nav.po_letterhead_master',
     'nav.letterhead_master',
     'nav.po_excel_import',
-    'nav.vendor_quotation',
-    'nav.vendor_comparison',
-    'nav.technical_clearance',
     'nav.po_approval',
     'nav.vendor_invoice',
     'nav.grn',
@@ -415,10 +412,10 @@ function isMastersNavCode(code?: string) {
 }
 
 const EMAIL_NAV_CODES: Record<string, string[]> = {
-  'srivaths.varadharajan@refex.co.in': ['nav.tasks', 'nav.cfo_insights'],
-  'dinesh@refex.co.in': ['nav.cfo_insights', 'nav.tasks'],
-  'tapas.s@refex.co.in': ['nav.accounts_dashboard', 'nav.invoice_verification', 'nav.payment'],
-  'susmitha.s@refex.co.in': ['nav.po_approval', 'nav.tasks'],
+  'srivaths.varadharajan@sipl.local': ['nav.tasks', 'nav.cfo_insights'],
+  'dinesh@sipl.local': ['nav.cfo_insights', 'nav.tasks'],
+  'tapas.s@sipl.local': ['nav.accounts_dashboard', 'nav.invoice_verification', 'nav.payment'],
+  'susmitha.s@sipl.local': ['nav.po_approval', 'nav.tasks'],
 };
 
 export function ensureNavigation(
@@ -520,7 +517,13 @@ export function ensureNavigation(
   // SCM Buyer: Dashboard → RFQ Entry → Create PO → Buyer Final Verify → Track PO → Masters
   if (role === 'SCM Buyer') {
     merged = merged.filter(
-      (n) => n.code !== 'nav.tasks' && n.code !== 'nav.rfq_approval' && n.code !== 'nav.vendor_po_acceptance'
+      (n) =>
+        n.code !== 'nav.tasks' &&
+        n.code !== 'nav.rfq_approval' &&
+        n.code !== 'nav.vendor_po_acceptance' &&
+        n.code !== 'nav.vendor_quotation' &&
+        n.code !== 'nav.vendor_comparison' &&
+        n.code !== 'nav.technical_clearance'
     );
     const codes = new Set(merged.map((n) => n.code));
     for (const code of [
@@ -549,8 +552,11 @@ export function ensureNavigation(
     merged = getDefaultNavigationForRole('CFO');
   }
 
-  const emailLower = String(email || '').trim().toLowerCase();
-  if (emailLower === 'mugesh.m@refex.co.in' || emailLower === 'susmitha.s@refex.co.in') {
+  const emailLower = String(email || '')
+    .trim()
+    .toLowerCase()
+    .replace(/@refex\.co\.in/gi, '@sipl.local');
+  if (emailLower === 'mugesh.m@sipl.local' || emailLower === 'susmitha.s@sipl.local') {
     if (!merged.some((n) => n.code === 'nav.po_approval') && NAV_BY_CODE['nav.po_approval']) {
       merged = [...merged, NAV_BY_CODE['nav.po_approval']];
     }
@@ -559,7 +565,13 @@ export function ensureNavigation(
     }
   }
 
-  const emailOverride = EMAIL_NAV_CODES[String(email || '').trim().toLowerCase()];
+  const emailOverride =
+    EMAIL_NAV_CODES[
+      String(email || '')
+        .trim()
+        .toLowerCase()
+        .replace(/@refex\.co\.in/gi, '@sipl.local')
+    ];
   if (emailOverride?.length) {
     merged = emailOverride.map((code) => NAV_BY_CODE[code]).filter(Boolean);
     const order = emailOverride;

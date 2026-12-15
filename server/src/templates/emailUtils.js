@@ -25,28 +25,56 @@ export function formatCurrency(amount, currency = 'INR') {
   }
 }
 
-/** RefexOne logo shown at the top of all outbound HTML emails */
-export const REFEXONE_EMAIL_LOGO_URL = 'https://refexone.com/refexone-logo.png';
+import { getSiplLogoDataUrl } from '../utils/siplBrand.js';
+
+/** SIPL company logo shown at the top of all outbound HTML emails */
+export const SIPL_EMAIL_LOGO_SRC = 'cid:sipl-logo';
+const REMOTE_SIPL_LOGO =
+  'https://sarojiniinteriors.com/wp-content/uploads/2024/09/Sarojini-interiors-logo-v2.png';
+
+function siplEmailLogoSrc() {
+  return SIPL_EMAIL_LOGO_SRC;
+}
 
 function buildEmailLogoRow() {
+  const src = siplEmailLogoSrc();
   return `<tr>
-      <td colspan="99" style="padding:18px 28px 14px;text-align:center;background:#ffffff;">
-        <img src="${REFEXONE_EMAIL_LOGO_URL}" alt="RefexOne" width="180" style="max-width:180px;width:180px;height:auto;display:inline-block;border:0;outline:none;text-decoration:none;" />
+      <td colspan="99" style="padding:18px 28px 14px;text-align:center;background:#000000;font-family:Arial,Helvetica,sans-serif;font-size:18px;font-weight:700;color:#ffffff;">
+        <img src="${src}" alt="SIPL" width="140" style="max-width:140px;width:140px;height:auto;display:inline-block;border:0;" />
+        <div style="margin-top:6px;color:#ffffff;">SIPL</div>
       </td>
     </tr>`;
 }
 
 function buildEmailLogoBlock() {
-  return `<div style="text-align:center;padding:18px 20px 14px;background:#ffffff;">
-    <img src="${REFEXONE_EMAIL_LOGO_URL}" alt="RefexOne" width="180" style="max-width:180px;width:180px;height:auto;display:inline-block;border:0;" />
+  const src = siplEmailLogoSrc();
+  return `<div style="text-align:center;padding:18px 20px 14px;background:#000000;font-family:Arial,Helvetica,sans-serif;font-size:18px;font-weight:700;color:#ffffff;">
+    <img src="${src}" alt="SIPL" width="140" style="max-width:140px;width:140px;height:auto;display:inline-block;border:0;" />
+    <div style="margin-top:6px;color:#ffffff;">SIPL</div>
   </div>`;
 }
 
-/** Inject RefexOne logo at the top of an HTML email body (idempotent). */
+/** Point every company logo image in notification mail at the embedded SIPL logo. */
+export function applySiplEmailLogoSrc(html) {
+  const src = siplEmailLogoSrc();
+  const logoImg = `<img src="${src}" alt="SIPL" width="140" style="max-width:140px;width:140px;height:auto;display:inline-block;border:0;" />`;
+  const dataUrl = getSiplLogoDataUrl();
+  let out = String(html || '');
+  if (dataUrl) out = out.split(dataUrl).join(src);
+  return out
+    .split(REMOTE_SIPL_LOGO)
+    .join(src)
+    .replace(/<img\b[^>]*(?:refexone|refex)[^>]*>/gi, logoImg)
+    .replace(/<img\b[^>]*\balt=(["'])[^"']*(?:refexone|refex one|refex)[^"']*\1[^>]*>/gi, logoImg)
+    .replace(/(<img\b[^>]*\bsrc=")[^"]+("[^>]*\balt="SIPL")/gi, `$1${src}$2`)
+    .replace(/(<img\b[^>]*\balt="SIPL"[^>]*\bsrc=")[^"]+"/gi, `$1${src}"`);
+}
+
+/** Inject the SIPL logo at the top of an HTML email body (idempotent). */
 export function withEmailLogo(html) {
-  const raw = String(html || '');
+  const raw = applySiplEmailLogoSrc(html);
   if (!raw.trim()) return raw;
-  if (raw.includes(REFEXONE_EMAIL_LOGO_URL)) return raw;
+  if (raw.includes('alt="SIPL"')) return raw;
 
   const logoRow = buildEmailLogoRow();
   const firstTable = raw.match(/<table\b[^>]*>/i);
@@ -71,10 +99,10 @@ export function escapeHtml(value) {
 }
 
 /** Friendly role labels for emails (keep system role codes unchanged) */
-const MUGESH_EMAIL = 'mugesh.m@refex.co.in';
-export const SUSMITHA_EMAIL = 'susmitha.s@refex.co.in';
-const SRIVATHS_EMAIL = 'srivaths.varadharajan@refex.co.in';
-const MEET_EMAIL = 'meet.g@refex.co.in';
+const MUGESH_EMAIL = 'mugesh.m@sipl.local';
+export const SUSMITHA_EMAIL = 'susmitha.s@sipl.local';
+const SRIVATHS_EMAIL = 'srivaths.varadharajan@sipl.local';
+const MEET_EMAIL = 'meet.g@sipl.local';
 
 function actorEmailAndName(actorOrEmail) {
   if (!actorOrEmail) return { email: '', name: '' };

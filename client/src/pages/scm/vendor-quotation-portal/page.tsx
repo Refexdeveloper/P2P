@@ -1,7 +1,8 @@
-import { Fragment, useState, useMemo } from 'react';
+import { Fragment, useState, useMemo, type CSSProperties } from 'react';
 import DashboardLayout from '../../../components/feature/DashboardLayout';
-import SoftInsightCard from '../../../components/base/SoftInsightCard';
+import AnimatedKpiCard, { type KpiVariant } from '../../../components/feature/AnimatedKpiCard';
 import { vendorRFQData, type VendorRFQItem, type RFQItemStatus } from '../../../mocks/vendor-quotation-portal-data';
+import '../../../styles/dashboard-fx.css';
 import PRDetailModal from './components/PRDetailModal';
 import QuoteSubmitModal from './components/QuoteSubmitModal';
 import VendorRfqExpandedRow from './components/VendorRfqExpandedRow';
@@ -102,121 +103,217 @@ export default function VendorQuotationPortalPage() {
     setTimeout(() => setSuccessMsg(''), 4500);
   };
 
+  const kpiCards: Array<{
+    label: string;
+    value: number;
+    sub: string;
+    variant: KpiVariant;
+    icon: string;
+    displayValue?: string;
+    footText?: string;
+    onClick: () => void;
+  }> = [
+    { label: 'Total RFQs', value: stats.total, sub: 'All open requests', variant: 'all', icon: 'ri-file-list-3-line', onClick: () => setStatusFilter('All') },
+    { label: 'Pending Quote', value: stats.pending, sub: 'Waiting for your price', variant: 'pending_approval', icon: 'ri-time-line', onClick: () => setStatusFilter('Pending Quote') },
+    { label: 'Re-quote', value: stats.reQuote, sub: 'Buyer asked again', variant: 'returned', icon: 'ri-refresh-line', onClick: () => setStatusFilter('Re-quote Requested') },
+    { label: 'Submitted', value: stats.submitted, sub: 'Sent to the buyer', variant: 'draft', icon: 'ri-send-plane-line', onClick: () => setStatusFilter('Quote Submitted') },
+    { label: 'Accepted', value: stats.accepted, sub: 'Won quotations', variant: 'approved', icon: 'ri-checkbox-circle-line', onClick: () => setStatusFilter('Quote Accepted') },
+    { label: 'Quote Value', value: stats.total, sub: 'Quoted or estimated', variant: 'payments', icon: 'ri-money-rupee-circle-line', displayValue: formatCurrency(stats.totalValue), footText: 'Across all RFQs', onClick: () => setStatusFilter('All') },
+  ];
+
+  const renderActions = (rfq: VendorRFQItem, canSubmit: boolean) =>
+    canSubmit ? (
+      <button type="button" onClick={() => setDetailRFQ(rfq)} className="tfx-btn primary sm">
+        <i className="ri-eye-line"></i>
+        View & Quote
+      </button>
+    ) : (
+      <button type="button" onClick={() => setDetailRFQ(rfq)} className="tfx-btn secondary sm">
+        <i className="ri-eye-line"></i>
+        View
+      </button>
+    );
+
   return (
     <DashboardLayout>
-      <div className="min-h-full pb-10">
-
-        {/* Page Header */}
-        <div className="bg-white border-b border-gray-200 px-8 py-5">
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-2xl font-bold text-gray-900">Vendor Quotation Portal</h1>
-              <p className="text-sm text-gray-500 mt-0.5">
-                Click any row to view PR details and upload your quotation
-              </p>
-            </div>
-            {(stats.pending + stats.reQuote) > 0 && (
-              <span className="px-4 py-2 bg-red-50 text-red-700 border border-red-200 rounded-full text-sm font-bold">
-                <i className="ri-error-warning-line mr-1.5"></i>
-                {stats.pending + stats.reQuote} Action Required
-              </span>
-            )}
+      <div className="tasks-fx min-h-full font-sans text-[#0F172A]">
+        <section className="tfx-hero">
+          <div className="tfx-bubbles" aria-hidden="true">
+            <i /><i /><i /><i /><i /><i /><i />
           </div>
-        </div>
-
-        <div className="px-8 py-6 space-y-6">
-
-          {/* Success Toast */}
-          {successMsg && (
-            <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-5 py-4 flex items-center gap-3">
-              <div className="w-6 h-6 flex items-center justify-center">
-                <i className="ri-checkbox-circle-fill text-emerald-600 text-xl"></i>
+          <div className="tfx-hero-content">
+            <div className="tfx-hi">Vendor portal</div>
+            <h1>
+              <span className="tfx-shimmer">Quotation Portal</span>
+            </h1>
+            <p>
+              Open a request, check the lines, and send your price
+              <span className="tfx-role-inline"> · Vendor</span>
+            </p>
+          </div>
+          {(stats.pending + stats.reQuote) > 0 && (
+            <div className="tfx-period">
+              <p className="tfx-period-lbl">Action required</p>
+              <div className="flex items-center gap-3 px-1 pb-1">
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
+                  <i className="ri-error-warning-line text-xl" aria-hidden />
+                </span>
+                <p className="text-lg font-extrabold tabular-nums text-slate-900">
+                  {stats.pending + stats.reQuote}
+                </p>
               </div>
+            </div>
+          )}
+        </section>
+
+        <div className="space-y-4 p-2 pb-8 pt-0 sm:p-3 sm:pt-0 lg:p-6 lg:pt-0">
+          {successMsg && (
+            <div className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
+              <i className="ri-checkbox-circle-fill text-xl text-emerald-600"></i>
               <p className="text-sm font-semibold text-emerald-800">{successMsg}</p>
             </div>
           )}
 
-          {/* KPI Cards */}
-          <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-6">
-            <SoftInsightCard title="Total RFQs" value={stats.total} icon="ri-file-list-3-line" theme="violet" />
-            <SoftInsightCard title="Pending Quote" value={stats.pending} icon="ri-time-line" theme="orange" />
-            <SoftInsightCard title="Re-quote Req." value={stats.reQuote} icon="ri-refresh-line" theme="rose" />
-            <SoftInsightCard title="Submitted" value={stats.submitted} icon="ri-send-plane-line" theme="blue" />
-            <SoftInsightCard title="Accepted" value={stats.accepted} icon="ri-checkbox-circle-line" theme="green" />
-            <SoftInsightCard title="Total Quote Value" value={formatCurrency(stats.totalValue)} icon="ri-money-rupee-circle-line" theme="cyan" />
-          </div>
-
-          {/* Filters */}
-          <div className="bg-white border border-gray-200 rounded-xl px-5 py-4 flex items-center gap-4 flex-wrap">
-            <div className="relative flex-1 min-w-56">
-              <i className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm"></i>
-              <input
-                type="text"
-                placeholder="Search RFQ no., PR no., title..."
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-4 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E88E5]"
-              />
-            </div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs font-semibold text-gray-400 whitespace-nowrap">Status:</span>
-              {(['All', ...ALL_STATUSES] as const).map(s => (
-                <button
-                  key={s}
-                  onClick={() => setStatusFilter(s)}
-                  className="px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors"
-                  style={{
-                    background: statusFilter === s ? '#0f766e' : '#f1f5f9',
-                    color: statusFilter === s ? '#fff' : '#64748b',
-                  }}
-                >
-                  {s}
-                </button>
+          <section className="tfx-kpis">
+            <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+              {kpiCards.map((card, i) => (
+                <AnimatedKpiCard
+                  key={card.label}
+                  title={card.label}
+                  value={card.displayValue ? 0 : card.value}
+                  displayValue={card.displayValue}
+                  variant={card.variant}
+                  index={i}
+                  total={Math.max(stats.total, 1)}
+                  subtitle={card.sub}
+                  live={card.value > 0 && card.label !== 'Quote Value'}
+                  fallbackIcon={card.icon}
+                  footText={card.footText}
+                  selected={
+                    (card.label === 'Total RFQs' && statusFilter === 'All') ||
+                    (card.label === 'Pending Quote' && statusFilter === 'Pending Quote') ||
+                    (card.label === 'Re-quote' && statusFilter === 'Re-quote Requested') ||
+                    (card.label === 'Submitted' && statusFilter === 'Quote Submitted') ||
+                    (card.label === 'Accepted' && statusFilter === 'Quote Accepted')
+                  }
+                  toastText={null}
+                  onClick={card.onClick}
+                />
               ))}
             </div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-gray-400">Priority:</span>
-              {(['All', 'High', 'Medium', 'Low'] as const).map(p => (
-                <button
-                  key={p}
-                  onClick={() => setPriorityFilter(p)}
-                  className="px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors"
-                  style={{
-                    background: priorityFilter === p ? '#0f766e' : '#f1f5f9',
-                    color: priorityFilter === p ? '#fff' : '#64748b',
-                  }}
-                >
-                  {p}
-                </button>
-              ))}
+          </section>
+
+          <div className="tfx-panel relative overflow-hidden rounded-2xl border border-white/70 bg-white px-4 py-4 sm:px-5">
+            <div className="flex flex-col gap-3">
+              <div className="relative min-w-0">
+                <i className="ri-search-line absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"></i>
+                <input
+                  type="text"
+                  placeholder="Search RFQ no., PR no., title..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="tfx-input h-11 w-full rounded-xl border bg-white pl-10 pr-4 text-sm outline-none"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Status</span>
+                {(['All', ...ALL_STATUSES] as const).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setStatusFilter(s)}
+                    className={`tfx-tab inline-flex h-9 cursor-pointer items-center rounded-xl px-3 text-xs font-semibold ${
+                      statusFilter === s ? 'is-active border border-transparent text-white' : 'border border-transparent bg-white text-slate-600'
+                    }`}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Priority</span>
+                {(['All', 'High', 'Medium', 'Low'] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setPriorityFilter(p)}
+                    className={`tfx-tab inline-flex h-9 cursor-pointer items-center rounded-xl px-3 text-xs font-semibold ${
+                      priorityFilter === p ? 'is-active border border-transparent text-white' : 'border border-transparent bg-white text-slate-600'
+                    }`}
+                  >
+                    {p}
+                  </button>
+                ))}
+                <p className="ml-auto text-xs text-slate-400">{filtered.length} of {data.length}</p>
+              </div>
             </div>
-            <p className="text-xs text-gray-400 whitespace-nowrap ml-auto">{filtered.length} of {data.length}</p>
           </div>
 
-          {/* Table */}
-          <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-            <table className="w-full text-sm">
-              <thead className="bg-gray-50 border-b border-gray-200">
+          <div className="space-y-3 md:hidden">
+            {filtered.length === 0 && (
+              <div className="tfx-panel rounded-2xl px-4 py-10 text-center text-sm text-slate-400">
+                No RFQs match your filters
+              </div>
+            )}
+            {filtered.map((rfq) => {
+              const sc = statusConfig[rfq.status];
+              const canSubmit = rfq.status === 'Pending Quote' || rfq.status === 'Re-quote Requested';
+              const open = expandedId === rfq.id;
+              return (
+                <div key={rfq.id} className="tfx-panel overflow-hidden rounded-2xl border border-white/70 bg-white">
+                  <button
+                    type="button"
+                    onClick={() => setExpandedId(open ? null : rfq.id)}
+                    className="flex w-full cursor-pointer items-start gap-3 px-4 py-3 text-left"
+                  >
+                    <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#e6f6f8] text-[#0f6b7a]">
+                      <i className={`ri-arrow-${open ? 'down' : 'right'}-s-line`} aria-hidden />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-bold text-[#0f6b7a]">{rfq.rfqNumber}</span>
+                      <span className="mt-0.5 block truncate text-sm font-semibold text-slate-800">{rfq.prTitle}</span>
+                      <span className="mt-1 block text-xs text-slate-500">{rfq.prNumber} · {rfq.buyerName}</span>
+                    </span>
+                    <span className="shrink-0 rounded-full px-2 py-1 text-[11px] font-semibold" style={{ background: sc.bg, color: sc.text }}>
+                      {rfq.status}
+                    </span>
+                  </button>
+                  <div className="flex items-center justify-between gap-3 border-t border-slate-100 px-4 py-3">
+                    <p className="text-sm font-bold tabular-nums text-slate-900">{formatCurrency(rfq.estimatedValue)}</p>
+                    {renderActions(rfq, canSubmit)}
+                  </div>
+                  {open && (
+                    <div className="border-t border-slate-100 p-2">
+                      <VendorRfqExpandedRow rfq={rfq} embedded onQuote={() => setDetailRFQ(rfq)} />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="tfx-panel relative hidden overflow-hidden rounded-2xl border border-white/70 bg-white md:block">
+            <div className="overflow-x-auto px-3 pb-4 pt-2">
+            <table className="rfx-table w-full min-w-[1080px] border-separate border-spacing-x-0 border-spacing-y-2.5 text-sm">
+              <thead>
                 <tr>
-                  <th className="px-3 py-3.5 w-10"></th>
-                  <th className="px-5 py-3.5 text-left text-xs font-semibold text-gray-500 uppercase">RFQ / PR</th>
-                  <th className="px-5 py-3.5 text-left text-xs font-semibold text-gray-500 uppercase">PR Description</th>
-                  <th className="px-5 py-3.5 text-left text-xs font-semibold text-gray-500 uppercase">Buyer</th>
-                  <th className="px-5 py-3.5 text-center text-xs font-semibold text-gray-500 uppercase">Priority</th>
-                  <th className="px-5 py-3.5 text-center text-xs font-semibold text-gray-500 uppercase">Due Date</th>
-                  <th className="px-5 py-3.5 text-center text-xs font-semibold text-gray-500 uppercase">Round</th>
-                  <th className="px-5 py-3.5 text-right text-xs font-semibold text-gray-500 uppercase">Est. Value</th>
-                  <th className="px-5 py-3.5 text-right text-xs font-semibold text-gray-500 uppercase">Quoted</th>
-                  <th className="px-5 py-3.5 text-center text-xs font-semibold text-gray-500 uppercase">Status</th>
-                  <th className="px-5 py-3.5 text-center text-xs font-semibold text-gray-500 uppercase">Action</th>
+                  {['RFQ / PR', 'Description', 'Buyer', 'Priority', 'Due', 'Round', 'Est. Value', 'Quoted', 'Status', 'Action'].map((h) => (
+                    <th
+                      key={h}
+                      className={`tfx-th px-3 py-3 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-500 ${
+                        h === 'Est. Value' || h === 'Quoted' || h === 'Action' ? 'text-right' : h === 'Priority' || h === 'Due' || h === 'Round' || h === 'Status' ? 'text-center' : 'text-left'
+                      }`}
+                    >
+                      {h}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
                 {filtered.length === 0 && (
                   <tr>
-                    <td colSpan={11} className="px-5 py-16 text-center">
-                      <i className="ri-file-search-line text-4xl text-gray-200 block mb-3"></i>
-                      <p className="text-gray-400 font-medium">No RFQs match your filters</p>
+                    <td colSpan={10} className="px-5 py-16 text-center text-sm text-slate-400">
+                      No RFQs match your filters
                     </td>
                   </tr>
                 )}
@@ -228,94 +325,50 @@ export default function VendorQuotationPortalPage() {
                   return (
                     <Fragment key={rfq.id}>
                       <tr
-                        className="hover:bg-[#E3F2FD]/40 transition-colors"
-                        style={{ borderTop: idx > 0 ? '1px solid #f1f5f9' : 'none', background: idx % 2 === 0 ? '#fff' : '#fafafa' }}
+                        className={`rfx-row cursor-pointer ${rfq.priority === 'High' ? 'tone-red' : rfq.priority === 'Medium' ? 'tone-orange' : 'tone-teal'}`}
+                        style={{ '--r': idx } as CSSProperties}
+                        onClick={() => setExpandedId(open ? null : rfq.id)}
                       >
-                        <td className="px-3 py-4">
-                          <button
-                            type="button"
-                            onClick={() => setExpandedId(open ? null : rfq.id)}
-                            className="w-8 h-8 flex items-center justify-center rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-100 cursor-pointer"
-                            aria-expanded={open}
-                            title={open ? 'Collapse details' : 'Expand full details'}
-                          >
-                            <i className={`ri-arrow-${open ? 'down' : 'right'}-s-line text-lg`}></i>
-                          </button>
+                        <td className="pl-5 pr-3">
+                          <p className="rfx-prno">{rfq.rfqNumber}</p>
+                          <p className="mt-0.5 text-xs text-slate-500">{rfq.prNumber}</p>
                         </td>
-                        <td className="px-5 py-4 cursor-pointer" onClick={() => setExpandedId(open ? null : rfq.id)}>
-                          <p className="font-bold text-[#1E88E5] text-xs">{rfq.rfqNumber}</p>
-                          <p className="text-xs text-gray-400 mt-0.5">{rfq.prNumber}</p>
+                        <td className="px-3">
+                          <p className="truncate font-semibold text-slate-800">{rfq.prTitle}</p>
+                          <p className="text-xs text-slate-400">{rfq.lineItems.length} items</p>
                         </td>
-                        <td className="px-5 py-4 max-w-xs cursor-pointer" onClick={() => setExpandedId(open ? null : rfq.id)}>
-                          <p className="font-semibold text-gray-900 truncate">{rfq.prTitle}</p>
-                          <p className="text-xs text-gray-400 mt-0.5">{rfq.lineItems.length} item{rfq.lineItems.length !== 1 ? 's' : ''}</p>
+                        <td className="px-3">
+                          <p className="font-medium text-slate-800">{rfq.buyerName}</p>
+                          <p className="text-xs text-slate-400">{rfq.buyerDepartment}</p>
                         </td>
-                        <td className="px-5 py-4">
-                          <p className="font-medium text-gray-900">{rfq.buyerName}</p>
-                          <p className="text-xs text-gray-400">{rfq.buyerDepartment}</p>
+                        <td className="px-3 text-center">
+                          <span className="rounded-full px-2.5 py-1 text-xs font-bold" style={{ background: pc.bg, color: pc.text }}>{rfq.priority}</span>
                         </td>
-                        <td className="px-5 py-4 text-center">
-                          <span className="px-2.5 py-1 rounded-full text-xs font-bold" style={{ background: pc.bg, color: pc.text }}>
-                            {rfq.priority}
-                          </span>
+                        <td className={`px-3 text-center text-sm font-semibold ${canSubmit ? 'text-rose-600' : 'text-slate-600'}`}>{rfq.dueDate}</td>
+                        <td className="px-3 text-center">
+                          <span className="rounded-full bg-[#e6f6f8] px-2.5 py-1 text-xs font-bold text-[#0f6b7a]">Q{rfq.currentRound}</span>
                         </td>
-                        <td className="px-5 py-4 text-center">
-                          <p className={`text-sm font-semibold ${canSubmit ? 'text-red-600' : 'text-gray-600'}`}>{rfq.dueDate}</p>
-                        </td>
-                        <td className="px-5 py-4 text-center">
-                          <span className="px-2.5 py-1 bg-[#E3F2FD] text-[#1565C0] rounded-full text-xs font-bold">Q{rfq.currentRound}</span>
-                        </td>
-                        <td className="px-5 py-4 text-right text-gray-500 text-sm">{formatCurrency(rfq.estimatedValue)}</td>
-                        <td className="px-5 py-4 text-right">
-                          {rfq.quotedValue
-                            ? <span className="font-bold text-[#1E88E5]">{formatCurrency(rfq.quotedValue)}</span>
-                            : <span className="text-gray-300 text-xs">—</span>}
-                        </td>
-                        <td className="px-5 py-4 text-center">
-                          <span
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap"
-                            style={{ background: sc.bg, color: sc.text }}
-                          >
+                        <td className="px-3 text-right tabular-nums text-slate-600">{formatCurrency(rfq.estimatedValue)}</td>
+                        <td className="px-3 text-right font-bold tabular-nums text-[#0f6b7a]">{rfq.quotedValue ? formatCurrency(rfq.quotedValue) : '—'}</td>
+                        <td className="px-3 text-center">
+                          <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold" style={{ background: sc.bg, color: sc.text }}>
                             <i className={sc.icon}></i>
                             {rfq.status}
                           </span>
                         </td>
-                        <td className="px-5 py-4 text-center">
-                          {canSubmit ? (
-                            <button
-                              type="button"
-                              onClick={() => { setDetailRFQ(rfq); }}
-                              className="px-4 py-2 text-xs font-bold rounded-lg whitespace-nowrap cursor-pointer transition-colors flex items-center gap-1.5 mx-auto"
-                              style={{ background: '#0f766e', color: '#fff' }}
-                            >
-                              <i className="ri-eye-line"></i>
-                              View & Quote
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setDetailRFQ(rfq)}
-                              className="px-4 py-2 text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer transition-colors flex items-center gap-1.5 mx-auto"
-                              style={{ background: '#f1f5f9', color: '#64748b' }}
-                            >
-                              <i className="ri-eye-line"></i>
-                              View Details
-                            </button>
-                          )}
+                        <td className="pl-3 pr-5 text-right" onClick={(e) => e.stopPropagation()}>
+                          {renderActions(rfq, canSubmit)}
                         </td>
                       </tr>
                       {open && (
-                        <VendorRfqExpandedRow
-                          rfq={rfq}
-                          colSpan={11}
-                          onQuote={() => setDetailRFQ(rfq)}
-                        />
+                        <VendorRfqExpandedRow rfq={rfq} colSpan={10} onQuote={() => setDetailRFQ(rfq)} />
                       )}
                     </Fragment>
                   );
                 })}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
 

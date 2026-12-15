@@ -169,7 +169,7 @@ export default function UserPermissionsPage() {
       setUsers(res.data);
       showToast(res.message, 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to sync users from RefexOne', 'error');
+      showToast(err instanceof Error ? err.message : 'Failed to sync users', 'error');
     } finally {
       setSyncing(false);
     }
@@ -230,7 +230,7 @@ export default function UserPermissionsPage() {
         <div>
           <h1 className="text-2xl font-bold text-gray-900">User Permissions</h1>
           <p className="text-sm text-gray-500 mt-1">
-            Super Admin — sync users from RefexOne, assign roles and navigation menus.
+            Super Admin — sync users, assign roles and navigation menus.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -253,7 +253,7 @@ export default function UserPermissionsPage() {
             className="px-5 py-2.5 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 disabled:opacity-50 cursor-pointer flex items-center gap-2"
           >
             <i className={syncing ? 'ri-loader-4-line animate-spin' : 'ri-cloud-download-line'}></i>
-            {syncing ? 'Syncing...' : 'Sync from RefexOne'}
+            {syncing ? 'Syncing...' : 'Sync users'}
           </button>
         </div>
       </div>
@@ -316,7 +316,7 @@ export default function UserPermissionsPage() {
                         </span>
                       ) : null}
                       {u.source === 'refexone' && (
-                        <span className="px-2 py-0.5 rounded text-xs font-medium bg-indigo-50 text-indigo-600">RefexOne</span>
+                        <span className="px-2 py-0.5 rounded text-xs font-medium bg-indigo-50 text-indigo-600">Directory</span>
                       )}
                       {u.entityName ? (
                         <span className="px-2 py-0.5 rounded text-xs font-medium bg-violet-50 text-violet-700">

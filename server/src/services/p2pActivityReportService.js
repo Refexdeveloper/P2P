@@ -12,7 +12,7 @@ import {
 import { SASS_MUGESH_EMAIL } from './sassWorkflow.js';
 import { getSlaWaitingDays, taskSlaBreachedSql } from '../utils/sla.js';
 
-export const P2P_REPORT_TO = 'sathishkumar.r@refex.co.in';
+export const P2P_REPORT_TO = 'sathishkumar.r@sipl.local';
 
 /** Rajeev signed pending-tasks mail: Sathish + Gopi + Satish Manickam + Rajeev. */
 export const P2P_RAJEEV_PENDING_TASKS_TO = [
@@ -444,7 +444,7 @@ export async function loadP2pActivityReport(now = new Date()) {
          po.status = 'sent_to_vendor'
          OR (
            po.status = 'awaiting_grn'
-           AND NOT EXISTS (SELECT 1 FROM grn_headers g_acc WHERE g_acc.po_id = po.id)
+           AND NOT EXISTS (SELECT 1 FROM grn_headers g_acc WHERE g_acc.po_id = po.id AND g_acc.status <> 'cancelled')
          )
        )
        AND ${NOT_DRAFT_PO}
@@ -462,7 +462,7 @@ export async function loadP2pActivityReport(now = new Date()) {
      LEFT JOIN purchase_requests pr ON pr.id = po.pr_id
      LEFT JOIN users req ON req.id = pr.requester_id
      LEFT JOIN users creator ON creator.id = po.created_by
-     LEFT JOIN grn_headers g ON g.po_id = po.id
+     LEFT JOIN grn_headers g ON g.id = (SELECT MAX(g_last.id) FROM grn_headers g_last WHERE g_last.po_id = po.id AND g_last.status <> 'cancelled')
      WHERE po.purchase_type = 'purchase_order'
        AND po.status = 'awaiting_grn'
        AND g.id IS NULL
@@ -619,7 +619,7 @@ export async function loadP2pActivityReport(now = new Date()) {
            AND COALESCE(po.vendor_acceptance_status, 'pending') = 'pending'
          ) AS on_acceptance_list
        FROM purchase_orders po
-       LEFT JOIN grn_headers g ON g.po_id = po.id
+       LEFT JOIN grn_headers g ON g.id = (SELECT MAX(g_last.id) FROM grn_headers g_last WHERE g_last.po_id = po.id AND g_last.status <> 'cancelled')
        WHERE COALESCE(po.purchase_type, 'purchase_order') <> 'sass'
          AND ${NOT_DRAFT_PO}
          AND LOWER(TRIM(IFNULL(po.status, ''))) NOT IN ('draft', 'cancelled', 'rejected', 'pending_approval')
@@ -671,7 +671,7 @@ export async function loadP2pActivityReport(now = new Date()) {
            ELSE 'other'
          END AS stage
        FROM purchase_orders po
-       LEFT JOIN grn_headers g ON g.po_id = po.id
+       LEFT JOIN grn_headers g ON g.id = (SELECT MAX(g_last.id) FROM grn_headers g_last WHERE g_last.po_id = po.id AND g_last.status <> 'cancelled')
        WHERE COALESCE(po.purchase_type, 'purchase_order') <> 'sass'
          AND ${NOT_DRAFT_PO}
          AND LOWER(po.status) IN (
@@ -769,7 +769,7 @@ export async function loadP2pActivityReport(now = new Date()) {
            WHEN COALESCE(po.vendor_acceptance_status, '') = 'partial' THEN 'partial'
            WHEN LOWER(po.status) = 'sent_to_vendor' THEN 'pending'
            WHEN LOWER(po.status) = 'awaiting_grn'
-             AND NOT EXISTS (SELECT 1 FROM grn_headers g_acc WHERE g_acc.po_id = po.id) THEN 'pending'
+             AND NOT EXISTS (SELECT 1 FROM grn_headers g_acc WHERE g_acc.po_id = po.id AND g_acc.status <> 'cancelled') THEN 'pending'
            ELSE 'outside'
          END AS bucket
        FROM purchase_orders po
@@ -804,7 +804,7 @@ export async function loadP2pActivityReport(now = new Date()) {
        AND LOWER(po.status) <> 'sent_to_vendor'
        AND NOT (
          LOWER(po.status) = 'awaiting_grn'
-         AND NOT EXISTS (SELECT 1 FROM grn_headers g_acc WHERE g_acc.po_id = po.id)
+         AND NOT EXISTS (SELECT 1 FROM grn_headers g_acc WHERE g_acc.po_id = po.id AND g_acc.status <> 'cancelled')
        )
      ORDER BY stage_label, po.po_number`
   );
@@ -1036,14 +1036,14 @@ function pendingTaskRows(tasks, emptyLabel) {
 }
 
 export function buildP2pActivityReportEmail(report) {
-  const subject = `P2P Procurement Report — ${report.generatedAt}`;
+  const subject = `SIPL Report — ${report.generatedAt}`;
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="color-scheme" content="light only">
 <meta name="supported-color-schemes" content="light only">
-<title>P2P Procurement Report</title>
+<title>SIPL Report</title>
 </head>
 <body style="margin:0; padding:0; background-color:#eef0f2 !important;" bgcolor="#eef0f2">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#eef0f2 !important;" bgcolor="#eef0f2">
@@ -1053,19 +1053,19 @@ export function buildP2pActivityReportEmail(report) {
 <tr><td style="background-color:#ffffff !important; padding:26px 32px;" bgcolor="#ffffff">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
 <td width="180" valign="middle">
-<img src="https://storage.googleapis.com/aasik-refex-report-assets/refexone-logo.png" alt="refexOne" width="168" style="display:block; max-width:168px; height:auto;">
-<img src="https://refexone.com/refexone-logo.png" alt="" width="1" height="1" style="display:none;max-height:0;overflow:hidden;">
+<img src="cid:sipl-logo" alt="SIPL" width="140" style="display:block; max-width:140px; height:auto;">
+<div style="font-size:16px; font-weight:bold; color:#1E88E5 !important; margin-top:6px;">SIPL</div>
 </td>
 <td valign="middle" style="padding-left:18px; border-left:1px solid #e5e5e0;">
-<div style="font-size:18px; font-weight:bold; color:#1a1a1a !important;">P2P Procurement Report</div>
+<div style="font-size:18px; font-weight:bold; color:#1a1a1a !important;">SIPL Report</div>
 <div style="font-size:12px; color:#6b6b6b !important; margin-top:4px;">Total PRs &middot; Pending PRs &middot; Signed POs</div>
-<div style="font-size:12px; color:#6b6b6b !important; margin-top:2px;">Generated ${escapeHtml(report.generatedAt)} &middot; Refex P2P only</div>
+<div style="font-size:12px; color:#6b6b6b !important; margin-top:2px;">Generated ${escapeHtml(report.generatedAt)} &middot; SIPL only</div>
 </td>
 </tr></table>
 </td></tr>
 
 <tr><td style="padding:0; line-height:0;">
-<img src="https://storage.googleapis.com/aasik-refex-report-assets/refex-shimmer-divider-green.gif" alt="" width="740" height="6" style="display:block; width:100%; height:6px; border:0;">
+<div style="height:6px;line-height:6px;background:#1f7a4d;font-size:0;">&nbsp;</div>
 </td></tr>
 
 <tr><td style="padding:22px 32px 6px 32px;" bgcolor="#ffffff">
@@ -1367,7 +1367,7 @@ Total POs leaves out draft and cancelled purchase orders. Approved POs is Rajeev
 </td></tr>
 
 <tr><td style="background-color:#faf9f7 !important; padding:18px 32px; border-top:1px solid #ececea; font-size:11px; color:#a0a0a0 !important;" bgcolor="#faf9f7">
-P2P Procurement Report &middot; Automated &middot; Do not reply to this email
+SIPL Report &middot; Automated &middot; Do not reply to this email
 </td></tr>
 
 </table>
@@ -1377,7 +1377,7 @@ P2P Procurement Report &middot; Automated &middot; Do not reply to this email
 </html>`;
 
   const text = [
-    'P2P Procurement Report',
+    'SIPL Report',
     report.generatedAt,
     `PRs created today: ${report.prsToday}`,
     `POs created today: ${report.posToday}`,
@@ -1897,7 +1897,7 @@ export async function loadRajeevSignedPendingReport() {
            ELSE 'other'
          END AS stage
        FROM purchase_orders po
-       LEFT JOIN grn_headers g ON g.po_id = po.id
+       LEFT JOIN grn_headers g ON g.id = (SELECT MAX(g_last.id) FROM grn_headers g_last WHERE g_last.po_id = po.id AND g_last.status <> 'cancelled')
        ${signerJoin}
        WHERE COALESCE(po.purchase_type, 'purchase_order') <> 'sass'
          AND ${NOT_DRAFT_PO}
@@ -1998,7 +1998,7 @@ export async function loadRajeevSignedPendingReport() {
            WHEN COALESCE(po.vendor_acceptance_status, '') = 'partial' THEN 'partial'
            WHEN LOWER(po.status) = 'sent_to_vendor' THEN 'pending'
            WHEN LOWER(po.status) = 'awaiting_grn'
-             AND NOT EXISTS (SELECT 1 FROM grn_headers g_acc WHERE g_acc.po_id = po.id) THEN 'pending'
+             AND NOT EXISTS (SELECT 1 FROM grn_headers g_acc WHERE g_acc.po_id = po.id AND g_acc.status <> 'cancelled') THEN 'pending'
            ELSE 'outside'
          END AS bucket
        FROM purchase_orders po
@@ -2032,7 +2032,7 @@ export async function loadRajeevSignedPendingReport() {
        AND LOWER(po.status) <> 'sent_to_vendor'
        AND NOT (
          LOWER(po.status) = 'awaiting_grn'
-         AND NOT EXISTS (SELECT 1 FROM grn_headers g_acc WHERE g_acc.po_id = po.id)
+         AND NOT EXISTS (SELECT 1 FROM grn_headers g_acc WHERE g_acc.po_id = po.id AND g_acc.status <> 'cancelled')
        )
      ORDER BY stage_label, po.po_number`,
     [rajeevId]
@@ -2070,7 +2070,7 @@ export async function loadRajeevSignedPendingReport() {
          po.status = 'sent_to_vendor'
          OR (
            po.status = 'awaiting_grn'
-           AND NOT EXISTS (SELECT 1 FROM grn_headers g_acc WHERE g_acc.po_id = po.id)
+           AND NOT EXISTS (SELECT 1 FROM grn_headers g_acc WHERE g_acc.po_id = po.id AND g_acc.status <> 'cancelled')
          )
        )
        AND ${NOT_DRAFT_PO}
@@ -2081,7 +2081,7 @@ export async function loadRajeevSignedPendingReport() {
     `SELECT ${ownerSelect}
      FROM purchase_orders po
      ${ownerJoins}
-     LEFT JOIN grn_headers g ON g.po_id = po.id
+     LEFT JOIN grn_headers g ON g.id = (SELECT MAX(g_last.id) FROM grn_headers g_last WHERE g_last.po_id = po.id AND g_last.status <> 'cancelled')
      WHERE po.purchase_type = 'purchase_order'
        AND po.status = 'awaiting_grn'
        AND g.id IS NULL

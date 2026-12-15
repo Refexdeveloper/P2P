@@ -102,7 +102,7 @@ export const PO_CSV_SAMPLE_ROWS: Array<Record<PoCsvHeaderKey, string>> = [
     vendorName: 'Global Supplies Inc',
     vendorEmail: 'vendor@example.com',
     poType: 'short_po',
-    entity: 'Refex Industries',
+    entity: 'SIPL',
     deliveryAddress: 'Plot No. 42, Industrial Area Phase II, Chandigarh - 160002',
     expectedDeliveryDate: '2026-09-15',
     paymentTerms: 'Net 30 Days',

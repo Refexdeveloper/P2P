@@ -84,13 +84,12 @@ function isVendorFacingUrl(url) {
 }
 
 /**
- * Wrap an internal P2P page URL so email/WhatsApp clicks go through RefexOne SSO,
- * then land on the original approval/reject page (RelayState).
+ * Wrap an internal page URL so email/WhatsApp clicks open SIPL company login,
+ * then land on the original approval page.
  */
 export function wrapPortalUrlWithSso(targetUrl) {
   const raw = String(targetUrl || '').trim();
   if (!raw) return '';
-  if (/\/api\/saml\/[^/]+\/sso/i.test(raw)) return raw;
   if (isVendorFacingUrl(raw)) return raw;
 
   const publicBaseUrl = mailPublicBase();
@@ -108,7 +107,16 @@ export function wrapPortalUrlWithSso(targetUrl) {
     }
   }
 
-  return getRefexOneSamlSsoUrl(absolute) || absolute;
+  try {
+    const parsed = new URL(absolute);
+    const pathWithQuery = `${parsed.pathname}${parsed.search}${parsed.hash}` || '/';
+    if (parsed.pathname === '/login' || parsed.pathname === '/admin/login') {
+      return `${parsed.origin}${pathWithQuery}`;
+    }
+    return `${parsed.origin}/login?redirect=${encodeURIComponent(pathWithQuery)}`;
+  } catch {
+    return `${publicBaseUrl}/login?redirect=${encodeURIComponent('/')}`;
+  }
 }
 
 export function resolveSamlRelayState(requested, fallbackAppUrl) {

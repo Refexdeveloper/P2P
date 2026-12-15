@@ -3,8 +3,8 @@ import pool from '../config/db.js';
 
 /** Default SCM Buyers for task assignment + mail (Gopi + Satish). */
 export const DEFAULT_SCM_BUYER_EMAILS = [
-  'gopikrishnan.p@refex.co.in',
-  'satish.manickam@refex.co.in',
+  'gopikrishnan.p@sipl.local',
+  'satish.manickam@sipl.local',
 ];
 
 /** @deprecated use DEFAULT_SCM_BUYER_EMAILS / getPreferredScmBuyerEmails() */
@@ -125,10 +125,10 @@ export async function reassignPendingScmBuyerTasks(conn = null) {
 }
 
 /** Default SCM Manager for login, task assignment, and mail. */
-export const DEFAULT_SCM_MANAGER_EMAIL = 'rajeev.v@refex.co.in';
+export const DEFAULT_SCM_MANAGER_EMAIL = 'rajeev.v@sipl.local';
 export const DEFAULT_SCM_MANAGER_NAME = 'Rajeev V';
 /** RGML entity POs go to Meet unless the buyer picks Rajeev. */
-export const RGML_SCM_MANAGER_EMAIL = 'meet.g@refex.co.in';
+export const RGML_SCM_MANAGER_EMAIL = 'meet.g@sipl.local';
 export const RGML_SCM_MANAGER_NAME = 'Meet G';
 
 export const SCM_MANAGER_APPROVER_OPTIONS = [

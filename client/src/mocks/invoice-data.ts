@@ -1,3 +1,5 @@
+import type { LedgerPayment, LedgerSettlement, PlanStage, PoLedger } from '../components/feature/PoLedger';
+
 export type InvoiceStatus =
   | 'Pending Verification'
   | 'Matched'
@@ -5,6 +7,7 @@ export type InvoiceStatus =
   | 'Approved for Payment'
   | 'On Hold'
   | 'Pending Manager Approval'
+  | 'Cancelled'
   | 'Paid';
 
 export type PaymentStatus = 'Pending Payment' | 'Paid' | 'Overdue';
@@ -32,6 +35,8 @@ export interface InvoiceLineItem {
   poUnitPrice: number;
   poTotal: number;
   grnQty: number;
+  /** Received on all GRNs of the PO. */
+  receivedQty?: number;
   qtyMatch: boolean;
   priceMatch: boolean;
   grnMatch: boolean;
@@ -49,6 +54,8 @@ export interface InvoiceData {
   poId?: number;
   poNumber: string;
   grnNumber: string;
+  /** Goods failed the GRN check: the server refuses approval and payment. */
+  grnRejected?: boolean;
   poStatus?: string;
   hasInvoiceFile?: boolean;
   invoiceFileName?: string | null;
@@ -84,6 +91,36 @@ export interface InvoiceData {
   invoiceGST: number;
   invoiceGrandTotal: number;
   poGrandTotal: number;
+  poTax?: number;
+  /** What this invoice should come to, with GST: its GRN's goods less other invoices on them. */
+  expectedAmount?: number;
+  expectedTax?: number;
+  /** Goods on this invoice's GRN, with GST. Null when no GRN is needed. */
+  grnValue?: number | null;
+  paidAmount?: number;
+  /** Still to pay on this invoice. */
+  balance?: number;
+  deducted?: number;
+  retention?: number;
+  settlements?: LedgerSettlement[];
+  /** Advances and notes this invoice can use. */
+  credits?: { kind: 'advance' | 'note'; id: number; number: string; left: number; poNumber: string; noteType?: 'credit' | 'debit' }[];
+  vendorPAN?: string;
+  /** Small-vendor type, empty for others. */
+  vendorMsme?: string;
+  msmePayBy?: string;
+  vendorBank?: { account: string; ifsc: string; bank: string } | null;
+  gstType?: 'intra' | 'inter' | '';
+  creditDays?: number | null;
+  /** Payment of the PO's plan that this invoice is for. */
+  stage?: { label: string; percent: number; dueOn: PlanStage['dueOn']; dueDate: string; no: number; count: number } | null;
+  needsGrn?: boolean;
+  /** Number of the open payment run that holds this invoice. */
+  paymentRun?: string;
+  payments?: LedgerPayment[];
+  ledger?: PoLedger;
+  /** Information that does not stop the invoice. */
+  notes?: string[];
   grnReceivedValue: number;
   matchStatus: {
     poMatch: boolean;

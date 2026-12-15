@@ -6,7 +6,7 @@ import { generatePoPdf, PO_UPLOAD_DIR } from '../src/services/poPdfService.js';
 
 const footerHtml = `
 <div style="text-align:center">
-  <div style="font-weight:700;color:#2e3192;font-size:14px">Refex Holding Private Limited</div>
+  <div style="font-weight:700;color:#2e3192;font-size:14px">SIPL Holding Private Limited</div>
   <div style="font-size:10px;color:#666">(Formerly Sherisha Technologies Private Limited) A refex group company</div>
   <div style="display:inline-block;background:#2e3192;color:#fff;padding:2px 10px;border-radius:12px;font-size:10px;margin:4px 0">CIN: U70200TN2010PTC074345</div>
   <div style="font-size:9px;color:#444;margin-top:4px">Registered Office · Corporate Office · Chennai</div>
@@ -73,7 +73,7 @@ function basePo(overrides = {}) {
     prNumber: 'PR-TEST-1',
     department: 'IT',
     requester: 'Test User',
-    entity: 'Refex Holding Private Limited',
+    entity: 'SIPL Holding Private Limited',
     currency: 'INR',
     headerLogo: headerPng,
     footerLogo: footerHtml,

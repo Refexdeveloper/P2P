@@ -185,7 +185,7 @@ export default function AdminEmailLogsPage() {
   const handleSendP2pReport = async () => {
     setSendingReport(true);
     try {
-      const res = await adminApi.sendP2pActivityReport('sathishkumar.r@refex.co.in');
+      const res = await adminApi.sendP2pActivityReport('sathishkumar.r@sipl.local');
       const report = res.data?.report;
       const detail = report
         ? ` — total PRs ${report.totalPrs ?? 0}, pending PRs ${report.pendingPrs ?? 0}, Mugesh signed ${report.mugeshSigned ?? 0}, Meet signed ${report.meetSigned ?? 0}`
@@ -202,7 +202,7 @@ export default function AdminEmailLogsPage() {
   const handleSendPendingTasks = async () => {
     setSendingPending(true);
     try {
-      const res = await adminApi.sendP2pPendingTasksReport('sathishkumar.r@refex.co.in');
+      const res = await adminApi.sendP2pPendingTasksReport('sathishkumar.r@sipl.local');
       const report = res.data?.report;
       const detail = report
         ? ` — total POs ${report.totalPos ?? 0}, vendor acceptance ${report.vendorAcceptancePending ?? 0}, GRN ${report.grnPending ?? 0}, invoice entry ${report.invoiceEntryPending ?? 0}`
@@ -359,9 +359,9 @@ export default function AdminEmailLogsPage() {
 
         {channel === 'email' ? (
           <div className="mb-4 rounded-xl border border-slate-200 bg-white p-4">
-            <h2 className="text-sm font-semibold text-slate-900">Send P2P activity report</h2>
+            <h2 className="text-sm font-semibold text-slate-900">Send SIPL activity report</h2>
             <p className="text-xs text-slate-500 mt-1 mb-3">
-              Total and approved POs, recent logins, and SCM buyer and manager activity. Sends to sathishkumar.r@refex.co.in.
+              Total and approved POs, recent logins, and SCM buyer and manager activity. Sends to sathishkumar.r@sipl.local.
             </p>
             <button
               type="button"
@@ -369,7 +369,7 @@ export default function AdminEmailLogsPage() {
               disabled={sendingReport}
               className="rounded-lg bg-[#14503a] text-white px-4 py-2 text-sm disabled:opacity-60"
             >
-              {sendingReport ? 'Sending…' : 'Send report to sathishkumar.r@refex.co.in'}
+              {sendingReport ? 'Sending…' : 'Send report to sathishkumar.r@sipl.local'}
             </button>
           </div>
         ) : null}
@@ -378,7 +378,7 @@ export default function AdminEmailLogsPage() {
           <div className="mb-4 rounded-xl border border-slate-200 bg-white p-4">
             <h2 className="text-sm font-semibold text-slate-900">Send pending tasks mail</h2>
             <p className="text-xs text-slate-500 mt-1 mb-3">
-              Approved PO count, then the stage those approved orders are in now, then a count for each requester. Sends to sathishkumar.r@refex.co.in.
+              Approved PO count, then the stage those approved orders are in now, then a count for each requester. Sends to sathishkumar.r@sipl.local.
             </p>
             <button
               type="button"
@@ -386,7 +386,7 @@ export default function AdminEmailLogsPage() {
               disabled={sendingPending}
               className="rounded-lg bg-[#14503a] text-white px-4 py-2 text-sm disabled:opacity-60"
             >
-              {sendingPending ? 'Sending…' : 'Send pending tasks to sathishkumar.r@refex.co.in'}
+              {sendingPending ? 'Sending…' : 'Send pending tasks to sathishkumar.r@sipl.local'}
             </button>
           </div>
         ) : null}
@@ -395,7 +395,7 @@ export default function AdminEmailLogsPage() {
           <div className="mb-4 rounded-xl border border-slate-200 bg-white p-4">
             <h2 className="text-sm font-semibold text-slate-900">Rajeev sir pending tasks</h2>
             <p className="text-xs text-slate-500 mt-1 mb-3">
-              Same pending-tasks mail, counted only on the POs Rajeev has signed. Total, entity-wise PO count, vendor PO acceptance, GRN, and invoice upload. Sends to sathishkumar.r@refex.co.in, gopikrishnan.p@refex.co.in, satish.manickam@refex.co.in, and rajeev.v@refex.co.in, with the Excel file attached. Download Excel lists those same POs: PO number, PO status, vendor name, item name, requester name, requester department, basic value, GST, PO amount, created by, PO date, and entity.
+              Same pending-tasks mail, counted only on the POs Rajeev has signed. Total, entity-wise PO count, vendor PO acceptance, GRN, and invoice upload. Sends to sathishkumar.r@sipl.local, gopikrishnan.p@sipl.local, satish.manickam@sipl.local, and rajeev.v@sipl.local, with the Excel file attached. Download Excel lists those same POs: PO number, PO status, vendor name, item name, requester name, requester department, basic value, GST, PO amount, created by, PO date, and entity.
             </p>
             <div className="flex flex-wrap gap-2">
               <button
@@ -976,7 +976,7 @@ export default function AdminEmailLogsPage() {
                   type="email"
                   value={extraTo}
                   onChange={(e) => setExtraTo(e.target.value)}
-                  placeholder="name@refex.co.in"
+                  placeholder="name@sipl.local"
                   className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
                 />
                 <p className="text-[11px] text-slate-400 mt-1">

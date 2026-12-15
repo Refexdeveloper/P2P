@@ -10,6 +10,7 @@ import {
   buildPoPdfParts,
 } from '../templates/poDocumentTemplate.js';
 import { PO_STYLES } from '../templates/poDocumentTemplate.styles.js';
+import { rebrandText } from '../utils/siplBrand.js';
 import {
   buildSignatureRenderOptions,
   buildSignatureRenderOptionsAsync,
@@ -21,8 +22,8 @@ import { isSusmithaActor } from '../templates/emailUtils.js';
 import { parseAnnexureIi, serializeAnnexureIi } from '../utils/annexureIi.js';
 
 const MUGESH_PO_DESIGNATION = 'IT Infrastructure Head';
-const SUSMITHA_EMAIL = 'susmitha.s@refex.co.in';
-const MUGESH_EMAIL = 'mugesh.m@refex.co.in';
+const SUSMITHA_EMAIL = 'susmitha.s@sipl.local';
+const MUGESH_EMAIL = 'mugesh.m@sipl.local';
 
 function requesterPoSignatoryHint(po, options = {}) {
   const email = String(
@@ -174,7 +175,7 @@ async function withResolvedSignatureAsync(po, options = {}) {
 }
 
 export function buildPoHtml(po, options = {}) {
-  return buildPoDocumentHtml(po, withResolvedSignature(po, options));
+  return rebrandText(buildPoDocumentHtml(po, withResolvedSignature(po, options)));
 }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));

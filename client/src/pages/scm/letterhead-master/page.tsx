@@ -770,7 +770,7 @@ export default function LetterheadMasterPage() {
                 <input
                   value={form.name}
                   onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
-                  placeholder="e.g. Refex Default Letterhead"
+                  placeholder="e.g. SIPL Default Letterhead"
                   disabled={loadingRecord}
                   className="w-full px-3 py-2.5 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E88E5]"
                 />

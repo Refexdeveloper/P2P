@@ -1,36 +1,118 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { Link } from 'react-router-dom';
 import { InvoiceData } from '../../../../mocks/invoice-data';
 import InvoiceExpandedRow from './InvoiceExpandedRow';
+import { canHoldInvoice, canManagerApprove, canManagerReject, canSendToManager, canUploadInvoice, canVerifyInvoice } from './invoiceActions';
 
 interface Props {
   invoices: InvoiceData[];
+  /** This user may approve for payment or send back. */
+  canDecide: boolean;
+  /** Payment page, when this user has it. */
+  paymentPath?: string;
   onAction: (
-    type: 'approve' | 'hold' | 'reject' | 'manager_approve' | 'upload',
+    type: 'approve' | 'hold' | 'reject' | 'manager_approve' | 'manager_reject' | 'upload',
     invoice: InvoiceData
   ) => void;
 }
 
-export default function InvoiceTable({ invoices, onAction }: Props) {
-  const [expandedRow, setExpandedRow] = useState<string | null>(null);
-  const didAutoExpand = useRef(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const [panelWidth, setPanelWidth] = useState<number | null>(null);
+/** Whole rupees stay clean; paise always show two digits. */
+const rupees = (n: number) =>
+  `₹${n.toLocaleString('en-IN', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })}`;
 
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const update = () => {
-      if (el.clientWidth > 0) setPanelWidth(el.clientWidth);
-    };
-    update();
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
-    ro?.observe(el);
-    window.addEventListener('resize', update);
-    return () => {
-      ro?.disconnect();
-      window.removeEventListener('resize', update);
-    };
-  }, []);
+/** Row accent + badge colour per status. */
+const STATUS_TONE: Record<string, { row: string; badge: string; label?: string }> = {
+  'Pending Verification': { row: 'teal', badge: 'blue' },
+  Matched: { row: 'green', badge: 'green' },
+  'Pending Manager Approval': { row: 'violet', badge: 'violet', label: 'Pending Manager' },
+  Discrepancy: { row: 'red', badge: 'red' },
+  'On Hold': { row: 'orange', badge: 'orange' },
+  'Approved for Payment': { row: 'green', badge: 'green', label: 'Approved' },
+  Paid: { row: 'green', badge: 'green' },
+};
+const toneOf = (status: string) => STATUS_TONE[status] || { row: 'teal', badge: '' };
+
+const GrnRejectedNote = () => (
+  <p className="mt-1 flex items-center gap-1 pl-1 text-xs font-semibold text-[#b91f38]" title="This invoice cannot be approved or paid">
+    <i className="ri-forbid-2-line" aria-hidden></i> GRN rejected
+  </p>
+);
+
+function StatusCell({ invoice }: { invoice: InvoiceData }) {
+  const tone = toneOf(invoice.status);
+  return (
+    <>
+      <span className={`mfx-badge ${tone.badge}`} title={invoice.status}>
+        {tone.label || invoice.status}
+      </span>
+      {invoice.grnRejected && <GrnRejectedNote />}
+      <p className={`mt-1 pl-1 text-xs capitalize ${invoice.priority === 'high' ? 'font-semibold text-[#b91f38]' : 'text-slate-500'}`}>
+        {invoice.priority} priority
+      </p>
+    </>
+  );
+}
+
+function MatchCell({ ok }: { ok: boolean }) {
+  return (
+    <span className={`inline-flex items-center gap-1.5 text-[13px] font-semibold ${ok ? 'text-[#08764d]' : 'text-[#b91f38]'}`}>
+      <i className={`text-base ${ok ? 'ri-checkbox-circle-fill' : 'ri-error-warning-fill'}`} aria-hidden></i>
+      {ok ? 'All match' : 'Mismatch'}
+    </span>
+  );
+}
+
+function RowActions({ invoice, canDecide, paymentPath, onAction }: { invoice: InvoiceData } & Omit<Props, 'invoices'>) {
+  // A wrong invoice is replaced after it was held or disputed.
+  const canUpload =
+    canUploadInvoice(invoice) && (!invoice.hasInvoiceFile || invoice.statusRaw === 'discrepancy' || invoice.statusRaw === 'on_hold');
+  const canVerify = canVerifyInvoice(invoice) && invoice.hasInvoiceFile;
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-1.5">
+      {canUpload && (
+        <button type="button" onClick={() => onAction('upload', invoice)} className="tfx-btn primary mfx-rowbtn">
+          <i className="ri-upload-2-line" aria-hidden></i> {invoice.hasInvoiceFile ? 'Replace' : 'Add invoice'}
+        </button>
+      )}
+      {canVerify && (
+        <>
+          {canSendToManager(invoice) && (
+            <button type="button" onClick={() => onAction('approve', invoice)} className="rfx-act solid" title="Send to Manager" aria-label="Send to Manager">
+              <i className="ri-send-plane-fill" aria-hidden></i>
+            </button>
+          )}
+          {canHoldInvoice(invoice) && (
+            <button type="button" onClick={() => onAction('hold', invoice)} className="rfx-act warn" title="Put On Hold" aria-label="Put On Hold">
+              <i className="ri-pause-circle-line" aria-hidden></i>
+            </button>
+          )}
+          <button type="button" onClick={() => onAction('reject', invoice)} className="rfx-act danger" title="Raise Discrepancy" aria-label="Raise Discrepancy">
+            <i className="ri-error-warning-line" aria-hidden></i>
+          </button>
+        </>
+      )}
+      {canDecide && canManagerApprove(invoice) && (
+        <button type="button" onClick={() => onAction('manager_approve', invoice)} className="tfx-btn primary mfx-rowbtn" title="Manager Approve">
+          <i className="ri-shield-check-line" aria-hidden></i> Approve
+        </button>
+      )}
+      {paymentPath && invoice.status === 'Approved for Payment' && !invoice.grnRejected && (
+        <Link to={`${paymentPath}?q=${encodeURIComponent(invoice.invoiceNumber)}`} className="tfx-btn primary mfx-rowbtn">
+          <i className="ri-bank-card-line" aria-hidden></i> Pay
+        </Link>
+      )}
+      {canDecide && canManagerReject(invoice) && (
+        <button type="button" onClick={() => onAction('manager_reject', invoice)} className="rfx-act danger" title="Raise Discrepancy" aria-label="Raise Discrepancy">
+          <i className="ri-error-warning-line" aria-hidden></i>
+        </button>
+      )}
+    </div>
+  );
+}
+
+export default function InvoiceTable({ invoices, ...actions }: Props) {
+  const [expandedRow, setExpandedRow] = useState<number | null>(null);
+  const didAutoExpand = useRef(false);
 
   useEffect(() => {
     if (didAutoExpand.current || !invoices.length) return;
@@ -38,215 +120,132 @@ export default function InvoiceTable({ invoices, onAction }: Props) {
     const first =
       invoices.find((i) => i.status === 'Pending Verification' || i.status === 'Pending Manager Approval') ||
       invoices[0];
-    setExpandedRow(first.invoiceNumber);
+    setExpandedRow(first.id ?? null);
   }, [invoices]);
 
-  const getStatusBadge = (status: string) => {
-    const styles = {
-      'Pending Verification': 'bg-orange-100 text-orange-700',
-      Matched: 'bg-green-100 text-green-700',
-      Discrepancy: 'bg-red-100 text-red-700',
-      'Approved for Payment': 'bg-[#E3F2FD] text-[#1565C0]',
-      'On Hold': 'bg-yellow-100 text-yellow-700',
-      'Pending Manager Approval': 'bg-blue-100 text-blue-700',
-      Paid: 'bg-emerald-100 text-emerald-700',
-    };
-    return styles[status as keyof typeof styles] || 'bg-gray-100 text-gray-700';
-  };
-
-  const getPriorityBadge = (priority: string) => {
-    const styles = {
-      high: 'bg-red-100 text-red-700',
-      medium: 'bg-orange-100 text-orange-700',
-      low: 'bg-green-100 text-green-700',
-    };
-    return styles[priority as keyof typeof styles] || 'bg-gray-100 text-gray-700';
-  };
+  const toggle = (invoice: InvoiceData) =>
+    setExpandedRow((prev) => (prev === invoice.id ? null : invoice.id ?? null));
 
   return (
-    <div className="relative w-full min-w-0 overflow-x-clip rounded-2xl border border-transparent bg-[#F8FAFC]/90 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:rounded-[18px]">
-      <div
-        className="pointer-events-none absolute inset-0"
-        style={{
-          background:
-            'radial-gradient(120% 90% at 100% 0%, rgba(30, 136, 229, 0.10) 0%, rgba(248,250,252,0) 55%)',
-        }}
-      />
-      <div ref={scrollRef} data-invoice-scroll className="relative z-[1] overflow-x-auto px-0 pb-3 pt-1">
-      <table className="w-max min-w-full border-separate border-spacing-x-0 border-spacing-y-3 text-sm">
-        <thead>
-          <tr>
-            <th className="sticky left-0 z-30 whitespace-nowrap bg-[#F8FAFC] py-1 pl-4 pr-3 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-              Invoice #
-            </th>
-            <th className="w-[240px] max-w-[240px] bg-[#F8FAFC] px-3 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-              Title
-            </th>
-            <th className="whitespace-nowrap bg-[#F8FAFC] px-3 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-              Vendor
-            </th>
-            <th className="whitespace-nowrap bg-[#F8FAFC] px-3 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-              PO / GRN
-            </th>
-            <th className="whitespace-nowrap bg-[#F8FAFC] px-3 py-1 text-right text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-              Amount
-            </th>
-            <th className="whitespace-nowrap bg-[#F8FAFC] px-3 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-              Due Date
-            </th>
-            <th className="whitespace-nowrap bg-[#F8FAFC] px-3 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-              Match
-            </th>
-            <th className="whitespace-nowrap bg-[#F8FAFC] px-3 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-              Status
-            </th>
-            <th className="sticky right-0 z-30 whitespace-nowrap bg-[#F8FAFC] py-1 pl-3 pr-4 text-right text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-              Actions
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {invoices.map((invoice) => {
-            const isExpanded = expandedRow === invoice.invoiceNumber;
-            const rowBorder = isExpanded ? 'border-[#90CAF9]' : 'border-transparent group-hover:border-[#90CAF9]';
-            const rowShadow = isExpanded
-              ? 'shadow-[0_14px_32px_-14px_rgba(15,23,42,0.18)]'
-              : 'shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] group-hover:shadow-[0_14px_32px_-14px_rgba(15,23,42,0.16)]';
-            return (
-            <Fragment key={invoice.id || invoice.invoiceNumber}>
-              <tr
-                className="group cursor-pointer"
-                onClick={() => setExpandedRow(isExpanded ? null : invoice.invoiceNumber)}
-              >
-                <td className="relative sticky left-0 z-20 h-px bg-[#F8FAFC] p-0 before:pointer-events-none before:absolute before:inset-x-0 before:-bottom-3 before:-top-3 before:z-0 before:bg-[#F8FAFC]">
-                  <div className={`relative z-[1] flex h-full items-center gap-2.5 whitespace-nowrap rounded-l-2xl border border-r-0 bg-white py-4 pl-3 pr-3 transition-[border-color,box-shadow] sm:rounded-l-[18px] sm:py-5 ${rowBorder} ${rowShadow}`}>
-                    <button
-                      type="button"
-                      className={`flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl ${
-                        isExpanded ? 'bg-[#1E88E5] text-white' : 'bg-[#E3F2FD] text-[#1E88E5]'
-                      }`}
-                      aria-expanded={isExpanded}
-                    >
-                      <i className={`ri-arrow-${isExpanded ? 'down' : 'right'}-s-line text-base`}></i>
-                    </button>
-                    <span className="text-sm font-bold text-[#1E88E5]" title={invoice.invoiceNumber}>
-                      {invoice.invoiceNumber}
-                    </span>
-                  </div>
-                </td>
-                <td className={`w-[240px] max-w-[240px] border border-x-0 bg-white px-3 py-4 align-middle sm:py-5 ${rowBorder}`} title={invoice.prTitle}>
-                  <p className="truncate text-sm font-semibold text-[#2C3E50]">{invoice.prTitle || '—'}</p>
-                  <p className="mt-0.5 truncate text-xs text-slate-500">{invoice.prId || '—'}</p>
-                </td>
-                <td className={`whitespace-nowrap border border-x-0 bg-white px-3 py-4 align-middle sm:py-5 ${rowBorder}`}>
-                  <p className="text-sm font-semibold text-[#2C3E50]">{invoice.vendor}</p>
-                </td>
-                <td className={`whitespace-nowrap border border-x-0 bg-white px-3 py-4 align-middle sm:py-5 ${rowBorder}`}>
-                  <p className="text-sm font-semibold text-[#2C3E50]">{invoice.poNumber}</p>
-                  <p className="mt-0.5 text-xs text-slate-500">{invoice.grnNumber || '—'}</p>
-                </td>
-                <td className={`whitespace-nowrap border border-x-0 bg-white px-3 py-4 text-right align-middle text-sm font-bold tabular-nums text-[#2C3E50] sm:py-5 ${rowBorder}`}>
-                  ₹{invoice.invoiceGrandTotal.toLocaleString('en-IN')}
-                </td>
-                <td className={`whitespace-nowrap border border-x-0 bg-white px-3 py-4 align-middle text-sm text-slate-600 sm:py-5 ${rowBorder}`}>
-                  {invoice.dueDate || '—'}
-                </td>
-                <td className={`whitespace-nowrap border border-x-0 bg-white px-3 py-4 align-middle sm:py-5 ${rowBorder}`}>
-                  {invoice.matchStatus.overallMatch ? (
-                    <span className="inline-flex items-center gap-1 text-sm font-semibold text-emerald-700">
-                      <i className="ri-checkbox-circle-fill"></i> All Match
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 text-sm font-semibold text-rose-600">
-                      <i className="ri-error-warning-fill"></i> Mismatch
-                    </span>
-                  )}
-                </td>
-                <td className={`whitespace-nowrap border border-x-0 bg-white px-3 py-4 align-middle sm:py-5 ${rowBorder}`}>
-                  <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${getStatusBadge(invoice.status)}`}>
-                    {invoice.status}
-                  </span>
-                  <span className={`ml-1.5 inline-flex rounded px-2 py-0.5 text-[10px] font-semibold uppercase ${getPriorityBadge(invoice.priority)}`}>
-                    {invoice.priority}
-                  </span>
-                </td>
-                <td
-                  className="relative sticky right-0 z-20 h-px bg-[#F8FAFC] p-0 before:pointer-events-none before:absolute before:inset-x-0 before:-bottom-3 before:-top-3 before:z-0 before:bg-[#F8FAFC]"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <div className={`relative z-[1] flex h-full flex-nowrap items-center justify-end gap-1.5 whitespace-nowrap rounded-r-2xl border border-l-0 bg-white py-4 pl-3 pr-4 sm:rounded-r-[18px] sm:py-5 ${rowBorder} ${rowShadow}`}>
-                    {(invoice.statusRaw === 'awaiting_upload' || !invoice.hasInvoiceFile) &&
-                      invoice.status !== 'Approved for Payment' &&
-                      invoice.status !== 'Paid' && (
-                        <button
-                          onClick={() => onAction('upload', invoice)}
-                          className="px-2.5 py-1.5 bg-amber-600 text-white text-xs font-semibold rounded-lg hover:bg-amber-700 whitespace-nowrap"
-                          title="Upload invoice"
-                        >
-                          <i className="ri-upload-2-line mr-1"></i> Add Invoice
-                        </button>
-                      )}
-                    {(invoice.status === 'Pending Verification' || invoice.status === 'Matched') &&
-                      invoice.hasInvoiceFile && (
-                        <>
-                          <button
-                            onClick={() => onAction('approve', invoice)}
-                            className="px-2.5 py-1.5 bg-[#1E88E5] text-white text-xs font-medium rounded-lg hover:bg-[#1565C0] transition-colors whitespace-nowrap"
-                            title="Send to Manager"
-                          >
-                            <i className="ri-send-plane-fill"></i>
-                          </button>
-                          <button
-                            onClick={() => onAction('hold', invoice)}
-                            className="px-2.5 py-1.5 bg-orange-500 text-white text-xs font-medium rounded-lg hover:bg-orange-600 transition-colors whitespace-nowrap"
-                            title="Put On Hold"
-                          >
-                            <i className="ri-pause-circle-line"></i>
-                          </button>
-                          <button
-                            onClick={() => onAction('reject', invoice)}
-                            className="px-2.5 py-1.5 bg-red-600 text-white text-xs font-medium rounded-lg hover:bg-red-700 transition-colors whitespace-nowrap"
-                            title="Raise Discrepancy"
-                          >
-                            <i className="ri-error-warning-line"></i>
-                          </button>
-                        </>
-                      )}
-                    {invoice.status === 'Pending Manager Approval' && (
-                      <button
-                        onClick={() => onAction('manager_approve', invoice)}
-                        className="px-3 py-1.5 bg-gradient-to-r from-blue-600 to-[#1E88E5] text-white text-xs font-semibold rounded-lg hover:from-blue-700 hover:to-[#1565C0] transition-all whitespace-nowrap"
-                      >
-                        Manager Approve
-                      </button>
-                    )}
-                  </div>
-                </td>
-              </tr>
-
+    <>
+      {/* Phone / tablet */}
+      <div className="space-y-3 p-3 min-[992px]:hidden">
+        {invoices.map((invoice) => {
+          const isExpanded = expandedRow === invoice.id;
+          return (
+            <div key={invoice.id || invoice.invoiceNumber} className={`mfx-card ${isExpanded ? 'is-open' : ''}`}>
+              <button type="button" onClick={() => toggle(invoice)} aria-expanded={isExpanded} className="block w-full cursor-pointer text-left">
+                <span className="flex items-start justify-between gap-3">
+                  <span className="min-w-0 break-words text-sm font-bold text-[#0f6b7a]">{invoice.invoiceNumber}</span>
+                  <i className={`text-xl leading-none text-[#0f6b7a] ${isExpanded ? 'ri-arrow-up-s-line' : 'ri-arrow-down-s-line'}`} aria-hidden></i>
+                </span>
+                <span className="mt-1.5 block text-sm font-semibold text-[#16222f]">{invoice.prTitle || '—'}</span>
+                <span className="mt-0.5 block text-[13px] text-slate-500">
+                  {invoice.vendor} · {invoice.poNumber}
+                </span>
+                <span className="mt-3 flex items-center justify-between gap-3">
+                  <span className="text-lg font-bold tabular-nums text-[#0e1726]">{rupees(invoice.invoiceGrandTotal)}</span>
+                  <MatchCell ok={invoice.matchStatus.overallMatch} />
+                </span>
+              </button>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <span className={`mfx-badge ${toneOf(invoice.status).badge}`}>{invoice.status}</span>
+                  {invoice.grnRejected && <GrnRejectedNote />}
+                </div>
+                <RowActions invoice={invoice} {...actions} />
+              </div>
               {isExpanded && (
-                <tr>
-                  <td colSpan={9} className="bg-transparent p-0">
-                    <div
-                      className="sticky left-0 z-[5] box-border min-w-0 overflow-hidden"
-                      style={{
-                        width: panelWidth ? `${panelWidth}px` : '100%',
-                        maxWidth: panelWidth ? `${panelWidth}px` : '100%',
-                      }}
-                    >
-                      <div className="relative my-1 overflow-hidden rounded-2xl border border-transparent bg-[#F5F7FA] px-4 py-4 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.12)] sm:rounded-[18px] sm:px-5 sm:py-5">
-                        <InvoiceExpandedRow invoice={invoice} onAction={onAction} />
-                      </div>
-                    </div>
-                  </td>
-                </tr>
+                <div className="mt-4 border-t border-[#e6eff2] pt-4">
+                  <InvoiceExpandedRow invoice={invoice} canDecide={actions.canDecide} onAction={actions.onAction} />
+                </div>
               )}
-            </Fragment>
-            );
-          })}
-        </tbody>
-      </table>
+            </div>
+          );
+        })}
       </div>
-    </div>
+
+      {/* Desktop */}
+      <div className="hidden px-4 pb-4 pt-1 min-[992px]:block">
+        <table className="rfx-table mfx-table w-full border-separate border-spacing-x-0 border-spacing-y-2.5">
+          <colgroup>
+            <col className="w-[16%]" />
+            <col className="w-[15%]" />
+            <col className="w-[12%]" />
+            <col className="w-[14%]" />
+            <col className="w-[14%]" />
+            <col className="w-[13%]" />
+            <col className="w-[16%]" />
+          </colgroup>
+          <thead>
+            <tr>
+              {['Invoice', 'Title', 'Vendor', 'PO / GRN', 'Amount', 'Status', 'Actions'].map((label) => (
+                <th
+                  key={label}
+                  className={`tfx-th text-[12.5px] font-semibold text-slate-600 ${label === 'Amount' || label === 'Actions' ? 'text-right' : 'text-left'}`}
+                >
+                  {label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {invoices.map((invoice, rowIndex) => {
+              const isExpanded = expandedRow === invoice.id;
+              return (
+                <Fragment key={invoice.id || invoice.invoiceNumber}>
+                  <tr
+                    className={`rfx-row tone-${toneOf(invoice.status).row} cursor-pointer ${isExpanded ? 'is-open' : ''}`}
+                    style={{ '--r': Math.min(rowIndex, 8) } as CSSProperties}
+                    onClick={() => toggle(invoice)}
+                  >
+                    <td>
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <button type="button" className="mfx-toggle" aria-expanded={isExpanded} aria-label={`Match details for ${invoice.invoiceNumber}`}>
+                          <i className="ri-arrow-right-s-line" aria-hidden></i>
+                        </button>
+                        <div className="min-w-0">
+                          <p className="rfx-prno break-words leading-snug">{invoice.invoiceNumber}</p>
+                          <p className="mt-0.5 text-xs text-slate-500">Due {invoice.dueDate || '—'}</p>
+                        </div>
+                      </div>
+                    </td>
+                    <td title={invoice.prTitle}>
+                      <p className="line-clamp-2 text-sm font-semibold leading-snug text-slate-800">{invoice.prTitle || '—'}</p>
+                      <p className="mt-0.5 truncate text-xs text-slate-500" title={invoice.prId}>{invoice.prId || '—'}</p>
+                    </td>
+                    <td>
+                      <p className="line-clamp-2 text-sm font-medium leading-snug text-slate-800" title={invoice.vendor}>{invoice.vendor || '—'}</p>
+                    </td>
+                    <td>
+                      <p className="truncate text-[13px] font-semibold text-slate-800" title={invoice.poNumber}>{invoice.poNumber || '—'}</p>
+                      <p className="mt-0.5 truncate text-xs text-slate-500" title={invoice.grnNumber}>{invoice.stage ? <b className="font-semibold text-[#0f6b7a]">{invoice.stage.label} · {invoice.stage.no} of {invoice.stage.count}</b> : invoice.grnNumber || '—'}</p>
+                    </td>
+                    <td className="text-right">
+                      <span className="text-sm font-bold tabular-nums text-slate-900">{rupees(invoice.invoiceGrandTotal)}</span>
+                    </td>
+                    <td>
+                      <StatusCell invoice={invoice} />
+                    </td>
+                    <td onClick={(e) => e.stopPropagation()}>
+                      <RowActions invoice={invoice} {...actions} />
+                    </td>
+                  </tr>
+                  {isExpanded && (
+                    <tr>
+                      <td colSpan={7} className="p-0">
+                        <div className="mfx-detail">
+                          <InvoiceExpandedRow invoice={invoice} canDecide={actions.canDecide} onAction={actions.onAction} />
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }

@@ -1,54 +1,54 @@
-import SoftInsightCard, { type InsightThemeName } from '../../../../components/base/SoftInsightCard';
+import AnimatedKpiCard, { type KpiVariant } from '../../../../components/feature/AnimatedKpiCard';
 import { InvoiceData, InvoiceStatus } from '../../../../mocks/invoice-data';
 
 interface Props {
   invoices: InvoiceData[];
+  /** Show only these cards. */
+  only?: InvoiceStatus[];
   filter: 'all' | InvoiceStatus;
   onFilter: (key: 'all' | InvoiceStatus) => void;
 }
 
 const CARDS: Array<{
-  key: keyof ReturnType<typeof buildStats>;
   status: InvoiceStatus;
   label: string;
-  icon: string;
-  theme: InsightThemeName;
+  variant: KpiVariant;
+  sub: string;
+  empty: string;
+  live?: boolean;
 }> = [
-  { key: 'pendingVerification', status: 'Pending Verification', label: 'Pending Verification', icon: 'ri-time-line', theme: 'orange' },
-  { key: 'matched', status: 'Matched', label: 'Matched', icon: 'ri-checkbox-circle-line', theme: 'green' },
-  { key: 'pendingManager', status: 'Pending Manager Approval', label: 'Pending Manager', icon: 'ri-user-star-line', theme: 'cyan' },
-  { key: 'discrepancy', status: 'Discrepancy', label: 'Discrepancy', icon: 'ri-error-warning-line', theme: 'rose' },
-  { key: 'onHold', status: 'On Hold', label: 'On Hold', icon: 'ri-pause-circle-line', theme: 'violet' },
-  { key: 'approved', status: 'Approved for Payment', label: 'Approved', icon: 'ri-shield-check-line', theme: 'blue' },
+  { status: 'Pending Verification', label: 'Pending Verification', variant: 'pending_approval', sub: 'Waiting for your check', empty: 'Nothing to verify', live: true },
+  { status: 'Matched', label: 'Matched', variant: 'approved', sub: 'Ready to send on', empty: 'None matched yet' },
+  { status: 'Pending Manager Approval', label: 'Pending Manager', variant: 'draft', sub: 'With Accounts Manager', empty: 'None with manager', live: true },
+  { status: 'Discrepancy', label: 'Discrepancy', variant: 'mismatch', sub: 'Needs correction', empty: 'No discrepancies', live: true },
+  { status: 'On Hold', label: 'On Hold', variant: 'hold', sub: 'Paused for now', empty: 'Nothing on hold' },
+  { status: 'Approved for Payment', label: 'Approved', variant: 'payments', sub: 'Cleared for payment', empty: 'None approved yet' },
+  { status: 'Paid', label: 'Paid', variant: 'ready', sub: 'Payment recorded', empty: 'None paid yet' },
 ];
 
-function buildStats(invoices: InvoiceData[]) {
-  return {
-    pendingVerification: invoices.filter((i) => i.status === 'Pending Verification').length,
-    matched: invoices.filter((i) => i.status === 'Matched').length,
-    pendingManager: invoices.filter((i) => i.status === 'Pending Manager Approval').length,
-    discrepancy: invoices.filter((i) => i.status === 'Discrepancy').length,
-    onHold: invoices.filter((i) => i.status === 'On Hold').length,
-    approved: invoices.filter((i) => i.status === 'Approved for Payment').length,
-  };
-}
-
-export default function InvoiceStatsCards({ invoices, filter, onFilter }: Props) {
-  const stats = buildStats(invoices);
-
+export default function InvoiceStatsCards({ only, invoices, filter, onFilter }: Props) {
+  // The main view keeps its six cards; Paid belongs to the manager's view.
+  const cards = CARDS.filter((c) => (only ? only.includes(c.status) : c.status !== 'Paid'));
   return (
-    <div className="grid w-full min-w-0 grid-cols-1 items-stretch gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-6">
-      {CARDS.map((card) => (
-        <SoftInsightCard
-          key={card.key}
-          title={card.label}
-          value={stats[card.key]}
-          icon={card.icon}
-          theme={card.theme}
-          selected={filter === card.status}
-          onClick={() => onFilter(filter === card.status ? 'all' : card.status)}
-        />
-      ))}
+    <div className={`tfx-kpis-6 grid w-full min-w-0 grid-cols-1 items-stretch gap-3 sm:grid-cols-2 md:grid-cols-3 ${only ? '' : 'xl:grid-cols-6'}`}>
+      {cards.map((card, i) => {
+        const value = invoices.filter((inv) => inv.status === card.status).length;
+        return (
+          <AnimatedKpiCard
+            key={card.status}
+            title={card.label}
+            value={value}
+            variant={card.variant}
+            index={i}
+            total={invoices.length}
+            subtitle={value ? card.sub : card.empty}
+            live={Boolean(card.live && value)}
+            selected={filter === card.status}
+            toastText={filter === card.status ? 'Showing all invoices' : `Showing ${card.label.toLowerCase()} invoices`}
+            onClick={() => onFilter(filter === card.status ? 'all' : card.status)}
+          />
+        );
+      })}
     </div>
   );
 }

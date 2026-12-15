@@ -45,7 +45,7 @@ export default function VendorKPIStrip({ data }: Props) {
       label: 'Invoices Pending',
       value: data.pendingInvoices + data.draftInvoices,
       sub: `${data.discrepancyInvoices} discrepancy`,
-      icon: 'ri-file-invoice-line',
+      icon: 'ri-bill-line',
       theme: 'violet',
     },
     {

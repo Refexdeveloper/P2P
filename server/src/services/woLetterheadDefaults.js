@@ -1,6 +1,6 @@
 /**
  * Default Short / Long Work Order templates.
- * Adapted from Refex SugarCRM AOS Invoices Work Order masters.
+ * Adapted from SIPL SugarCRM AOS Invoices Work Order masters.
  */
 
 /** Short WO — face Terms + Annexure-I (Commercial) only */

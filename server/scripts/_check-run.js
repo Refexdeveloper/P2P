@@ -12,7 +12,7 @@ const headerPng =
 // Realistic HTML footer like letterhead master (this was failing in Puppeteer chrome)
 const footerHtml = `
 <div style="text-align:center">
-  <div style="font-weight:700;color:#2e3192;font-size:14px">Refex Holding Private Limited</div>
+  <div style="font-weight:700;color:#2e3192;font-size:14px">SIPL Holding Private Limited</div>
   <div style="font-size:10px;color:#666">(Formerly Sherisha Technologies Private Limited) A refex group company</div>
   <div style="display:inline-block;background:#2e3192;color:#fff;padding:2px 10px;border-radius:12px;font-size:10px;margin:4px 0">CIN: U70200TN2010PTC074345</div>
   <div style="font-size:9px;color:#444;margin-top:4px">Registered Office · Corporate Office · Chennai</div>
@@ -32,7 +32,7 @@ const po = {
   prNumber: 'PR-1',
   department: 'IT',
   requester: 'Sathish',
-  entity: 'Refex Holding Private Limited',
+  entity: 'SIPL Holding Private Limited',
   currency: 'INR',
   headerLogo: headerPng,
   footerLogo: footerHtml,
@@ -60,8 +60,8 @@ const html = buildPoDocumentHtml(po);
 const chrome = buildPoPdfChromeTemplates(po);
 console.log('hasTfoot', html.includes('<tfoot>'));
 console.log('hasRunFooter', html.includes('pdf-run-footer'));
-console.log('hasFooterCompany', html.includes('Refex Holding Private Limited'));
-console.log('chromePageOnly', chrome.footerTemplate.includes('pageNumber') && !chrome.footerTemplate.includes('Refex Holding'));
+console.log('hasFooterCompany', html.includes('SIPL Holding Private Limited'));
+console.log('chromePageOnly', chrome.footerTemplate.includes('pageNumber') && !chrome.footerTemplate.includes('SIPL Holding'));
 console.log('printShowsFooter', !html.includes('.pdf-run-footer {\n      display: none'));
 
 const out = path.join('server/uploads/po', '_run_logo_test.pdf');

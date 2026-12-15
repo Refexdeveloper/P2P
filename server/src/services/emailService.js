@@ -17,16 +17,18 @@ import { buildSassInvoiceUploadedEmail } from '../templates/sassInvoiceUploadedE
 import { buildCloudSubscriptionReminderEmail } from '../templates/cloudSubscriptionReminderEmail.js';
 import { buildSlaBreachDailyEmail } from '../templates/slaBreachDailyEmail.js';
 import { resolveScmBuyerUsers, getScmBuyerNotifyEmails, getScmManagerNotifyEmails } from '../utils/scmAssignee.js';
-import { formatRoleDisplayName, sanitizeEmailCfoMentions, withEmailLogo } from '../templates/emailUtils.js';
+import { applySiplEmailLogoSrc, formatRoleDisplayName, sanitizeEmailCfoMentions, withEmailLogo } from '../templates/emailUtils.js';
 import {
   buildWorkflowWhatsAppParams,
   queueWorkflowWhatsApp,
   resolvePhonesForEmails,
   getWhatsAppPublicBaseUrl,
   getDefaultNotifyPhones,
+  isWhatsAppSendingEnabled,
 } from './whatsappService.js';
 import { createEmailLog, updateEmailLog, getEmailLogById } from './emailLogService.js';
 import { wrapPortalUrlWithSso } from './refexOneSamlService.js';
+import { getSiplLogoAttachment, rebrandText } from '../utils/siplBrand.js';
 
 /**
  * Outbound email master switch — set manually here (no env).
@@ -35,15 +37,22 @@ import { wrapPortalUrlWithSso } from './refexOneSamlService.js';
  */
 const EMAIL_SEND_ENABLED = true;
 
+/**
+ * Demo inbox for start-to-end testing.
+ * Every outbound mail is delivered only to this address.
+ * Set to '' after deploy when real people should receive mail again.
+ */
+const WORKFLOW_MAIL_SINK = 'sathku007@gmail.com';
+
 /** Hardcoded SMTP (used when env is missing, e.g. Cloud Run). Env still overrides. */
 const SMTP_DEFAULTS = {
   host: 'smtp.gmail.com',
   port: 587,
   secure: false,
-  user: 'itdev@refex.co.in',
+  user: 'itdev@sipl.local',
   pass: 'lxhedxiuezcyrlbh',
-  fromEmail: 'itdev@refex.co.in',
-  fromName: 'P2P Procurement',
+  fromEmail: 'itdev@sipl.local',
+  fromName: 'SIPL',
 };
 
 let transporter;
@@ -200,6 +209,45 @@ function buildWorkflowPortalUrl(pr, assignedRole, options = {}) {
   return wrapPortalUrlWithSso(url);
 }
 
+function splitMailAddresses(value) {
+  if (!value) return [];
+  const list = Array.isArray(value) ? value : String(value).split(',');
+  return list.map((item) => String(item || '').trim()).filter(Boolean);
+}
+
+/** Force every outbound message to the demo inbox. Real To/Cc/Bcc never leave the server. */
+function routeWorkflowMail({ to, cc, bcc, subject, html, text }) {
+  const sink = String(WORKFLOW_MAIL_SINK || '').trim().toLowerCase();
+  const toList = splitMailAddresses(to);
+  const ccList = splitMailAddresses(cc);
+  const bccList = splitMailAddresses(bcc);
+  if (!sink) {
+    return { to: toList, cc: ccList, bcc: bccList, subject, html, text };
+  }
+  const intended = [...new Set([...toList, ...ccList, ...bccList])];
+  const alreadySink =
+    intended.length === 1 &&
+    intended[0].toLowerCase() === sink &&
+    !ccList.length &&
+    !bccList.length;
+  if (alreadySink) {
+    return { to: [sink], cc: [], bcc: [], subject, html, text };
+  }
+  console.log(
+    `Workflow mail → ${sink} only (intended: ${intended.join(', ') || 'none'}) — ${subject || ''}`
+  );
+  const note = `Demo routing: this mail was sent only to ${sink}. Intended recipients: ${intended.join(', ') || 'none'}.`;
+  const banner = `<p style="margin:0 0 16px;padding:10px 12px;border-radius:8px;background:#e6f6f8;color:#0b5361;font-size:13px;line-height:1.45;">${note}</p>`;
+  return {
+    to: [sink],
+    cc: [],
+    bcc: [],
+    subject,
+    html: `${banner}${html || ''}`,
+    text: `${note}\n\n${text || ''}`,
+  };
+}
+
 async function notifyWorkflowWhatsApp({
   pr,
   emails = [],
@@ -208,6 +256,7 @@ async function notifyWorkflowWhatsApp({
   requesterName,
   assigneeName,
 }) {
+  if (!isWhatsAppSendingEnabled()) return;
   try {
     const prId = pr?.id || pr?.prId || null;
     const prNumber = pr?.prNumber || pr?.pr_number || (prId ? `PR-${prId}` : null);
@@ -277,7 +326,7 @@ async function notifyWorkflowWhatsApp({
   }
 }
 
-const DROPPED_NOTIFY_EMAILS = new Set(['sathishkumar.r@refex.co.in']);
+const DROPPED_NOTIFY_EMAILS = new Set(['sathishkumar.r@sipl.local']);
 
 function dropExcludedNotifyEmails(list) {
   return (list || []).filter((email) => {
@@ -298,7 +347,8 @@ function getFromAddress() {
     process.env.SMTP_FROM_EMAIL?.trim() ||
     SMTP_DEFAULTS.fromEmail ||
     user;
-  const fromName = process.env.SMTP_FROM_NAME?.trim() || SMTP_DEFAULTS.fromName;
+  const configuredName = process.env.SMTP_FROM_NAME?.trim() || SMTP_DEFAULTS.fromName;
+  const fromName = !configuredName || /p2p procurement/i.test(configuredName) ? 'SIPL' : configuredName;
   return `"${fromName}" <${fromEmail}>`;
 }
 
@@ -311,11 +361,13 @@ export async function sendTestEmail(to) {
   const recipient = String(to || '').trim();
   if (!recipient) throw new Error('Recipient email is required');
 
-  const subject = 'P2P SMTP test';
+  const subject = 'SIPL SMTP test';
+  const routed = routeWorkflowMail({ to: recipient, subject, html: '', text: '' });
+  const deliveryTo = routed.to[0];
   const logId = await createEmailLog({
     emailType: 'smtp_test',
     status: 'queued',
-    toAddresses: recipient,
+    toAddresses: deliveryTo,
     subject,
   });
 
@@ -331,14 +383,15 @@ export async function sendTestEmail(to) {
   try {
     const info = await getTransporter().sendMail({
       from: getFromAddress(),
-      to: recipient,
+      to: deliveryTo,
       subject,
-      text: `P2P SMTP test message sent at ${new Date().toISOString()}`,
-      html: withEmailLogo(`<p>P2P SMTP test message sent at <strong>${new Date().toISOString()}</strong></p>`),
+      text: `SIPL SMTP test message sent at ${new Date().toISOString()}`,
+      html: rebrandText(withEmailLogo(`<p>SIPL SMTP test message sent at <strong>${new Date().toISOString()}</strong></p>`)),
+      attachments: [getSiplLogoAttachment()],
     });
 
     await updateEmailLog(logId, { status: 'sent', messageId: info.messageId });
-    console.log(`SMTP test email sent to ${recipient} — ${info.messageId}`);
+    console.log(`SMTP test email sent to ${deliveryTo} — ${info.messageId}`);
     return info;
   } catch (err) {
     await updateEmailLog(logId, { status: 'failed', errorMessage: err.message });
@@ -371,26 +424,36 @@ export async function sendPrRaisedNotification(pr, requester, options = {}) {
     return;
   }
 
-  const { subject, html, text } = buildPrRaisedEmail({
+  const builtRaised = buildPrRaisedEmail({
     pr,
     requester,
     isResubmit: options.isResubmit || false,
   });
+  const routedRaised = routeWorkflowMail({
+    to: recipients,
+    subject: builtRaised.subject,
+    html: builtRaised.html,
+    text: builtRaised.text,
+  });
+  const subject = routedRaised.subject;
+  const html = routedRaised.html;
+  const text = routedRaised.text;
+  const deliveryTo = routedRaised.to;
 
   const logId = await createEmailLog({
     emailType: 'pr_raised',
     status: 'queued',
     prId,
     prNumber,
-    toAddresses: recipients,
+    toAddresses: deliveryTo,
     subject,
-    meta: { isResubmit: Boolean(options.isResubmit) },
+    meta: { isResubmit: Boolean(options.isResubmit), intended: recipients },
   });
 
   const { host, user, pass } = getSmtpConfig();
   if (!host || !user || !pass) {
     console.log('PR notification email NOT sent (SMTP missing):');
-    console.log('  To:', recipients.join(', '));
+    console.log('  To:', deliveryTo.join(', '));
     console.log('  Subject:', subject);
     await updateEmailLog(logId, {
       status: 'skipped',
@@ -407,15 +470,16 @@ export async function sendPrRaisedNotification(pr, requester, options = {}) {
     const transport = getTransporter();
     const info = await transport.sendMail({
       from: getFromAddress(),
-      to: recipients.join(', '),
+      to: deliveryTo.join(', '),
       subject,
       text,
-      html: withEmailLogo(html),
+      html: rebrandText(withEmailLogo(html)),
+      attachments: [getSiplLogoAttachment()],
     });
 
     await updateEmailLog(logId, { status: 'sent', messageId: info.messageId });
     console.log(
-      `Email sent successfully to ${recipients.join(', ')} — ${info.messageId}`
+      `Email sent successfully to ${deliveryTo.join(', ')} — ${info.messageId}`
     );
     return info;
   } catch (err) {
@@ -479,7 +543,13 @@ function normalizeMailAttachments(attachments) {
       continue;
     }
     if (item.path) {
-      out.push({ filename, path: item.path, contentType: item.contentType || undefined });
+      out.push({
+        filename,
+        path: item.path,
+        contentType: item.contentType || undefined,
+        cid: item.cid || undefined,
+        contentDisposition: item.contentDisposition || undefined,
+      });
       continue;
     }
     console.warn(`Mail attachment skipped (empty content): ${filename}`);
@@ -494,14 +564,23 @@ export async function sendMailToRecipients(recipients, subject, html, text, atta
   }
 
   // Never mention CFO / Group CEO in any outbound mail (Mugesh is not CFO)
-  subject = sanitizeEmailCfoMentions(subject);
-  html = sanitizeEmailCfoMentions(mailOptions.skipLogo ? html : withEmailLogo(html));
-  text = sanitizeEmailCfoMentions(text);
+  subject = rebrandText(sanitizeEmailCfoMentions(subject));
+  html = rebrandText(sanitizeEmailCfoMentions(mailOptions.skipLogo ? applySiplEmailLogoSrc(html) : withEmailLogo(html)));
+  text = rebrandText(sanitizeEmailCfoMentions(text));
 
-  const toList = (recipients || []).filter(Boolean);
-  const ccList = dropExcludedNotifyEmails(mailOptions.cc);
-  const bccList = dropExcludedNotifyEmails(mailOptions.bcc);
-  mailOptions = { ...mailOptions, cc: ccList, bcc: bccList };
+  const routedMail = routeWorkflowMail({
+    to: (recipients || []).filter(Boolean),
+    cc: dropExcludedNotifyEmails(mailOptions.cc),
+    bcc: dropExcludedNotifyEmails(mailOptions.bcc),
+    subject,
+    html,
+    text,
+  });
+  const toList = routedMail.to;
+  subject = routedMail.subject;
+  html = routedMail.html;
+  text = routedMail.text;
+  mailOptions = { ...mailOptions, cc: routedMail.cc, bcc: routedMail.bcc };
   const logCtx = {
     emailType: mailOptions.emailType || 'generic',
     prId: mailOptions.prId || null,
@@ -536,6 +615,9 @@ export async function sendMailToRecipients(recipients, subject, html, text, atta
 
   const { host, user, pass } = getSmtpConfig();
   const mailAttachments = normalizeMailAttachments(attachments);
+  if (String(html || '').includes('cid:sipl-logo') || String(html || '').includes('alt="SIPL"')) {
+    mailAttachments.unshift(getSiplLogoAttachment());
+  }
   if (!host || !user || !pass) {
     console.log('Email NOT sent (SMTP missing):', subject, '→', toList.join(', '));
     if (mailAttachments?.length) {
@@ -1745,7 +1827,7 @@ export async function sendPoVendorNotification(po, {
   const acceptUrl = portalUrl || `${base}/requester/vendor-po-acceptance`;
   const teamComments = String(scmComments || '').trim();
 
-  const { subject, html, text } = buildPoVendorEmail({
+  const builtVendorMail = buildPoVendorEmail({
     po,
     signerName,
     signerComments,
@@ -1753,6 +1835,9 @@ export async function sendPoVendorNotification(po, {
     portalUrl: acceptUrl,
     recipientName: toName || po.requester || 'Requester',
   });
+  let subject = builtVendorMail.subject;
+  let html = builtVendorMail.html;
+  let text = builtVendorMail.text;
 
   const to = String(toEmail || '').trim();
   if (!to) {
@@ -1766,6 +1851,12 @@ export async function sendPoVendorNotification(po, {
         .filter((e) => e && e.toLowerCase() !== toLower)
     )]
   );
+  const routedVendor = routeWorkflowMail({ to, cc, subject, html, text });
+  const deliveryTo = routedVendor.to.join(', ');
+  const deliveryCc = routedVendor.cc;
+  subject = routedVendor.subject;
+  html = routedVendor.html;
+  text = routedVendor.text;
   const logId = await createEmailLog({
     emailType: 'po_vendor',
     status: 'queued',
@@ -1773,8 +1864,8 @@ export async function sendPoVendorNotification(po, {
     prId: po?.prId || po?.pr_id || null,
     poNumber: po?.poNumber || po?.po_number || null,
     prNumber: po?.prNumber || po?.pr_number || null,
-    toAddresses: to,
-    ccAddresses: cc,
+    toAddresses: deliveryTo,
+    ccAddresses: deliveryCc,
     subject,
     meta: {
       signerName,
@@ -1787,7 +1878,7 @@ export async function sendPoVendorNotification(po, {
   });
 
   if (!host || !user || !pass) {
-    console.log('PO email NOT sent (SMTP missing):', subject, '→', to, 'CC:', cc.join(', '));
+    console.log('PO email NOT sent (SMTP missing):', subject, '→', deliveryTo, 'CC:', deliveryCc.join(', '));
     await updateEmailLog(logId, {
       status: 'skipped',
       errorMessage: 'SMTP not configured (SMTP_HOST / SMTP_USER / SMTP_PASSWORD)',
@@ -1801,18 +1892,21 @@ export async function sendPoVendorNotification(po, {
     const transport = getTransporter();
     const info = await transport.sendMail({
       from: getFromAddress(),
-      to,
-      cc: cc.length ? cc.join(', ') : undefined,
+      to: deliveryTo,
+      cc: deliveryCc.length ? deliveryCc.join(', ') : undefined,
       subject,
       text,
-      html: withEmailLogo(html),
-      attachments: pdfPath
-        ? [{ filename: `${po.poNumber}_signed.pdf`, path: pdfPath, contentType: 'application/pdf' }]
-        : [],
+      html: rebrandText(withEmailLogo(html)),
+      attachments: [
+        getSiplLogoAttachment(),
+        ...(pdfPath
+          ? [{ filename: `${po.poNumber}_signed.pdf`, path: pdfPath, contentType: 'application/pdf' }]
+          : []),
+      ],
     });
     await updateEmailLog(logId, { status: 'sent', messageId: info.messageId });
     console.log(
-      `Email sent successfully to ${to} (CC: ${cc.join(', ')}) — ${info.messageId}`
+      `Email sent successfully to ${deliveryTo} (CC: ${deliveryCc.join(', ')}) — ${info.messageId}`
     );
     return info;
   } catch (err) {
@@ -1871,8 +1965,8 @@ export async function retriggerEmailLog(logId, { extraTo } = {}) {
   const requester = await loadRequesterForRetrigger(pr);
 
   let to = [...new Set([...originalTo, ...extra])];
-  const cc = dropExcludedNotifyEmails(parseEmailList(log.ccAddresses));
-  const bcc = dropExcludedNotifyEmails(parseEmailList(log.bccAddresses));
+  let cc = dropExcludedNotifyEmails(parseEmailList(log.ccAddresses));
+  let bcc = dropExcludedNotifyEmails(parseEmailList(log.bccAddresses));
   let subject = log.subject;
   let html = `<p>${String(log.subject || 'P2P notification').replace(/</g, '&lt;')}</p>`;
   let text = log.subject || 'P2P notification';
@@ -2125,15 +2219,22 @@ export async function retriggerEmailLog(logId, { extraTo } = {}) {
     }
   } else if (type === 'smtp_test') {
     if (!to.length) to = extra;
-    html = `<p>P2P SMTP test (admin retrigger) at <strong>${new Date().toISOString()}</strong></p>`;
-    text = `P2P SMTP test (admin retrigger) at ${new Date().toISOString()}`;
-    subject = subject || 'P2P SMTP test';
+    html = `<p>SIPL SMTP test (admin retrigger) at <strong>${new Date().toISOString()}</strong></p>`;
+    text = `SIPL SMTP test (admin retrigger) at ${new Date().toISOString()}`;
+    subject = subject || 'SIPL SMTP test';
   }
 
   to = [...new Set([...to, ...extra])];
   if (!to.length) {
     throw new Error('No recipient on this log. Add an email address and retrigger.');
   }
+  const routedRetrigger = routeWorkflowMail({ to, cc, bcc, subject, html, text });
+  to = routedRetrigger.to;
+  cc = routedRetrigger.cc;
+  bcc = routedRetrigger.bcc;
+  subject = routedRetrigger.subject;
+  html = routedRetrigger.html;
+  text = routedRetrigger.text;
 
   const { host, user, pass } = getSmtpConfig();
   if (!host || !user || !pass) {
@@ -2167,10 +2268,12 @@ export async function retriggerEmailLog(logId, { extraTo } = {}) {
       bcc: bcc.length ? bcc.join(', ') : undefined,
       subject,
       text,
-      html: type === 'p2p_activity_report' || type === 'p2p_pending_tasks' || type === 'p2p_rajeev_pending_tasks'
-        ? html
-        : withEmailLogo(html),
-      attachments: attachments.length ? attachments : undefined,
+      html: rebrandText(
+        type === 'p2p_activity_report' || type === 'p2p_pending_tasks' || type === 'p2p_rajeev_pending_tasks'
+          ? withEmailLogo(html)
+          : withEmailLogo(html)
+      ),
+      attachments: [getSiplLogoAttachment(), ...(attachments.length ? attachments : [])],
     });
     await updateEmailLog(log.id, {
       status: 'sent',

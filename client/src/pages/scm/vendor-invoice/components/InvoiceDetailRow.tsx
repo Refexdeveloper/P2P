@@ -54,7 +54,7 @@ export default function InvoiceDetailRow({ invoice, status, onSubmit, onResubmit
           <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 bg-gradient-to-r from-[#E3F2FD] to-white border-b border-gray-100">
             <div className="flex items-center gap-4">
               <div className="w-10 h-10 bg-[#E3F2FD] rounded-xl flex items-center justify-center">
-                <i className="ri-file-invoice-line text-[#1E88E5] text-lg"></i>
+                <i className="ri-bill-line text-[#1E88E5] text-lg"></i>
               </div>
               <div>
                 <p className="text-sm font-bold text-gray-900">{invoice.invoiceNumber}</p>

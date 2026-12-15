@@ -1,65 +1,47 @@
-import { InvoiceData } from '../../../../mocks/invoice-data';
-import SoftInsightCard from '../../../../components/base/SoftInsightCard';
+import AnimatedKpiCard from '../../../../components/feature/AnimatedKpiCard';
+import type { InvoiceData } from '../../../../mocks/invoice-data';
+import { isOverdue, isPartPaid, type PaymentFilter } from '../paymentStatus';
 
-interface PaymentStatsCardsProps {
+const compactInr = (n: number) =>
+  new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', notation: 'compact', maximumFractionDigits: 1 }).format(n);
+
+interface Props {
   invoices: InvoiceData[];
+  filter: PaymentFilter;
+  onFilter: (key: PaymentFilter) => void;
 }
 
-export default function PaymentStatsCards({ invoices }: PaymentStatsCardsProps) {
-  const approvedInvoices = invoices.filter((inv) => inv.status === 'Approved for Payment');
-  
-  const totalPayable = approvedInvoices.reduce((sum, inv) => sum + inv.invoiceGrandTotal, 0);
-  const paid = approvedInvoices.filter((inv) => inv.paymentStatus === 'Paid').length;
-  const paidAmount = approvedInvoices
-    .filter((inv) => inv.paymentStatus === 'Paid')
-    .reduce((sum, inv) => sum + inv.invoiceGrandTotal, 0);
-  const pending = approvedInvoices.filter((inv) => inv.paymentStatus === 'Pending Payment').length;
-  const pendingAmount = approvedInvoices
-    .filter((inv) => inv.paymentStatus === 'Pending Payment')
-    .reduce((sum, inv) => sum + inv.invoiceGrandTotal, 0);
-  const overdue = approvedInvoices.filter((inv) => inv.paymentStatus === 'Overdue').length;
-  const overdueAmount = approvedInvoices
-    .filter((inv) => inv.paymentStatus === 'Overdue')
-    .reduce((sum, inv) => sum + inv.invoiceGrandTotal, 0);
-
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('en-IN', {
-      style: 'currency',
-      currency: 'INR',
-      maximumFractionDigits: 0,
-    }).format(amount);
-  };
+export default function PaymentStatsCards({ invoices, filter, onFilter }: Props) {
+  const due = invoices.filter((i) => i.paymentStatus !== 'Paid');
+  const overdue = invoices.filter(isOverdue);
+  const paid = invoices.filter((i) => i.paymentStatus === 'Paid');
+  const part = invoices.filter(isPartPaid);
+  const total = (rows: InvoiceData[], key: 'balance' | 'paidAmount') => compactInr(rows.reduce((s, i) => s + (i[key] || 0), 0));
+  const sum = (rows: InvoiceData[]) => total(rows, 'balance');
+  const cards = [
+    { key: 'due', title: 'To pay', rows: due, variant: 'payments', sub: due.length ? `${sum(due)} to release` : 'Nothing to pay', live: due.length > 0 },
+    { key: 'part', title: 'Part paid', rows: part, variant: 'hold', sub: part.length ? `${total(part, 'paidAmount')} paid, ${sum(part)} left` : 'No part payments', live: part.length > 0 },
+    { key: 'overdue', title: 'Overdue', rows: overdue, variant: 'overdue', sub: overdue.length ? `${sum(overdue)} past due date` : 'Nothing overdue', live: overdue.length > 0 },
+    { key: 'paid', title: 'Paid', rows: paid, variant: 'approved', sub: paid.length ? `${total(paid, 'paidAmount')} paid out` : 'None paid yet', live: false },
+  ] as const;
 
   return (
-    <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-4">
-      <SoftInsightCard
-        title="Total Payable"
-        value={formatCurrency(totalPayable)}
-        subtitle={`${approvedInvoices.length} invoices approved`}
-        icon="ri-money-rupee-circle-line"
-        theme="blue"
-      />
-      <SoftInsightCard
-        title="Paid"
-        value={formatCurrency(paidAmount)}
-        subtitle={`${paid} payments completed`}
-        icon="ri-checkbox-circle-line"
-        theme="green"
-      />
-      <SoftInsightCard
-        title="Pending Payment"
-        value={formatCurrency(pendingAmount)}
-        subtitle={`${pending} awaiting payment`}
-        icon="ri-time-line"
-        theme="orange"
-      />
-      <SoftInsightCard
-        title="Overdue"
-        value={formatCurrency(overdueAmount)}
-        subtitle={`${overdue} payments overdue`}
-        icon="ri-alert-line"
-        theme="rose"
-      />
+    <div className="tfx-kpis-6 grid w-full min-w-0 grid-cols-1 items-stretch gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {cards.map((card, i) => (
+        <AnimatedKpiCard
+          key={card.key}
+          title={card.title}
+          value={card.rows.length}
+          variant={card.variant}
+          index={i}
+          total={invoices.length}
+          subtitle={card.sub}
+          live={card.live}
+          selected={filter === card.key}
+          toastText={filter === card.key ? 'Showing all payments' : `Showing ${card.title.toLowerCase()}`}
+          onClick={() => onFilter(filter === card.key ? 'all' : card.key)}
+        />
+      ))}
     </div>
   );
 }

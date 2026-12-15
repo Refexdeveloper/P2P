@@ -45,10 +45,13 @@ router.post('/users/sync', async (_req, res) => {
     res.json({
       data,
       stats,
-      message: `Synced ${stats.total} users from RefexOne (${stats.created} new, ${stats.updated} updated)`,
+      message: `Synced ${stats.total} users (${stats.created} new, ${stats.updated} updated)`,
     });
   } catch (err) {
-    res.status(400).json({ message: err.message });
+    const message = String(err.message || 'Failed to sync users')
+      .replace(/SIPL\s*One/gi, 'directory')
+      .replace(/RefexOne/gi, 'directory');
+    res.status(400).json({ message });
   }
 });
 

@@ -9,6 +9,22 @@ import { sendVendorInvoiceRequestNotification } from './emailService.js';
 import { getWhatsAppPublicBaseUrl } from './whatsappService.js';
 import { listPrAttachments } from './prAttachmentService.js';
 import { isSassPurchaseType } from './sassWorkflow.js';
+import {
+  NOTE_SQL,
+  addDays,
+  billedNet,
+  notesOn,
+  creditDays,
+  expectedFor,
+  gstIn,
+  loadApSettings,
+  loadPoLedger,
+  loadPoLedgers,
+  mapNote,
+  round2,
+  syncPoStatus,
+} from './poLedger.js';
+import { insertInvoice, openDueInvoices } from './paymentPlanService.js';
 import { ownFulfillmentSql, userOwnsFulfillment } from '../utils/fulfillmentScope.js';
 
 /** Roles that see every GRN / invoice. Everyone else (Requester, L1 Manager via menu permission, …) sees their own. */
@@ -18,7 +34,7 @@ const INVOICE_ALL_ROLES = ['SCM Buyer', 'SCM Manager', 'Super Admin', 'Accounts 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const UPLOAD_ROOT = path.resolve(__dirname, '../../uploads');
 const INVOICE_DIR = path.join(UPLOAD_ROOT, 'invoices');
-const PAYMENT_DIR = path.join(UPLOAD_ROOT, 'payments');
+export const PAYMENT_DIR = path.join(UPLOAD_ROOT, 'payments');
 const GRN_DIR = path.join(UPLOAD_ROOT, 'grn-attachments');
 const MAX_GRN_LINE_ATTACHMENTS = 5;
 const MAX_GRN_LINE_ATTACHMENT_BYTES = 10 * 1024 * 1024;
@@ -35,7 +51,7 @@ const INVOICE_STATUS_UI = {
   on_hold: 'On Hold',
   discrepancy: 'Discrepancy',
   paid: 'Paid',
-  rejected: 'Discrepancy',
+  rejected: 'Cancelled',
 };
 
 const GRN_STATUS_UI = {
@@ -44,6 +60,7 @@ const GRN_STATUS_UI = {
   fully_received: 'Fully Received',
   partially_received: 'Partially Received',
   rejected: 'Quality Rejected',
+  cancelled: 'Cancelled',
 };
 
 function mapGrnAttachmentRow(row) {
@@ -107,7 +124,7 @@ async function saveGrnLineAttachments(conn, lineId, attachments) {
   }
 }
 
-function parseHistory(raw) {
+export function parseHistory(raw) {
   if (!raw) return [];
   if (Array.isArray(raw)) return raw;
   if (typeof raw === 'string') {
@@ -121,7 +138,7 @@ function parseHistory(raw) {
   return [];
 }
 
-async function saveBase64File(dir, prefix, fileName, fileData, gcsFolder) {
+export async function saveBase64File(dir, prefix, fileName, fileData, gcsFolder) {
   if (!fileData || !fileName) return { fileName: null, filePath: null };
   const raw = String(fileData).includes(',') ? String(fileData).split(',')[1] : String(fileData);
   const buffer = Buffer.from(raw, 'base64');
@@ -135,20 +152,13 @@ async function saveBase64File(dir, prefix, fileName, fileData, gcsFolder) {
   return { fileName: safe, filePath: stored };
 }
 
-async function nextDocNumber(prefix, table, column) {
-  const year = new Date().getFullYear();
-  const like = `${prefix}-${year}-%`;
-  const [rows] = await pool.query(
-    `SELECT ${column} AS num FROM ${table} WHERE ${column} LIKE ? ORDER BY id DESC LIMIT 1`,
-    [like]
+async function nextGrnNumber(db) {
+  const prefix = `GRN-${new Date().getFullYear()}-`;
+  const [[{ last }]] = await db.query(
+    `SELECT MAX(CAST(SUBSTRING_INDEX(grn_number, '-', -1) AS UNSIGNED)) AS last FROM grn_headers WHERE grn_number LIKE ?`,
+    [`${prefix}%`]
   );
-  let seq = 1;
-  if (rows[0]?.num) {
-    const parts = String(rows[0].num).split('-');
-    const last = Number(parts[parts.length - 1]) || 0;
-    seq = last + 1;
-  }
-  return `${prefix}-${year}-${String(seq).padStart(4, '0')}`;
+  return `${prefix}${String((Number(last) || 0) + 1).padStart(4, '0')}`;
 }
 
 async function loadPoBundle(poId) {
@@ -248,17 +258,39 @@ async function loadInvoiceRelatedFiles(prId) {
   return { prAttachments, quotationFiles };
 }
 
-function mapInvoiceRow(row, lineItems = [], payment = null, relatedFiles = null) {
+export const inr = (value) => {
+  const n = Math.round((Number(value) || 0) * 100) / 100;
+  return `₹${n.toLocaleString('en-IN', { minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: 2 })}`;
+};
+
+function mapInvoiceRow(row, lineItems, ledger, relatedFiles, settings, vendorNotes) {
   const history = parseHistory(row.approval_history);
   const isSass = isSassPurchaseType(row.purchase_type);
-  const poMatch = Number(row.invoice_grand_total) > 0
-    ? Math.abs(Number(row.invoice_grand_total) - Number(row.po_grand_total)) < 1
-    : true;
-  const grnMatch = isSass
-    ? true
-    : Number(row.grn_received_value) > 0
-      ? Number(row.grn_received_value) <= Number(row.po_grand_total) + 1
-      : true;
+  const grnRejected = row.grn_status === 'rejected';
+  const mine = ledger.invoices.find((i) => i.id === row.id);
+  const grn = ledger.grns.find((g) => g.id === row.grn_id);
+  const expected = expectedFor(ledger, row);
+  const amount = mine.billed || row.status === 'discrepancy' ? mine.amount : Number(row.invoice_grand_total) || expected;
+  const gross = billedNet(ledger, { id: row.id, amount });
+  // A credit note corrects an invoice that was too high. One on a right invoice does not make it too low.
+  const net = Math.max(Math.min(gross, expected), round2(gross - notesOn(ledger, row.id, false)));
+  const billedOthers = round2(
+    ledger.invoices.filter((i) => i.billed && i.id !== row.id).reduce((sum, i) => sum + billedNet(ledger, i) - notesOn(ledger, i.id, false), 0)
+  );
+  const overPo = round2(billedOthers + net - ledger.total);
+  const gap = round2(net - expected);
+  const allowed = Math.max(1, settings.toleranceAmount, (expected * settings.tolerancePercent) / 100);
+  // Several invoices may share a PO: together they must stay within it, and each within its own GRN.
+  const stage = ledger.plan.find((s) => s.id === row.stage_id);
+  // Several invoices without a GRN may share an order too.
+  const mayBePart = Boolean(grn) || (!isSass && !stage && !ledger.needsGrn);
+  const poMatch = mayBePart ? overPo < allowed : Math.abs(gap) < allowed;
+  const grnMatch = isSass || !grn || (!grnRejected && gap < allowed);
+  const priceMatch = Math.abs(gap) < allowed;
+  const invoiceDay = row.invoice_date ? formatDate(row.invoice_date) : '';
+  const isMsme = Boolean(row.v_msme_type) || /^(yes|y|true)$/i.test(String(row.v_msme || '').trim());
+  const duplicateOn = row.duplicate_invoice_po || null;
+  const lastPayment = mine.payments.filter((p) => !p.reversed).at(-1);
   const prAttachments = relatedFiles?.prAttachments || [];
   const quotationFiles = relatedFiles?.quotationFiles || [];
 
@@ -270,8 +302,19 @@ function mapInvoiceRow(row, lineItems = [], payment = null, relatedFiles = null)
     dueDate: row.due_date ? formatDate(row.due_date) : '',
     vendor: row.vendor_name || '',
     vendorEmail: row.vendor_email || '',
-    vendorGSTIN: '',
-    vendorAddress: '',
+    vendorGSTIN: row.v_gst || '',
+    vendorAddress: row.v_address || '',
+    vendorPAN: row.v_pan || '',
+    vendorMsme: isMsme ? row.v_msme_type || 'MSME' : '',
+    /** Small vendors have to be paid by this day, whatever the terms say. */
+    msmePayBy: isMsme && invoiceDay ? addDays(invoiceDay, settings.msmeDays) : '',
+    vendorBank: row.v_account
+      ? { account: `•••• ${String(row.v_account).slice(-4)}`, ifsc: row.v_ifsc || '', bank: row.v_bank || '' }
+      : null,
+    gstType: row.gst_type || '',
+    creditDays: creditDays(row.payment_terms),
+    /** Waiting in this payment run, so it is not paid on its own. */
+    paymentRun: row.open_batch || '',
     poId: row.po_id,
     poNumber: row.po_number,
     grnId: row.grn_id,
@@ -291,16 +334,66 @@ function mapInvoiceRow(row, lineItems = [], payment = null, relatedFiles = null)
     lineItems,
     invoiceSubtotal: Number(row.invoice_subtotal) || 0,
     invoiceGST: Number(row.invoice_tax) || 0,
-    invoiceGrandTotal: Number(row.invoice_grand_total) || Number(row.po_grand_total) || 0,
-    poGrandTotal: Number(row.po_grand_total) || 0,
+    invoiceGrandTotal: amount,
+    poGrandTotal: ledger.total,
+    poTax: ledger.tax,
+    /** What this invoice should come to, with GST. */
+    expectedAmount: expected,
+    expectedTax: gstIn(ledger, expected),
+    /** Goods on this invoice's GRN, with GST. */
+    grnValue: grn ? grn.value : null,
+    paidAmount: mine.paid,
+    balance: mine.billed ? mine.balance : amount,
+    deducted: mine.deducted,
+    payments: mine.payments,
+    tds: mine.tds,
+    advanceUsed: mine.advanceUsed,
+    retention: mine.retention,
+    settlements: mine.settlements,
+    /** Money already with the vendor that this invoice can use. */
+    credits: [
+      ...ledger.advances
+        .filter((a) => a.left >= 0.01)
+        .map((a) => ({ kind: 'advance', id: a.id, number: a.advanceNumber, left: a.left, poNumber: ledger.poNumber })),
+      ...vendorNotes
+        .filter((n) => n.vendor === row.vendor_name && n.left >= 0.01)
+        .map((n) => ({ kind: 'note', id: n.id, number: n.noteNumber, left: n.left, poNumber: n.poNumber, noteType: n.noteType })),
+    ],
+    ledger,
+    /** Payment of the plan that this invoice is for. */
+    stage: stage
+      ? { label: stage.label, percent: stage.percent, dueOn: stage.dueOn, dueDate: stage.dueDate, no: ledger.plan.indexOf(stage) + 1, count: ledger.plan.length }
+      : null,
+    needsGrn: !isSass && (stage ? ['after_grn', 'delivery', 'progress'].includes(stage.dueOn) : ledger.needsGrn),
     grnReceivedValue: Number(row.grn_received_value) || 0,
     matchStatus: {
       poMatch,
       grnMatch,
-      priceMatch: poMatch,
-      overallMatch: poMatch && grnMatch,
+      priceMatch,
+      overallMatch: poMatch && grnMatch && !duplicateOn,
     },
-    discrepancies: poMatch ? [] : ['Invoice amount differs from PO total'],
+    discrepancies: [
+      ...(!mayBePart && !poMatch ? [`Invoice is ${inr(Math.abs(gap))} ${gap > 0 ? 'more' : 'less'} than ${stage ? `${stage.label} in the payment plan` : 'the PO'}`] : []),
+      ...(mayBePart && !poMatch
+        ? [
+            billedOthers > 0
+              ? `Invoices on this PO add up to ${inr(billedOthers + net)}, which is ${inr(overPo)} more than the PO`
+              : `Invoice is ${inr(overPo)} more than the PO`,
+          ]
+        : []),
+      ...(grn && gap >= allowed && !grnRejected && Math.abs(gap - overPo) >= 1
+        ? [`Invoice is ${inr(gap)} more than the goods on ${grn.grnNumber}, worth ${inr(expected)} with GST`]
+        : []),
+      ...(duplicateOn ? [`Same invoice number is already used on ${duplicateOn}`] : []),
+      ...(grnRejected ? ['GRN is rejected. This invoice cannot be approved or paid'] : []),
+    ],
+    /** Good to know, not a reason to stop. */
+    notes: [
+      ...(grn && gap <= -1 && !grnRejected && mine.billed ? [`${inr(-gap)} of the goods on ${grn.grnNumber} is not billed yet`] : []),
+      ...(stage?.dueOn === 'date' && !ledger.goodsComplete ? ['All goods on this PO are not received yet'] : []),
+      ...(Math.abs(gap) >= 1 && priceMatch && gap > 0 && !grnRejected ? [`${inr(gap)} more than expected, which is within the allowed difference`] : []),
+    ],
+    grnRejected,
     status: INVOICE_STATUS_UI[row.status] || row.status,
     statusRaw: row.status,
     priority: 'medium',
@@ -319,19 +412,7 @@ function mapInvoiceRow(row, lineItems = [], payment = null, relatedFiles = null)
         : row.status === 'approved_for_payment'
           ? 'Pending Payment'
           : undefined,
-    paymentDetails: payment
-      ? {
-          paymentDate: payment.payment_date ? formatDate(payment.payment_date) : '',
-          paymentMode: payment.payment_mode,
-          bankAccount: payment.bank_account || '',
-          utrReference: payment.utr_reference || '',
-          amountPaid: Number(payment.amount_paid) || 0,
-          remarks: payment.remarks || '',
-          receiptFileName: payment.receipt_file_name || '',
-          uploadedBy: payment.uploaded_by_name || '',
-          uploadedDate: payment.created_at ? formatDateTime(payment.created_at) : '',
-        }
-      : undefined,
+    paymentDetails: lastPayment,
     poStatus: row.po_status,
   };
 }
@@ -349,10 +430,10 @@ export async function listPendingGrnPos(user = null) {
      LEFT JOIN purchase_requests pr ON pr.id = po.pr_id
      LEFT JOIN departments d ON d.id = pr.department_id
      LEFT JOIN users u ON u.id = pr.requester_id
-     LEFT JOIN grn_headers g ON g.po_id = po.id
      WHERE po.purchase_type = 'purchase_order'
-       AND po.status = 'awaiting_grn'
-       AND g.id IS NULL`;
+       AND (po.status = 'awaiting_grn'
+         OR (po.status NOT IN ('cancelled', 'paid') AND EXISTS (SELECT 1 FROM po_payment_stages s WHERE s.po_id = po.id)))
+       AND NOT EXISTS (SELECT 1 FROM grn_headers g WHERE g.po_id = po.id AND g.status <> 'cancelled')`;
 
   if (user && !GRN_ALL_ROLES.includes(user.role)) {
     sql += ownFulfillmentSql('pr', 'po');
@@ -362,6 +443,7 @@ export async function listPendingGrnPos(user = null) {
   sql += ` ORDER BY po.updated_at DESC, po.id DESC`;
 
   const [rows] = await pool.query(sql, params);
+  const ledgers = await loadPoLedgers(rows.map((r) => r.id));
 
   const result = [];
   for (const row of rows) {
@@ -390,6 +472,8 @@ export async function listPendingGrnPos(user = null) {
       vendorAcceptedAt: row.vendor_accepted_at ? formatDateTime(row.vendor_accepted_at) : null,
       remarks: row.vendor_acceptance_remarks || '',
       status: 'Pending Receipt',
+      /** The plan has an advance: goods are received after it is paid. */
+      advanceDue: ledgers.get(row.id).advanceDue,
       awaitingEntry: true,
       lineItems: lineItems.map((li, idx) => {
         const qty = Number(li.quantity) || 0;
@@ -435,8 +519,10 @@ export async function listGrns(user = null) {
   let sql = `
     SELECT g.*, po.po_number, po.vendor_name, po.grand_total, po.payment_terms,
             po.gst_percentage, po.subtotal, po.tax_amount, po.delivery_address,
-            po.expected_delivery_date, pr.pr_number, pr.title AS pr_title,
-            d.name AS department_name, u.name AS requester_name
+            po.expected_delivery_date, po.created_at AS po_created_at,
+            pr.pr_number, pr.title AS pr_title,
+            d.name AS department_name, u.name AS requester_name,
+            (SELECT i.status FROM invoices i WHERE i.grn_id = g.id ORDER BY i.id DESC LIMIT 1) AS invoice_status
      FROM grn_headers g
      JOIN purchase_orders po ON po.id = g.po_id
      LEFT JOIN purchase_requests pr ON pr.id = po.pr_id
@@ -452,12 +538,27 @@ export async function listGrns(user = null) {
   sql += ` ORDER BY g.id DESC`;
 
   const [rows] = await pool.query(sql, params);
+  const ledgers = await loadPoLedgers(rows.map((r) => r.po_id));
+  const [returns] = await pool.query(
+    `SELECT r.*, n.note_number,
+            (SELECT GROUP_CONCAT(CONCAT(gl.description, ' × ', TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM rl.quantity))) SEPARATOR ', ')
+             FROM grn_return_lines rl JOIN grn_line_items gl ON gl.id = rl.grn_line_item_id WHERE rl.return_id = r.id) AS items
+     FROM grn_returns r LEFT JOIN vendor_notes n ON n.return_id = r.id ORDER BY r.id`
+  );
 
   const result = [];
   for (const row of rows) {
+    const ledger = ledgers.get(row.po_id);
+    const mine = ledger.grns.find((g) => g.id === row.id);
+    const unbilled = expectedFor(ledger, { id: null, grn_id: row.id });
+    const invoiceOpen = ledger.invoices.some((i) => i.grnId === row.id && !i.billed && i.statusRaw !== 'rejected');
     const [lines] = await pool.query(
-      `SELECT * FROM grn_line_items WHERE grn_id = ? ORDER BY id ASC`,
-      [row.id]
+      `SELECT gl.*, pl.quantity AS po_quantity, pl.unit_price AS po_unit_price,
+              (SELECT SUM(rl.quantity) FROM grn_return_lines rl WHERE rl.grn_line_item_id = gl.id) AS returned_qty
+       FROM grn_line_items gl
+       LEFT JOIN po_line_items pl ON pl.id = gl.po_line_item_id AND pl.po_id = ?
+       WHERE gl.grn_id = ? ORDER BY gl.id ASC`,
+      [row.po_id, row.id]
     );
     const attMap = await loadAttachmentsByLineIds(lines.map((li) => li.id));
     result.push({
@@ -471,6 +572,7 @@ export async function listGrns(user = null) {
       department: row.department_name || '',
       requester: row.requester_name || '',
       expectedDeliveryDate: row.expected_delivery_date ? formatDate(row.expected_delivery_date) : '',
+      poDate: row.po_created_at ? formatDate(row.po_created_at) : '',
       receivedDate: row.receipt_date ? formatDate(row.receipt_date) : null,
       deliveryAddress: row.delivery_address || '',
       paymentTerms: row.payment_terms || '',
@@ -479,21 +581,59 @@ export async function listGrns(user = null) {
       taxAmount: Number(row.tax_amount) || 0,
       grandTotal: Number(row.grand_total) || 0,
       receivedValue: Number(row.received_value) || 0,
-      status: GRN_STATUS_UI[row.status] || row.status,
+      // A part delivery is done once later GRNs bring the rest.
+      status:
+        row.status === 'partially_received' && ledger.goodsComplete
+          ? GRN_STATUS_UI.fully_received
+          : GRN_STATUS_UI[row.status] || row.status,
       statusRaw: row.status,
+      deliveryNo: mine.deliveryNo,
+      deliveryCount: ledger.grns.filter((g) => !g.cancelled).length,
+      /** Received goods on this GRN that still need an invoice, with GST. */
+      unbilled: invoiceOpen || mine.rejected || mine.cancelled ? 0 : unbilled,
+      challanNumber: row.challan_number || '',
+      vehicleNumber: row.vehicle_number || '',
+      ewayBillNumber: row.eway_bill_number || '',
+      returns: returns
+        .filter((x) => x.grn_id === row.id)
+        .map((x) => ({
+          returnNumber: x.return_number,
+          date: formatDate(x.return_date),
+          reason: x.reason,
+          replacement: Boolean(x.replacement),
+          amount: Number(x.amount) || 0,
+          items: x.items,
+          noteNumber: x.note_number || '',
+        })),
+      /** Entered by mistake and nothing depends on it yet. */
+      canCancel:
+        !mine.cancelled &&
+        !ledger.invoices.some((i) => i.grnId === row.id && i.billed) &&
+        !returns.some((x) => x.grn_id === row.id),
+      ledger,
+      reviewStatus: row.review_status || null,
+      invoiceStatus: row.invoice_status || null,
       receivedBy: row.received_by,
       inspectedBy: row.inspected_by,
       remarks: row.remarks || '',
       awaitingEntry: false,
       lineItems: lines.map((li) => ({
         id: String(li.id),
+        poLineItemId: li.po_line_item_id,
         description: li.description,
         orderedQty: Number(li.ordered_qty) || 0,
         receivedQty: Number(li.received_qty) || 0,
         pendingQty: Math.max(0, Number(li.ordered_qty) - Number(li.received_qty)),
         unitPrice: Number(li.unit_price) || 0,
+        poQuantity: Number(li.po_quantity ?? li.ordered_qty) || 0,
+        poUnitPrice: Number(li.po_unit_price ?? li.unit_price) || 0,
         total: Number(li.line_total) || 0,
         condition: li.condition_label || 'Good',
+        rejectedQty: Number(li.rejected_qty) || 0,
+        returnedQty: Number(li.returned_qty) || 0,
+        batchNumber: li.batch_number || '',
+        expiryDate: li.expiry_date ? formatDate(li.expiry_date) : '',
+        remarks: li.remarks || '',
         attachments: attMap[String(li.id)] || [],
       })),
       receiptHistory: [
@@ -502,80 +642,222 @@ export async function listGrns(user = null) {
           performedBy: row.received_by || 'Store',
           role: 'SCM / Store',
           date: formatDateTime(row.created_at),
-          notes: row.remarks || 'Goods received — invoice base entry created',
+          notes: row.remarks || 'Goods received',
         },
+        ...parseHistory(row.review_history),
       ],
     });
   }
   return result;
 }
 
+/** Lock one GRN, let `change` update it, and log who did it — all in one transaction. */
+async function changeGrn(user, grnId, remarks, change) {
+  const notes = String(remarks || '').trim();
+  if (!notes) throw new Error('Remarks are required');
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [rows] = await conn.query(`SELECT * FROM grn_headers WHERE id = ? FOR UPDATE`, [grnId]);
+    const grn = rows[0];
+    if (!grn) throw new Error('GRN not found');
+    if (!GRN_ALL_ROLES.includes(user?.role) && !(await userOwnsFulfillment(user, grn.po_id))) {
+      throw new Error('This GRN is assigned to another person');
+    }
+
+    const action = await change(conn, grn);
+    const history = [
+      ...parseHistory(grn.review_history),
+      { action, performedBy: user.name, role: user.role, date: formatDateTime(new Date()), notes },
+    ];
+    await conn.query(`UPDATE grn_headers SET review_history = ?, updated_at = NOW() WHERE id = ?`, [
+      JSON.stringify(history),
+      grn.id,
+    ]);
+    await conn.commit();
+    return { id: grn.id, grnNumber: grn.grn_number };
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
+/** The replacement for rejected goods has arrived. The rest of a part delivery is a new GRN (submitGrn). */
+export async function confirmGrnReceipt(user, grnId, { remarks } = {}) {
+  return changeGrn(user, grnId, remarks, async (conn, grn) => {
+    if (grn.status !== 'rejected') {
+      throw new Error('Record the remaining goods as a new GRN on this PO');
+    }
+    await conn.query(`UPDATE grn_line_items SET condition_label = 'Good' WHERE grn_id = ?`, [grn.id]);
+    const [[{ short }]] = await conn.query(
+      `SELECT COALESCE(SUM(received_qty < ordered_qty), 0) AS short FROM grn_line_items WHERE grn_id = ?`,
+      [grn.id]
+    );
+    await conn.query(`UPDATE grn_headers SET status = ?, review_status = NULL WHERE id = ?`, [
+      Number(short) ? 'partially_received' : 'fully_received',
+      grn.id,
+    ]);
+    return 'Replacement goods received';
+  });
+}
+
+/** PO vs GRN check. Approval keeps the receipt status; rejection marks the GRN as rejected. */
+export async function reviewGrn(user, grnId, { action, remarks } = {}) {
+  if (!['approve', 'reject'].includes(action)) throw new Error('Invalid action');
+  return changeGrn(user, grnId, remarks, async (conn, grn) => {
+    if (grn.review_status || grn.status === 'rejected') {
+      throw new Error(`This GRN is already ${grn.review_status || 'rejected'}`);
+    }
+    if (grn.status === 'draft') throw new Error('Nothing has been received on this GRN yet');
+    if (action === 'approve') {
+      await conn.query(
+        `UPDATE grn_headers
+         SET review_status = 'approved', inspected_by = COALESCE(NULLIF(inspected_by, ''), ?)
+         WHERE id = ?`,
+        [user.name, grn.id]
+      );
+      return 'GRN Approved';
+    }
+    await conn.query(`UPDATE grn_headers SET review_status = 'rejected', status = 'rejected' WHERE id = ?`, [
+      grn.id,
+    ]);
+    return 'GRN Rejected';
+  });
+}
+
+const openInvoice = (conn, user, po, ledger, grnId, grnReceivedValue) =>
+  insertInvoice(conn, user, po, ledger, {
+    grnId,
+    grnReceivedValue,
+    action: 'Invoice base created from GRN',
+    notes: `GRN ${ledger.grns.find((g) => g.id === grnId).grnNumber}: waiting for the vendor invoice`,
+  });
+
+/** Another invoice for goods that are received but not fully billed. */
+export async function addInvoiceForGrn(user, grnId) {
+  const [rows] = await pool.query(`SELECT po_id, received_value FROM grn_headers WHERE id = ?`, [grnId]);
+  if (!rows.length) throw new Error('GRN not found');
+  const poId = rows[0].po_id;
+  await assertInvoiceEntryAccess(user, poId);
+
+  const conn = await pool.getConnection();
+  let invoiceId;
+  try {
+    await conn.beginTransaction();
+    const [[po]] = await conn.query(`SELECT * FROM purchase_orders WHERE id = ? FOR UPDATE`, [poId]);
+    if (po.status === 'cancelled') throw new Error('This PO is cancelled');
+    const ledger = await loadPoLedger(poId, conn);
+    const grn = ledger.grns.find((g) => g.id === grnId);
+    if (grn.rejected) throw new Error(`${grn.grnNumber} is rejected. Record the replacement goods first`);
+    if (ledger.invoices.some((i) => i.grnId === grnId && !i.billed && i.statusRaw !== 'rejected')) {
+      throw new Error(`${grn.grnNumber} already has an invoice waiting to be added or corrected`);
+    }
+    if (grn.cancelled) throw new Error(`${grn.grnNumber} is cancelled`);
+    if (expectedFor(ledger, { id: null, grn_id: grnId }) < 1) {
+      throw new Error(`All goods on ${grn.grnNumber} are already billed`);
+    }
+    invoiceId = await openInvoice(conn, user, po, ledger, grnId, rows[0].received_value);
+    await syncPoStatus(poId, conn);
+    await conn.commit();
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+  return getInvoiceById(invoiceId);
+}
+
+/** Accounts view: every PO with a GRN or an invoice, with what is paid and what is left. */
+export async function listPoAccounts() {
+  const [rows] = await pool.query(
+    `SELECT po_id FROM grn_headers UNION SELECT po_id FROM invoices UNION SELECT po_id FROM vendor_advances
+     UNION SELECT id FROM purchase_orders
+       WHERE status IN ('awaiting_grn', 'invoice_entry') AND vendor_acceptance_status IN ('accepted', 'partial')
+     ORDER BY po_id DESC`
+  );
+  const ledgers = await loadPoLedgers(rows.map((r) => r.po_id));
+  return rows.map((r) => ledgers.get(r.po_id)).filter((l) => l && l.statusRaw !== 'cancelled');
+}
+
 /**
- * Submit GRN → create invoice base entry → update PO status to invoice_entry
+ * Save one delivery. A PO can have many: each GRN holds what arrived that day and opens its own invoice.
  */
 export async function submitGrn(user, body) {
   const poId = Number(body.poId);
   if (!poId) throw new Error('poId is required');
 
-  const { po, lineItems } = await loadPoBundle(poId);
-  if (po.purchase_type === 'work_order') {
-    throw new Error('GRN applies to Purchase Orders only — Work Orders skip GRN');
-  }
-  if (po.status !== 'awaiting_grn') {
-    throw new Error('PO is not awaiting GRN');
-  }
+  const { po } = await loadPoBundle(poId);
   if (!GRN_ALL_ROLES.includes(user?.role) && !(await userOwnsFulfillment(user, poId))) {
     throw new Error('This GRN is assigned to another person');
   }
-
-  const [existing] = await pool.query(`SELECT id FROM grn_headers WHERE po_id = ? LIMIT 1`, [poId]);
-  if (existing.length) throw new Error('GRN already exists for this PO');
-
-  const items = Array.isArray(body.lineItems) ? body.lineItems : [];
-  if (!items.length) throw new Error('At least one line item is required');
-
-  let receivedValue = 0;
-  let totalOrdered = 0;
-  let totalReceived = 0;
-  for (const item of items) {
-    const ordered = Number(item.orderedQty) || 0;
-    const received = Number(item.receivedQty) || 0;
-    const unitPrice = Number(item.unitPrice) || 0;
-    totalOrdered += ordered;
-    totalReceived += received;
-    receivedValue += received * unitPrice;
-  }
-  receivedValue = Math.round(receivedValue * 100) / 100;
-
-  const grnStatus =
-    totalReceived <= 0
-      ? 'draft'
-      : totalReceived >= totalOrdered
-        ? 'fully_received'
-        : 'partially_received';
-
-  const grnNumber = body.grnNumber?.trim() || (await nextDocNumber('GRN', 'grn_headers', 'grn_number'));
+  const sent = Array.isArray(body.lineItems) ? body.lineItems : [];
   const receiptDate = body.receivedDate || new Date().toISOString().slice(0, 10);
 
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
+    // One GRN at a time per PO, so two people cannot receive the same goods.
+    const [[locked]] = await conn.query(`SELECT status FROM purchase_orders WHERE id = ? FOR UPDATE`, [poId]);
+    const before = await loadPoLedger(poId, conn);
+    if (locked.status === 'cancelled') throw new Error('This PO is cancelled');
+    if (!before.needsGrn) throw new Error('This order needs no GRN. Add its invoice on the Vendor Invoice page');
+    if (before.goodsComplete) throw new Error('All goods on this PO are already received');
+    if (before.advanceDue > 0) throw new Error(`Pay the advance of ${inr(before.advanceDue)} first. Then goods can be received`);
+    if (!before.grns.some((g) => !g.cancelled)) {
+      const accepted = ['accepted', 'partial'].includes(po.vendor_acceptance_status);
+      if (locked.status !== 'awaiting_grn' && !(before.plan.length && accepted)) throw new Error('The vendor has to accept this PO first');
+    }
+    if (receiptDate > new Date(Date.now() + 14 * 3600e3).toISOString().slice(0, 10)) {
+      throw new Error('Received date cannot be in the future');
+    }
+
+    // Prices and open quantities come from the PO, never from the browser.
+    const items = [];
+    for (const item of sent) {
+      const line = before.lines.find((li) => Number(li.poLineItemId) === Number(item.poLineItemId || item.id));
+      if (!line) throw new Error('An item does not belong to this PO. Refresh and try again');
+      if (items.some((i) => i.line === line)) throw new Error(`${line.description} is entered twice`);
+      const received = Number(item.receivedQty) || 0;
+      /** Failed the check at the gate: not accepted, not billed, still to be supplied. */
+      const refused = Number(item.rejectedQty) || 0;
+      if (received < 0 || refused < 0) throw new Error('Quantity cannot be negative');
+      if (received > line.pending + 0.0005) {
+        throw new Error(`Only ${line.pending} of ${line.description} is still to come`);
+      }
+      if (refused > 0 && !String(item.remarks || '').trim()) {
+        throw new Error(`Say why ${line.description} was rejected`);
+      }
+      if (line.pending > 0) items.push({ ...item, line, received, refused });
+    }
+    const receivedValue = round2(items.reduce((sum, i) => sum + i.received * i.line.unitPrice, 0));
+    if (!items.some((i) => i.received > 0)) throw new Error('Enter the accepted quantity for at least one item');
+    const complete = before.lines.every(
+      (li) => li.pending - (items.find((i) => i.line === li)?.received || 0) < 0.001
+    );
+    const grnStatus = complete ? 'fully_received' : 'partially_received';
+    const grnNumber = await nextGrnNumber(conn);
 
     const [grnResult] = await conn.query(
       `INSERT INTO grn_headers
        (grn_number, po_id, pr_id, status, receipt_date, received_by, inspected_by,
-        location, challan_number, remarks, received_value, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        location, challan_number, vehicle_number, eway_bill_number, remarks, received_value, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         grnNumber,
         poId,
         po.pr_id || null,
-        grnStatus === 'draft' ? 'submitted' : grnStatus,
+        grnStatus,
         receiptDate,
         body.receivedBy || user.name,
         body.inspectedBy || null,
         body.location || null,
-        body.challanNumber || null,
+        String(body.challanNumber || '').trim().slice(0, 100) || null,
+        String(body.vehicleNumber || '').trim().slice(0, 40) || null,
+        String(body.ewayBillNumber || '').trim().slice(0, 40) || null,
         body.remarks || null,
         receivedValue,
         user.id,
@@ -584,69 +866,40 @@ export async function submitGrn(user, body) {
     const grnId = grnResult.insertId;
 
     for (const item of items) {
-      const ordered = Number(item.orderedQty) || 0;
-      const received = Number(item.receivedQty) || 0;
-      const unitPrice = Number(item.unitPrice) || 0;
       const [lineResult] = await conn.query(
         `INSERT INTO grn_line_items
-         (grn_id, po_line_item_id, description, ordered_qty, received_qty, unit_price, line_total, condition_label)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         (grn_id, po_line_item_id, description, ordered_qty, received_qty, unit_price, line_total, condition_label,
+          rejected_qty, batch_number, expiry_date, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           grnId,
-          item.poLineItemId || item.id || null,
-          String(item.description || '').trim() || 'Item',
-          ordered,
-          received,
-          unitPrice,
-          Math.round(received * unitPrice * 100) / 100,
+          item.line.poLineItemId,
+          item.line.description,
+          item.line.pending,
+          item.received,
+          item.line.unitPrice,
+          round2(item.received * item.line.unitPrice),
           item.condition || 'Good',
+          item.refused,
+          String(item.batchNumber || '').trim().slice(0, 100) || null,
+          item.expiryDate || null,
+          String(item.remarks || '').trim().slice(0, 500) || null,
         ]
       );
       await saveGrnLineAttachments(conn, lineResult.insertId, item.attachments);
     }
 
-    const history = [
-      {
-        action: 'Invoice base created from GRN',
-        performedBy: user.name,
-        role: user.role,
-        date: formatDateTime(new Date()),
-        notes: `GRN ${grnNumber} submitted — awaiting invoice upload`,
-      },
-    ];
-
-    const [invResult] = await conn.query(
-      `INSERT INTO invoices
-       (invoice_number, po_id, grn_id, pr_id, status, vendor_name,
-        invoice_subtotal, invoice_tax, invoice_grand_total, po_grand_total, grn_received_value,
-        approval_history, created_by)
-       VALUES (?, ?, ?, ?, 'awaiting_upload', ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        null,
-        poId,
-        grnId,
-        po.pr_id || null,
-        po.vendor_name,
-        Number(po.subtotal) || 0,
-        Number(po.tax_amount) || 0,
-        Number(po.grand_total) || 0,
-        Number(po.grand_total) || 0,
-        receivedValue,
-        JSON.stringify(history),
-        user.id,
-      ]
-    );
-
-    await conn.query(
-      `UPDATE purchase_orders SET status = 'invoice_entry', updated_at = NOW() WHERE id = ?`,
-      [poId]
-    );
+    // With a payment plan, the goods open the payments that waited for them.
+    let invoiceId = null;
+    if (before.plan.length) await openDueInvoices(poId, user, conn);
+    else invoiceId = await openInvoice(conn, user, po, await loadPoLedger(poId, conn), grnId, receivedValue);
+    const { statusRaw: poStatus } = await syncPoStatus(poId, conn);
 
     if (po.pr_id) {
       await conn.query(
         `INSERT INTO pr_approvals (pr_id, stage, approver_id, action, remarks)
          VALUES (?, 'GRN_SUBMITTED', ?, 'verified', ?)`,
-        [po.pr_id, user.id, `GRN ${grnNumber} submitted — invoice base #${invResult.insertId} created`]
+        [po.pr_id, user.id, `GRN ${grnNumber} submitted${invoiceId ? ` — invoice base #${invoiceId} created` : ''}`]
       );
     }
 
@@ -689,11 +942,13 @@ export async function submitGrn(user, body) {
     return {
       grnId,
       grnNumber,
-      invoiceId: invResult.insertId,
+      invoiceId,
       poId,
       poNumber: po.po_number,
-      poStatus: 'invoice_entry',
-      message: 'GRN submitted — invoice base entry created for Accounts',
+      poStatus,
+      message: complete
+        ? `${grnNumber} saved. All goods on this PO are received`
+        : `${grnNumber} saved. Enter another GRN when the rest arrives`,
     };
   } catch (err) {
     await conn.rollback();
@@ -703,7 +958,7 @@ export async function submitGrn(user, body) {
   }
 }
 
-export async function listInvoices(user, { forPayment = false } = {}) {
+export async function listInvoices(user, { forPayment = false, invoiceId = null } = {}) {
   let statusFilter = '';
   const params = [];
   if (forPayment) {
@@ -717,14 +972,26 @@ export async function listInvoices(user, { forPayment = false } = {}) {
     requesterFilter = ownFulfillmentSql('pr', 'po');
     params.push(user.id, user.id);
   }
+  if (invoiceId) {
+    requesterFilter += ' AND i.id = ?';
+    params.push(invoiceId);
+  }
 
   const [rows] = await pool.query(
     `SELECT i.*, po.po_number, po.vendor_email, po.payment_terms, po.status AS po_status,
             po.purchase_type, po.pr_id AS po_pr_id,
-            g.grn_number, pr.id AS pr_record_id, pr.pr_number, pr.title AS pr_title,
+            v.gst_number AS v_gst, v.pan_number AS v_pan, v.address AS v_address, v.msme AS v_msme, v.msme_type AS v_msme_type,
+            v.account_number AS v_account, v.ifsc_code AS v_ifsc, v.bank_name AS v_bank,
+            (SELECT b.batch_number FROM payment_batch_items bi JOIN payment_batches b ON b.id = bi.batch_id
+             WHERE bi.invoice_id = i.id AND bi.status = 'open' AND b.status IN ('pending_approval', 'approved') LIMIT 1) AS open_batch,
+            (SELECT po2.po_number FROM invoices i2 JOIN purchase_orders po2 ON po2.id = i2.po_id
+             WHERE i2.invoice_number = i.invoice_number AND i2.vendor_name = i.vendor_name AND i2.id <> i.id AND i2.status <> 'rejected'
+             LIMIT 1) AS duplicate_invoice_po,
+            g.grn_number, g.status AS grn_status, pr.id AS pr_record_id, pr.pr_number, pr.title AS pr_title,
             d.name AS department_name, u.name AS requester_name
      FROM invoices i
      JOIN purchase_orders po ON po.id = i.po_id
+     LEFT JOIN vendors v ON v.id = po.vendor_id
      LEFT JOIN grn_headers g ON g.id = i.grn_id
      LEFT JOIN purchase_requests pr ON pr.id = po.pr_id
      LEFT JOIN departments d ON d.id = pr.department_id
@@ -733,9 +1000,15 @@ export async function listInvoices(user, { forPayment = false } = {}) {
      ORDER BY i.id DESC`,
     params
   );
+  const ledgers = await loadPoLedgers(rows.map((r) => r.po_id));
+
+  const settings = await loadApSettings();
+  const [noteRows] = await pool.query(`${NOTE_SQL} WHERE n.status = 'open'`);
+  const vendorNotes = noteRows.map(mapNote);
 
   const result = [];
   for (const row of rows) {
+    const ledger = ledgers.get(row.po_id);
     const [poLines] = await pool.query(
       `SELECT id, item_name, description, quantity, unit_price, total
        FROM po_line_items WHERE po_id = ? ORDER BY id ASC`,
@@ -743,59 +1016,50 @@ export async function listInvoices(user, { forPayment = false } = {}) {
     );
     const [grnLines] = row.grn_id
       ? await pool.query(
-          `SELECT description, ordered_qty, received_qty, unit_price, line_total
+          `SELECT po_line_item_id, received_qty
            FROM grn_line_items WHERE grn_id = ? ORDER BY id ASC`,
           [row.grn_id]
         )
       : [[]];
 
     const lineItems = poLines.map((li, idx) => {
-      const grn = grnLines[idx] || {};
+      const grn = grnLines.find((g) => Number(g.po_line_item_id) === Number(li.id)) || (row.grn_id ? {} : null);
       const poQty = Number(li.quantity) || 0;
       const poUnit = Number(li.unit_price) || 0;
-      const poTotal = Number(li.total) || poQty * poUnit;
-      const grnQty = Number(grn.received_qty) || 0;
+      // Invoices are entered as a total, so each one covers the quantities on its own GRN.
+      const grnQty = grn ? Number(grn.received_qty) || 0 : 0;
+      const billQty = grn ? grnQty : poQty;
+      const receivedQty = ledger.lines[idx]?.received || 0;
       return {
         id: String(li.id),
         description: String(li.item_name || li.description || `Item ${idx + 1}`),
-        invoicedQty: poQty,
+        invoicedQty: billQty,
         invoicedUnitPrice: poUnit,
-        invoicedTotal: poTotal,
+        invoicedTotal: round2(billQty * poUnit),
         poQty,
         poUnitPrice: poUnit,
-        poTotal,
+        poTotal: Number(li.total) || poQty * poUnit,
         grnQty,
-        qtyMatch: grnQty >= poQty || grnQty > 0,
+        receivedQty,
+        qtyMatch: !grn || receivedQty <= poQty + 0.001,
         priceMatch: true,
-        grnMatch: grnQty > 0,
+        grnMatch: !grn || row.grn_status !== 'rejected',
       };
     });
 
-    let payment = null;
-    if (row.status === 'paid' || row.status === 'approved_for_payment') {
-      const [payRows] = await pool.query(
-        `SELECT p.*, u.name AS uploaded_by_name
-         FROM payments p
-         LEFT JOIN users u ON u.id = p.uploaded_by
-         WHERE p.invoice_id = ?
-         ORDER BY p.id DESC LIMIT 1`,
-        [row.id]
-      );
-      payment = payRows[0] || null;
-    }
-
     const prRecordId = Number(row.pr_record_id || row.po_pr_id || row.pr_id) || 0;
     const relatedFiles = await loadInvoiceRelatedFiles(prRecordId);
-    result.push(mapInvoiceRow(row, lineItems, payment, relatedFiles));
+    result.push(mapInvoiceRow(row, lineItems, ledger, relatedFiles, settings, vendorNotes));
   }
   return result;
 }
 
-export async function uploadInvoiceDocument(user, invoiceId, body) {
+/** `viaVendorLink`: the caller already matched the invoice by its secret emailed token. */
+export async function uploadInvoiceDocument(user, invoiceId, body, { viaVendorLink = false } = {}) {
   const [rows] = await pool.query(`SELECT * FROM invoices WHERE id = ?`, [invoiceId]);
   if (!rows.length) throw new Error('Invoice not found');
   const inv = rows[0];
-  await assertInvoiceEntryAccess(user, inv.po_id);
+  if (!viaVendorLink) await assertInvoiceEntryAccess(user, inv.po_id);
   if (!['awaiting_upload', 'pending_verification', 'on_hold', 'discrepancy'].includes(inv.status)) {
     throw new Error('Invoice cannot be updated in current status');
   }
@@ -803,6 +1067,12 @@ export async function uploadInvoiceDocument(user, invoiceId, body) {
   const invoiceNumber = String(body.invoiceNumber || '').trim();
   if (!invoiceNumber) throw new Error('Invoice number is required');
   if (!body.fileName || !body.fileData) throw new Error('Invoice file is required');
+  if (body.invoiceGrandTotal != null && !(Number(body.invoiceGrandTotal) > 0)) {
+    throw new Error('Invoice amount must be more than zero');
+  }
+  if (body.invoiceTax != null && !(Number(body.invoiceTax) >= 0 && Number(body.invoiceTax) <= Number(body.invoiceGrandTotal ?? Infinity))) {
+    throw new Error('GST cannot be more than the invoice amount');
+  }
 
   const mode = body.mode === 'email' ? 'email' : 'manual';
   const { fileName, filePath } = await saveBase64File(INVOICE_DIR, `inv_${invoiceId}`, body.fileName, body.fileData, 'invoices');
@@ -820,6 +1090,12 @@ export async function uploadInvoiceDocument(user, invoiceId, body) {
   const subtotal = Number(body.invoiceSubtotal ?? inv.invoice_subtotal) || Number(inv.po_grand_total) || 0;
   const tax = Number(body.invoiceTax ?? inv.invoice_tax) || 0;
   const grand = Number(body.invoiceGrandTotal ?? inv.invoice_grand_total) || subtotal + tax;
+  const invoiceDate = body.invoiceDate || new Date().toISOString().slice(0, 10);
+  const [[{ payment_terms: terms }]] = await pool.query(`SELECT payment_terms FROM purchase_orders WHERE id = ?`, [inv.po_id]);
+  const days = creditDays(terms);
+  // A planned payment whose terms give no credit days (e.g. "30% advance") is due when the invoice comes.
+  const termsDue = days == null ? (inv.stage_id ? invoiceDate : null) : addDays(invoiceDate, days);
+  const dueDate = body.dueDate || (inv.stage_id && inv.due_date) || termsDue;
 
   await pool.query(
     `UPDATE invoices SET
@@ -832,6 +1108,7 @@ export async function uploadInvoiceDocument(user, invoiceId, body) {
        invoice_file_name = ?,
        invoice_file_path = ?,
        vendor_invoice_mode = ?,
+       gst_type = ?,
        status = 'pending_verification',
        submitted_at = NOW(),
        approval_history = ?,
@@ -839,23 +1116,23 @@ export async function uploadInvoiceDocument(user, invoiceId, body) {
      WHERE id = ?`,
     [
       invoiceNumber,
-      body.invoiceDate || new Date().toISOString().slice(0, 10),
-      body.dueDate || null,
+      invoiceDate,
+      dueDate,
       subtotal,
       tax,
       grand,
       fileName,
       filePath,
       mode,
+      ['intra', 'inter'].includes(body.gstType) ? body.gstType : null,
       JSON.stringify(history),
       invoiceId,
     ]
   );
 
-  await pool.query(
-    `UPDATE purchase_orders SET status = 'invoice_entry', updated_at = NOW() WHERE id = ?`,
-    [inv.po_id]
-  );
+  // The next payment of a monthly plan opens now.
+  if (inv.stage_id) await openDueInvoices(inv.po_id, user);
+  await syncPoStatus(inv.po_id);
 
   // Acceptance runs before GRN — do not reopen vendor acceptance after invoice upload.
 
@@ -929,7 +1206,31 @@ export async function uploadInvoiceDocument(user, invoiceId, body) {
     console.warn('Cloud Subscription invoice upload follow-up failed:', err.message);
   }
 
+  const saved = await getInvoiceById(invoiceId);
+  const { matchStatus: match } = saved;
+  if (!(await loadApSettings()).autoMatch || !match.overallMatch || !match.priceMatch) return saved;
+  // Nothing to check by hand: a full match goes straight to the manager.
+  await pool.query(
+    `UPDATE invoices SET status = 'pending_manager_approval', verified_at = NOW(), approval_history = ? WHERE id = ? AND status = 'pending_verification'`,
+    [
+      JSON.stringify([
+        ...history,
+        { action: 'Matched automatically', performedBy: 'System', role: 'System', date: formatDateTime(new Date()), notes: 'PO, GRN and invoice agree. Sent to the manager' },
+      ]),
+      invoiceId,
+    ]
+  );
+  await syncPoStatus(inv.po_id);
   return getInvoiceById(invoiceId);
+}
+
+/** Goods that failed the GRN check must not be approved or paid. Cloud invoices have no GRN and pass. */
+export async function assertGrnNotRejected(grnId) {
+  if (!grnId) return;
+  const [rows] = await pool.query(`SELECT grn_number, status FROM grn_headers WHERE id = ?`, [grnId]);
+  if (rows[0]?.status === 'rejected') {
+    throw new Error(`${rows[0].grn_number} is rejected, so this invoice cannot be approved or paid`);
+  }
 }
 
 export async function verifyInvoice(user, invoiceId, { action, remarks }) {
@@ -945,17 +1246,15 @@ export async function verifyInvoice(user, invoiceId, { action, remarks }) {
   if (inv.status === 'awaiting_upload' && !inv.invoice_file_path) {
     throw new Error('Upload invoice document before verification');
   }
+  if (action === 'approve') await assertGrnNotRejected(inv.grn_id);
 
   let nextStatus = 'pending_manager_approval';
-  let poStatus = 'pending_accounts_approval';
   let actionLabel = 'Sent to Manager';
   if (action === 'hold') {
     nextStatus = 'on_hold';
-    poStatus = 'invoice_entry';
     actionLabel = 'Put On Hold';
   } else if (action === 'reject') {
     nextStatus = 'discrepancy';
-    poStatus = 'invoice_entry';
     actionLabel = 'Discrepancy Raised';
   }
 
@@ -981,10 +1280,7 @@ export async function verifyInvoice(user, invoiceId, { action, remarks }) {
      WHERE id = ?`,
     [nextStatus, remarks || null, user.id, JSON.stringify(history), invoiceId]
   );
-  await pool.query(`UPDATE purchase_orders SET status = ?, updated_at = NOW() WHERE id = ?`, [
-    poStatus,
-    inv.po_id,
-  ]);
+  await syncPoStatus(inv.po_id);
 
   return getInvoiceById(invoiceId);
 }
@@ -997,13 +1293,30 @@ export async function managerApproveInvoice(user, invoiceId, { action = 'approve
   const [rows] = await pool.query(`SELECT * FROM invoices WHERE id = ?`, [invoiceId]);
   if (!rows.length) throw new Error('Invoice not found');
   const inv = rows[0];
-  if (inv.status !== 'pending_manager_approval') {
-    throw new Error('Invoice is not pending manager approval');
-  }
-
   const approve = action !== 'reject';
+  // An approved invoice can still be sent back until it is paid.
+  const open = approve ? ['pending_manager_approval'] : ['pending_manager_approval', 'approved_for_payment'];
+  if (!open.includes(inv.status)) {
+    throw new Error(approve ? 'Invoice is not pending manager approval' : 'This invoice can no longer be sent back');
+  }
+  if (approve) {
+    await assertGrnNotRejected(inv.grn_id);
+    if (inv.verified_by === user.id && (await loadApSettings()).separateApproval) {
+      throw new Error('You checked this invoice, so another person has to approve it');
+    }
+  }
+  else if (inv.status === 'approved_for_payment') {
+    const [[{ batch }]] = await pool.query(
+      `SELECT (SELECT b.batch_number FROM payment_batch_items bi JOIN payment_batches b ON b.id = bi.batch_id
+               WHERE bi.invoice_id = ? AND bi.status = 'open' AND b.status IN ('pending_approval', 'approved') LIMIT 1) AS batch`,
+      [invoiceId]
+    );
+    if (batch) throw new Error(`This invoice is in payment run ${batch}. Cancel the run first`);
+    const [[{ n }]] = await pool.query(`SELECT (SELECT COUNT(*) FROM payments WHERE invoice_id = ? AND reversed_at IS NULL)
+            + (SELECT COUNT(*) FROM invoice_settlements WHERE invoice_id = ? AND kind <> 'note' AND reversed_at IS NULL) AS n`, [invoiceId, invoiceId]);
+    if (n) throw new Error('Part of this invoice is already paid, so it cannot be sent back');
+  }
   const nextStatus = approve ? 'approved_for_payment' : 'discrepancy';
-  const poStatus = approve ? 'approved_for_payment' : 'invoice_entry';
   const history = [
     ...parseHistory(inv.approval_history),
     {
@@ -1015,7 +1328,7 @@ export async function managerApproveInvoice(user, invoiceId, { action = 'approve
     },
   ];
 
-  await pool.query(
+  const [saved] = await pool.query(
     `UPDATE invoices SET
        status = ?,
        accounts_remarks = ?,
@@ -1023,100 +1336,18 @@ export async function managerApproveInvoice(user, invoiceId, { action = 'approve
        manager_approved_at = NOW(),
        approval_history = ?,
        updated_at = NOW()
-     WHERE id = ?`,
-    [nextStatus, remarks || null, user.id, JSON.stringify(history), invoiceId]
+     WHERE id = ? AND status = ?`,
+    [nextStatus, remarks || null, user.id, JSON.stringify(history), invoiceId, inv.status]
   );
-  await pool.query(`UPDATE purchase_orders SET status = ?, updated_at = NOW() WHERE id = ?`, [
-    poStatus,
-    inv.po_id,
-  ]);
-
-  return getInvoiceById(invoiceId);
-}
-
-export async function uploadPayment(user, invoiceId, body) {
-  const [rows] = await pool.query(`SELECT * FROM invoices WHERE id = ?`, [invoiceId]);
-  if (!rows.length) throw new Error('Invoice not found');
-  const inv = rows[0];
-  if (inv.status !== 'approved_for_payment' && inv.status !== 'paid') {
-    throw new Error('Invoice must be approved for payment first');
-  }
-
-  const amount = Number(body.amountPaid);
-  if (!amount || amount <= 0) throw new Error('Payment amount is required');
-  if (!body.utrReference?.trim()) throw new Error('UTR / reference is required');
-
-  const { fileName, filePath } = body.fileName && body.fileData
-    ? await saveBase64File(PAYMENT_DIR, `pay_${invoiceId}`, body.fileName, body.fileData, 'invoices')
-    : { fileName: null, filePath: null };
-
-  const history = [
-    ...parseHistory(inv.approval_history),
-    {
-      action: 'Payment uploaded',
-      performedBy: user.name,
-      role: user.role,
-      date: formatDateTime(new Date()),
-      notes: body.remarks || `UTR ${body.utrReference}`,
-    },
-  ];
-
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
-    await conn.query(
-      `INSERT INTO payments
-       (invoice_id, po_id, payment_date, payment_mode, bank_account, utr_reference,
-        amount_paid, remarks, receipt_file_name, receipt_file_path, uploaded_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        invoiceId,
-        inv.po_id,
-        body.paymentDate || new Date().toISOString().slice(0, 10),
-        body.paymentMode || 'NEFT',
-        body.bankAccount || null,
-        body.utrReference.trim(),
-        amount,
-        body.remarks || null,
-        fileName,
-        filePath,
-        user.id,
-      ]
-    );
-    await conn.query(
-      `UPDATE invoices SET status = 'paid', approval_history = ?, updated_at = NOW() WHERE id = ?`,
-      [JSON.stringify(history), invoiceId]
-    );
-    await conn.query(`UPDATE purchase_orders SET status = 'paid', updated_at = NOW() WHERE id = ?`, [
-      inv.po_id,
-    ]);
-    if (inv.pr_id) {
-      await conn.query(
-        `INSERT INTO pr_approvals (pr_id, stage, approver_id, action, remarks)
-         VALUES (?, 'PAYMENT_COMPLETED', ?, 'approve', ?)`,
-        [inv.pr_id, user.id, `Payment ${body.utrReference.trim()} recorded`]
-      );
-    }
-    await conn.commit();
-  } catch (err) {
-    await conn.rollback();
-    throw err;
-  } finally {
-    conn.release();
-  }
+  if (!saved.affectedRows) throw new Error('This invoice was just changed by someone else. Refresh and try again');
+  await syncPoStatus(inv.po_id);
 
   return getInvoiceById(invoiceId);
 }
 
 export async function getInvoiceById(invoiceId) {
-  const list = await listInvoices({ role: 'Accounts Manager' }, { forPayment: false });
-  const found = list.find((i) => Number(i.id) === Number(invoiceId));
-  if (!found) {
-    const payList = await listInvoices({ role: 'Accounts Manager' }, { forPayment: true });
-    const again = payList.find((i) => Number(i.id) === Number(invoiceId));
-    if (!again) throw new Error('Invoice not found');
-    return again;
-  }
+  const [found] = await listInvoices({ role: 'Super Admin' }, { invoiceId: Number(invoiceId) || -1 });
+  if (!found) throw new Error('Invoice not found');
   return found;
 }
 
@@ -1137,9 +1368,10 @@ export async function getAccountsDashboard() {
        SUM(CASE WHEN status = 'pending_manager_approval' THEN 1 ELSE 0 END) AS pendingManagerApproval,
        SUM(CASE WHEN status = 'approved_for_payment' THEN 1 ELSE 0 END) AS readyForPayment,
        SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) AS paidInvoices,
-       COALESCE(SUM(CASE WHEN status IN ('pending_verification', 'pending_manager_approval', 'approved_for_payment') THEN invoice_grand_total ELSE 0 END), 0) AS pendingPaymentValue,
-       COALESCE(SUM(CASE WHEN status = 'paid' THEN invoice_grand_total ELSE 0 END), 0) AS paidValue
-     FROM invoices`
+       COALESCE(SUM(CASE WHEN status IN ('pending_verification', 'pending_manager_approval', 'approved_for_payment') THEN invoice_grand_total - COALESCE(p.paid, 0) ELSE 0 END), 0) AS pendingPaymentValue,
+       COALESCE(SUM(COALESCE(p.paid, IF(status = 'paid', invoice_grand_total, 0))), 0) AS paidValue
+     FROM invoices
+     LEFT JOIN (SELECT invoice_id, SUM(amount_paid) AS paid FROM payments WHERE reversed_at IS NULL GROUP BY invoice_id) p ON p.invoice_id = invoices.id`
   );
 
   const [recent] = await pool.query(
@@ -1188,14 +1420,14 @@ function newVendorInvoiceToken() {
   return crypto.randomBytes(24).toString('hex');
 }
 
-const INVOICE_ENTRY_PRIVILEGED_ROLES = [
+export const INVOICE_ENTRY_PRIVILEGED_ROLES = [
   'SCM Buyer',
   'Super Admin',
   'Accounts Payable',
   'Accounts Manager',
 ];
 
-async function assertInvoiceEntryAccess(user, poId) {
+export async function assertInvoiceEntryAccess(user, poId) {
   if (!user?.id) throw new Error('Unauthorized');
   if (INVOICE_ENTRY_PRIVILEGED_ROLES.includes(user.role)) return;
   if (await userOwnsFulfillment(user, poId)) return;
@@ -1309,6 +1541,8 @@ export async function getInvoiceByToken(token) {
   if (!rows.length) throw new Error('Invalid or expired invoice link');
   const inv = rows[0];
   const canSubmit = ['awaiting_upload', 'on_hold', 'discrepancy'].includes(inv.status);
+  const ledger = await loadPoLedger(inv.po_id);
+  const expected = expectedFor(ledger, inv);
   return {
     invoiceId: inv.id,
     invoiceNumber: inv.invoice_number || '',
@@ -1319,7 +1553,13 @@ export async function getInvoiceByToken(token) {
     vendorName: inv.vendor_name || '',
     vendorEmail: inv.vendor_email || '',
     paymentTerms: inv.payment_terms || '',
-    amount: Number(inv.po_grand_total) || Number(inv.grand_total) || 0,
+    amount: expected,
+    taxAmount: gstIn(ledger, expected),
+    creditDays: creditDays(inv.payment_terms),
+    /** Part of the PO only: one of several deliveries or invoices. */
+    partOfPo: expected < ledger.total - 1,
+    stageLabel: ledger.plan.find((s) => s.id === inv.stage_id)?.label || '',
+    dueDate: inv.due_date ? formatDate(inv.due_date) : '',
     status: INVOICE_STATUS_UI[inv.status] || inv.status,
     statusRaw: inv.status,
     canSubmit,
@@ -1343,7 +1583,8 @@ export async function submitInvoiceByToken(token, body = {}) {
   return uploadInvoiceDocument(
     { id: null, name: inv.vendor_name || 'Vendor', role: 'Vendor' },
     inv.id,
-    { ...body, mode: 'email' }
+    { ...body, mode: 'email' },
+    { viaVendorLink: true }
   );
 }
 
@@ -1384,17 +1625,32 @@ export async function resolveGrnLineAttachmentFile(attachmentId) {
 
 export async function resolveInvoiceFile(invoiceId) {
   const [rows] = await pool.query(
-    `SELECT invoice_file_name, invoice_file_path FROM invoices WHERE id = ?`,
+    `SELECT invoice_file_name AS name, invoice_file_path AS path FROM invoices WHERE id = ?`,
     [invoiceId]
   );
-  if (!rows.length || !rows[0].invoice_file_path) return null;
-  const fileName = rows[0].invoice_file_name || 'invoice.pdf';
-  const stored = String(rows[0].invoice_file_path).replace(/\\/g, '/');
+  return resolveAccountsFile(rows[0], INVOICE_DIR, 'invoice.pdf');
+}
+
+/** Proof of one payment, or of the latest one on the invoice. */
+export async function resolvePaymentReceiptFile(invoiceId, paymentId = null) {
+  const [rows] = await pool.query(
+    `SELECT receipt_file_name AS name, receipt_file_path AS path FROM payments
+     WHERE invoice_id = ?${paymentId ? ' AND id = ?' : ''} ORDER BY id DESC LIMIT 1`,
+    paymentId ? [invoiceId, paymentId] : [invoiceId]
+  );
+  return resolveAccountsFile(rows[0], PAYMENT_DIR, 'payment-receipt.pdf');
+}
+
+/** Find a stored file on disk, else in cloud storage (both kinds live in its `invoices` folder). */
+export async function resolveAccountsFile(file, dir, fallbackName) {
+  if (!file?.path) return null;
+  const fileName = file.name || fallbackName;
+  const stored = String(file.path).replace(/\\/g, '/');
   const base = path.basename(stored);
   const diskCandidates = [
     path.isAbsolute(stored) ? stored : null,
-    path.join(INVOICE_DIR, stored),
-    path.join(INVOICE_DIR, base),
+    path.join(dir, stored),
+    path.join(dir, base),
   ].filter(Boolean);
   for (const fullPath of diskCandidates) {
     if (fs.existsSync(fullPath)) return { fullPath, fileName, buffer: null };
@@ -1426,14 +1682,14 @@ function gcsFolderSafe(stored, folder) {
 /** Compact GRN + invoice snapshot for Track PO expand (finished-flow tabs). */
 export async function getPoFulfillmentSummary(poId) {
   const id = Number(poId);
-  if (!id) return { grn: null, invoice: null };
+  if (!id) return { grn: null, invoice: null, ledger: null };
 
   const [grnRows] = await pool.query(
     `SELECT g.*, po.po_number, po.vendor_name
      FROM grn_headers g
      JOIN purchase_orders po ON po.id = g.po_id
      WHERE g.po_id = ?
-     ORDER BY g.id DESC
+     ORDER BY g.status = 'cancelled', g.id DESC
      LIMIT 1`,
     [id]
   );
@@ -1470,6 +1726,11 @@ export async function getPoFulfillmentSummary(poId) {
         unitPrice: Number(li.unit_price) || 0,
         total: Number(li.line_total) || 0,
         condition: li.condition_label || 'Good',
+        rejectedQty: Number(li.rejected_qty) || 0,
+        returnedQty: Number(li.returned_qty) || 0,
+        batchNumber: li.batch_number || '',
+        expiryDate: li.expiry_date ? formatDate(li.expiry_date) : '',
+        remarks: li.remarks || '',
         attachments: attMap[String(li.id)] || [],
       })),
     };
@@ -1528,5 +1789,6 @@ export async function getPoFulfillmentSummary(poId) {
     }
   }
 
-  return { grn, invoice };
+  const ledger = (await loadPoLedgers([id])).get(id) || null;
+  return { grn, invoice, ledger: ledger?.grns.length || ledger?.invoices.length || ledger?.plan.length ? ledger : null };
 }

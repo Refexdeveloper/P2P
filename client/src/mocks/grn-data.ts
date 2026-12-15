@@ -1,4 +1,6 @@
-export type GRNStatus = 'Pending Receipt' | 'Partially Received' | 'Fully Received' | 'Quality Rejected';
+import type { PoLedger } from '../components/feature/PoLedger';
+
+export type GRNStatus = 'Pending Receipt' | 'Partially Received' | 'Fully Received' | 'Quality Rejected' | 'Cancelled';
 
 export interface GRNLineAttachment {
   id: number;
@@ -9,17 +11,48 @@ export interface GRNLineAttachment {
 
 export interface GRNLineItem {
   id: string;
+  poLineItemId?: number;
   description: string;
   orderedQty: number;
   receivedQty: number;
   pendingQty: number;
   unitPrice: number;
+  poQuantity?: number;
+  poUnitPrice?: number;
   total: number;
   condition: 'Good' | 'Damaged' | 'Pending Inspection';
   attachments?: GRNLineAttachment[];
+  /** Refused at the gate: not accepted, still to be supplied. */
+  rejectedQty?: number;
+  /** Accepted first and sent back later. */
+  returnedQty?: number;
+  batchNumber?: string;
+  expiryDate?: string;
+  remarks?: string;
 }
 
 export interface GRNData {
+  /** Server id; missing while the PO is still awaiting its GRN. */
+  id?: number;
+  /** Result of the PO vs GRN check. */
+  reviewStatus?: 'approved' | 'rejected' | null;
+  /** Raw status of the invoice created from this GRN. */
+  invoiceStatus?: string | null;
+  statusRaw?: string;
+  /** This GRN's place among the deliveries on its PO. */
+  deliveryNo?: number;
+  deliveryCount?: number;
+  /** Advance in the payment plan that has to be paid before goods are received. */
+  advanceDue?: number;
+  challanNumber?: string;
+  vehicleNumber?: string;
+  ewayBillNumber?: string;
+  returns?: { returnNumber: string; date: string; reason: string; replacement: boolean; amount: number; items: string; noteNumber: string }[];
+  canCancel?: boolean;
+  /** Goods on this GRN without an invoice, with GST. */
+  unbilled?: number;
+  /** All GRNs, invoices and payments on the PO. */
+  ledger?: PoLedger;
   grnNumber: string;
   poNumber: string;
   poId?: number;
