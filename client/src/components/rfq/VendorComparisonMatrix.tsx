@@ -226,19 +226,15 @@ function findQuoteLine(
   const byId =
     lines.find((l) => String(l.lineItemId ?? '') === String(lineId)) ||
     lines.find((l) => String(l.id ?? '') === String(lineId));
-  const byDesc =
-    (descKey
-      ? lines.find((l) => quoteLineLabel(l) === descKey) ||
-        lines.find((l) => {
-          const label = quoteLineLabel(l);
-          return Boolean(label) && (label.includes(descKey) || descKey.includes(label));
-        })
-      : null) || null;
+  const byDesc = descKey ? lines.find((l) => quoteLineLabel(l) === descKey) || null : null;
   const byExtra = String(lineId).startsWith('extra:')
     ? lines.find((l) => Boolean(l.extra) && quoteLineLabel(l) === String(lineId).slice(6))
     : null;
-  const byIndex =
+  const indexed =
     lineIndex != null && lineIndex >= 0 && lineIndex < lines.length ? lines[lineIndex] : null;
+  const indexedLabel = indexed ? quoteLineLabel(indexed) : '';
+  const byIndex =
+    indexed && (!indexedLabel || !descKey || indexedLabel === descKey) ? indexed : null;
   return pickBestQuoteLine([byId, byDesc, byExtra, byIndex]);
 }
 

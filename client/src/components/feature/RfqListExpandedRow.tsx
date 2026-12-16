@@ -484,6 +484,13 @@ export default function RfqListExpandedRow({
 
             {!loading && !error && pr && tab === 'items' && (
               <div className="min-w-0 w-full max-w-full space-y-3">
+                {comparison?.rfqBundle && (comparison.rfqBundle.members?.length || 0) > 1 ? (
+                  <p className="rounded-xl border border-[#c5e6eb] bg-[#f4fbfc] px-3 py-2 text-xs font-medium text-[#0b5361]">
+                    One RFQ for{' '}
+                    {comparison.rfqBundle.members.map((member) => member.prNumber).filter(Boolean).join(', ')}.
+                    Line items below are the combined company request.
+                  </p>
+                ) : null}
                 {isStandardFlow && selectedVendor ? (
                   <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2.5">
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-white">
@@ -504,9 +511,19 @@ export default function RfqListExpandedRow({
                   </div>
                 ) : null}
                 <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-                {pr.lineItems.length === 0 ? (
-                  <p className="text-sm text-gray-500 py-6 text-center">No line items found</p>
-                ) : (
+                {(() => {
+                  const itemRows =
+                    comparison?.rfqBundle && comparison.pr?.lineItems?.length
+                      ? comparison.pr.lineItems
+                      : pr.lineItems;
+                  const grand = itemRows.reduce((sum, item) => {
+                    const unit = Number(item.unitCost ?? 0);
+                    return sum + Number(item.total ?? Number(item.quantity || 0) * unit);
+                  }, 0);
+                  if (!itemRows.length) {
+                    return <p className="text-sm text-gray-500 py-6 text-center">No line items found</p>;
+                  }
+                  return (
                   <table className="w-full text-sm">
                     <thead className="border-b border-slate-100 bg-[#F8FBFF]">
                       <tr>
@@ -519,8 +536,8 @@ export default function RfqListExpandedRow({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100">
-                      {pr.lineItems.map((item, idx) => {
-                        const unit = Number(item.unitPrice ?? item.unitCost ?? 0);
+                      {itemRows.map((item, idx) => {
+                        const unit = Number(('unitPrice' in item ? item.unitPrice : undefined) ?? item.unitCost ?? 0);
                         const total = Number(item.total ?? Number(item.quantity || 0) * unit);
                         return (
                           <tr key={item.id ?? idx} className="hover:bg-gray-50">
@@ -550,12 +567,13 @@ export default function RfqListExpandedRow({
                           Grand Total
                         </td>
                         <td className="px-3 py-2.5 text-right text-sm font-bold tabular-nums text-[#1E88E5] whitespace-nowrap">
-                          {formatCurrency(pr.totalAmount)}
+                          {formatCurrency(grand || pr.totalAmount)}
                         </td>
                       </tr>
                     </tfoot>
                   </table>
-                )}
+                  );
+                })()}
                 </div>
                 {isStandardFlow && comparison ? <SelectedVendorQuoteLines data={comparison} /> : null}
               </div>

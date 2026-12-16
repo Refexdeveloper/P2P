@@ -3581,6 +3581,39 @@ function shouldIncludeComparisonField(field, vendors) {
   });
 }
 
+/** Same item key RFQ Entry uses when several company requests share one quotation. */
+function mergedBundleComparisonLines(members) {
+  const byKey = new Map();
+  for (const member of members || []) {
+    const lines = Array.isArray(member.lineItems) ? member.lineItems : [];
+    for (const li of lines) {
+      const name = String(li.itemName || li.description || 'Item').trim() || 'Item';
+      const key = name.toLowerCase().replace(/\s+/g, ' ');
+      const qty = Number(li.quantity) || 0;
+      const total = Number(li.total) || 0;
+      const unitCost = Number(li.unitCost) || 0;
+      const existing = byKey.get(key);
+      if (existing) {
+        existing.quantity += qty;
+        existing.total += total;
+        if (!existing.category && li.category) existing.category = String(li.category);
+        if (!existing.unitCost && unitCost) existing.unitCost = unitCost;
+      } else {
+        byKey.set(key, {
+          id: `bundle-item-${key.replace(/[^a-z0-9]+/g, '-')}`,
+          description: name,
+          category: String(li.category || ''),
+          quantity: qty,
+          uom: String(li.uom || 'Nos'),
+          unitCost,
+          total,
+        });
+      }
+    }
+  }
+  return [...byKey.values()];
+}
+
 export async function getVendorComparisonMatrix(user, prId) {
   const pr = await getPurchaseRequestById(prId);
   if (!pr) throw new Error('PR not found');
@@ -3738,15 +3771,19 @@ export async function getVendorComparisonMatrix(user, prId) {
       approvalHistory: pr.approvalHistory,
       isNewJoinersLaptop,
       joinerDetails,
-      lineItems: (pr.lineItems || []).map((li) => ({
-        id: li.id,
-        description: li.description || li.itemName || li.item || '',
-        category: li.category || '',
-        quantity: Number(li.quantity) || 0,
-        uom: li.uom || li.unit || 'Nos',
-        unitCost: Number(li.unitCost ?? li.unitPrice) || 0,
-        total: Number(li.total) || 0,
-      })),
+      lineItems: (() => {
+        const merged = rfqBundle ? mergedBundleComparisonLines(rfqBundle.members) : [];
+        if (merged.length) return merged;
+        return (pr.lineItems || []).map((li) => ({
+          id: li.id,
+          description: li.description || li.itemName || li.item || '',
+          category: li.category || '',
+          quantity: Number(li.quantity) || 0,
+          uom: li.uom || li.unit || 'Nos',
+          unitCost: Number(li.unitCost ?? li.unitPrice) || 0,
+          total: Number(li.total) || 0,
+        }));
+      })(),
     },
     rfqBundle: rfqBundle
       ? {
@@ -3922,6 +3959,13 @@ export async function listScmRfqEntryPrs(user) {
              AND reg_wt.assigned_role = 'Requester'
              AND reg_wt.status = 'pending'
          )
+       )
+       AND NOT EXISTS (
+         SELECT 1
+         FROM rfq_bundle_members bm
+         JOIN rfq_bundles b ON b.id = bm.bundle_id
+         WHERE bm.pr_id = pr.id
+           AND b.primary_pr_id <> pr.id
        )
      ORDER BY pr.updated_at DESC`,
     [PR_STATUS.APPROVED]
