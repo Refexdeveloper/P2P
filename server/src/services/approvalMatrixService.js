@@ -443,7 +443,16 @@ export async function loadActivePoValueMatrix(conn = pool) {
 }
 
 /**
- * After Buyer sends PO: value approvals first (if any), else SCM sign.
+ * PO value-approval matrix is paused.
+ * PR approval matrix and PO value matrix are not configured correctly yet,
+ * so a created PO always goes to SCM Manager sign.
+ * Set this to true only after those matrices are ready.
+ */
+export const PO_VALUE_APPROVAL_MATRIX_ENABLED = false;
+
+/**
+ * After Buyer sends PO: SCM Manager sign.
+ * Value-approval levels are skipped while PO_VALUE_APPROVAL_MATRIX_ENABLED is false.
  * Returns { status, valueLevels, skippedToSign }.
  */
 export async function startPoApprovalRouting(conn, {
@@ -455,11 +464,12 @@ export async function startPoApprovalRouting(conn, {
 }) {
   const category = normalizePoReleaseCategory(categoryCode);
   const amount = Number(amountExGst) || 0;
-  const matrix = await loadActivePoValueMatrix(conn);
-  let levels = category
-    ? resolveRequiredValueLevels(category, amount, matrix)
-    : [];
-  levels = await filterLevelsSkippingScmSigner(levels, createdByUserId, conn);
+  let levels = [];
+  if (PO_VALUE_APPROVAL_MATRIX_ENABLED) {
+    const matrix = await loadActivePoValueMatrix(conn);
+    levels = category ? resolveRequiredValueLevels(category, amount, matrix) : [];
+    levels = await filterLevelsSkippingScmSigner(levels, createdByUserId, conn);
+  }
 
   await conn.query(
     `UPDATE purchase_orders
@@ -478,6 +488,17 @@ export async function startPoApprovalRouting(conn, {
   );
 
   if (!levels.length) {
+    await conn.query(
+      `UPDATE workflow_tasks
+       SET status = 'completed', completed_at = NOW()
+       WHERE status = 'pending'
+         AND task_type IN ('PO_VALUE_APPROVAL', 'PO_APPROVAL')
+         AND (
+           po_id = ?
+           OR (? IS NOT NULL AND pr_id = ? AND (po_id IS NULL OR po_id = 0))
+         )`,
+      [poId, prId || null, prId || null]
+    );
     await conn.query(
       `UPDATE purchase_orders
        SET status = 'pending_approval',
@@ -644,7 +665,9 @@ export async function actOnPoValueApproval(user, poId, { action, remarks } = {})
       return { status: 'draft', message: 'PO returned to buyer draft after value rejection' };
     }
 
-    const remaining = levels.filter((l) => Number(l.level_no) > currentLevel);
+    const remaining = PO_VALUE_APPROVAL_MATRIX_ENABLED
+      ? levels.filter((l) => Number(l.level_no) > currentLevel)
+      : [];
     if (remaining.length) {
       const next = remaining[0];
       const nextEmails = parseEmails(next.approver_emails || next.approverEmails);

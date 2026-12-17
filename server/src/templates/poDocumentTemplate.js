@@ -1594,7 +1594,7 @@ function annexurePagesHtml(po, annexure, _poTypeLabel, docLabel = 'Purchase Orde
 
 function specialNotesInnerHtml(po, options = {}) {
   const signature = options.signature;
-  const entityLabel = po.entity || 'Refex Group of Companies';
+  const entityLabel = "Refex Industries Limited";
   const td = po.poTermsDetails || {};
   const siteAddress = td.siteAddress || po.deliveryAddress || '';
   return `

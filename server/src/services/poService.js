@@ -3217,10 +3217,57 @@ export async function rewriteDraftPoNumbersToPlaceholders(connection = pool) {
   return { scanned: rows.length, rewritten, sequencesFixed };
 }
 
+/** POs left in value approval are moved to SCM Manager sign. Matrix routing is paused. */
+export async function releaseOpenValueApprovalsToSign() {
+  const [rows] = await pool.query(
+    `SELECT id, pr_id, created_by, subtotal, tax_amount, grand_total, po_release_category
+     FROM purchase_orders
+     WHERE status = 'pending_value_approval'`
+  );
+  let released = 0;
+  for (const row of rows) {
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const [locked] = await conn.query(
+        `SELECT status FROM purchase_orders WHERE id = ? FOR UPDATE`,
+        [row.id]
+      );
+      if (locked[0]?.status !== 'pending_value_approval') {
+        await conn.commit();
+        continue;
+      }
+      await startPoApprovalRouting(conn, {
+        poId: row.id,
+        prId: row.pr_id || null,
+        createdByUserId: row.created_by,
+        categoryCode: row.po_release_category,
+        amountExGst: poAmountExGst(row),
+      });
+      await conn.commit();
+      released += 1;
+    } catch (err) {
+      await conn.rollback();
+      console.warn(`PO ${row.id} value-approval release failed:`, err.message);
+    } finally {
+      conn.release();
+    }
+  }
+  return { scanned: rows.length, released };
+}
+
 export async function listPurchaseOrders(
   user,
   { pendingOnly = false, buyerVerifyOnly = false, approvalQueue = false } = {}
 ) {
+  if (approvalQueue || pendingOnly) {
+    try {
+      await releaseOpenValueApprovalsToSign();
+    } catch (err) {
+      console.warn('Value-approval release skipped:', err.message);
+    }
+  }
+
   let sql = `SELECT po.* FROM purchase_orders po WHERE 1=1`;
   const params = [];
 
@@ -4612,6 +4659,316 @@ export async function sendBackPurchaseOrder(user, poId, remarks) {
   return updated;
 }
 
+/** Super Admin: place an existing PO on any later workflow step. Earlier PR steps stay on Track PR send-back. */
+export const ADMIN_PO_MOVE_STEPS = [
+  { key: 'draft', label: 'Create PO (revise draft)' },
+  { key: 'po_sign', label: 'PO Sign' },
+  { key: 'buyer_verify', label: 'Buyer Final Verify' },
+  { key: 'awaiting_grn', label: 'GRN' },
+  { key: 'vendor_acceptance', label: 'Vendor Acceptance' },
+  { key: 'invoice_entry', label: 'Invoice Entry' },
+];
+
+const ADMIN_PO_MOVE_BY_KEY = {
+  draft: {
+    status: 'draft',
+    task: 'revision',
+    clearSignature: true,
+    clearVendor: true,
+    parkFulfillment: true,
+    stageLabel: 'Create PO — revise draft',
+    portalPath: (id) => `/scm/create-po?poId=${id}&from=create-po`,
+  },
+  po_sign: {
+    status: 'pending_approval',
+    task: 'sign',
+    clearSignature: true,
+    clearVendor: true,
+    parkFulfillment: true,
+    stageLabel: 'PO Sign',
+    portalPath: () => '/scm/po-approval',
+  },
+  buyer_verify: {
+    status: 'pending_buyer_verify',
+    task: 'verify',
+    clearSignature: false,
+    clearVendor: true,
+    parkFulfillment: true,
+    stageLabel: 'Buyer Final Verify',
+    portalPath: () => '/scm/buyer-final-verify',
+  },
+  awaiting_grn: {
+    status: 'awaiting_grn',
+    task: null,
+    clearSignature: false,
+    clearVendor: true,
+    parkFulfillment: false,
+    stageLabel: 'GRN',
+    portalPath: () => '/grn',
+  },
+  vendor_acceptance: {
+    status: 'sent_to_vendor',
+    task: 'vendor',
+    clearSignature: false,
+    clearVendor: false,
+    parkFulfillment: false,
+    stageLabel: 'Vendor Acceptance',
+    portalPath: () => '/requester/vendor-po-acceptance',
+  },
+  invoice_entry: {
+    status: 'invoice_entry',
+    task: null,
+    clearSignature: false,
+    clearVendor: false,
+    parkFulfillment: false,
+    stageLabel: 'Invoice Entry',
+    portalPath: () => '/accounts/invoice-verification',
+  },
+};
+
+async function parkPoFulfillment(db, poId) {
+  await db.query(
+    `UPDATE grn_headers SET status = 'rejected', updated_at = NOW()
+     WHERE po_id = ? AND status <> 'rejected'`,
+    [poId]
+  );
+  await db.query(
+    `UPDATE invoices SET status = 'rejected', updated_at = NOW()
+     WHERE po_id = ? AND status <> 'rejected'`,
+    [poId]
+  );
+}
+
+export async function adminMovePurchaseOrderStep(user, poId, stepKey, remarks) {
+  if (user.role !== 'Super Admin') {
+    throw new Error('Only Super Admin can move a PO to another step');
+  }
+  const step = ADMIN_PO_MOVE_BY_KEY[String(stepKey || '').trim()];
+  if (!step) throw new Error('Select a step to move this PO to');
+  const remarksText = String(remarks || '').trim();
+  if (!remarksText) throw new Error('Remarks are required');
+
+  const [rows] = await pool.query(`SELECT * FROM purchase_orders WHERE id = ?`, [poId]);
+  if (!rows.length) throw new Error('PO not found');
+  const row = rows[0];
+  if (row.status === 'paid' && step.status !== 'paid') {
+    throw new Error('A paid PO cannot be moved. Payment is already recorded.');
+  }
+
+  const conn = await pool.getConnection();
+  let signer = null;
+  let verifyAssignee = null;
+  try {
+    await conn.beginTransaction();
+
+    await conn.query(
+      `UPDATE workflow_tasks
+       SET status = 'completed', completed_at = NOW()
+       WHERE status = 'pending'
+         AND task_type IN (
+           'PO_APPROVAL', 'PO_VALUE_APPROVAL', 'PO_BUYER_VERIFY', 'PO_REVISION',
+           'PO_VENDOR_ACCEPTANCE', 'RFQ_POST_APPROVAL'
+         )
+         AND (po_id = ? OR (? IS NOT NULL AND pr_id = ?))`,
+      [poId, row.pr_id || null, row.pr_id || null]
+    );
+
+    const sets = ['status = ?', 'updated_at = NOW()', 'cancellation_reason = NULL', 'cancelled_by = NULL', 'cancelled_at = NULL'];
+    const params = [step.status];
+    if (step.clearSignature) {
+      sets.push(
+        'signed_pdf_path = NULL',
+        'signer_id = NULL',
+        'signature_name = NULL',
+        'signature_image_path = NULL',
+        'signature_image_data = NULL',
+        'signer_comments = NULL',
+        'signed_at = NULL',
+        "value_approval_status = 'skipped'",
+        'value_approval_level = 0'
+      );
+    }
+    if (step.clearVendor) {
+      sets.push(
+        'vendor_acceptance_status = NULL',
+        'vendor_acceptance_token = NULL',
+        'vendor_acceptance_mode = NULL',
+        'vendor_acceptance_remarks = NULL',
+        'vendor_acceptance_file_name = NULL',
+        'vendor_acceptance_file_path = NULL',
+        'vendor_notified_at = NULL'
+      );
+    }
+    if (step.task === 'vendor') {
+      const token = row.vendor_acceptance_token || newVendorAcceptanceToken();
+      sets.push("vendor_acceptance_status = 'pending'", 'vendor_acceptance_token = ?', 'vendor_notified_at = NULL');
+      params.push(token);
+    }
+    params.push(poId);
+    await conn.query(`UPDATE purchase_orders SET ${sets.join(', ')} WHERE id = ?`, params);
+
+    if (step.parkFulfillment) {
+      await parkPoFulfillment(conn, poId);
+    }
+
+    if (row.pr_id) {
+      await conn.query(
+        `UPDATE purchase_requests
+         SET status = 'APPROVED', current_stage = 'PO_CREATED', updated_at = NOW()
+         WHERE id = ?`,
+        [row.pr_id]
+      );
+    }
+
+    const due = new Date();
+    due.setDate(due.getDate() + 2);
+    const dueStr = due.toISOString().split('T')[0];
+
+    if (step.task === 'revision') {
+      await conn.query(
+        `INSERT INTO workflow_tasks (pr_id, po_id, task_type, assigned_role, status, due_date)
+         VALUES (?, ?, 'PO_REVISION', 'SCM Buyer', 'pending', ?)`,
+        [row.pr_id || null, poId, dueStr]
+      );
+    } else if (step.task === 'sign') {
+      if (row.pr_id) {
+        signer = await insertScmManagerPoApprovalTask(conn, row.pr_id, dueStr, row.created_by);
+        const [taskRows] = await conn.query(
+          `SELECT id FROM workflow_tasks
+           WHERE pr_id = ? AND task_type = 'PO_APPROVAL' AND status = 'pending'
+           ORDER BY id DESC LIMIT 1`,
+          [row.pr_id]
+        );
+        if (taskRows[0]?.id) {
+          await conn.query(`UPDATE workflow_tasks SET po_id = ? WHERE id = ?`, [poId, taskRows[0].id]);
+        }
+      } else {
+        signer = await resolvePoSignAssignee(row.created_by, conn);
+        await conn.query(
+          `INSERT INTO workflow_tasks
+             (pr_id, po_id, task_type, assigned_role, assigned_user_id, status, due_date)
+           VALUES (NULL, ?, 'PO_APPROVAL', 'SCM Manager', ?, 'pending', ?)`,
+          [poId, signer?.id || null, dueStr]
+        );
+      }
+    } else if (step.task === 'verify') {
+      verifyAssignee = await resolveBuyerVerifyAssignee(row, conn);
+      if (row.pr_id) {
+        await insertScmBuyerVerifyTask(conn, row.pr_id, dueStr, verifyAssignee?.id || null);
+        const [taskRows] = await conn.query(
+          `SELECT id FROM workflow_tasks
+           WHERE pr_id = ? AND task_type = 'PO_BUYER_VERIFY' AND status = 'pending'
+           ORDER BY id DESC LIMIT 1`,
+          [row.pr_id]
+        );
+        if (taskRows[0]?.id) {
+          await conn.query(`UPDATE workflow_tasks SET po_id = ? WHERE id = ?`, [poId, taskRows[0].id]);
+        }
+      } else {
+        await conn.query(
+          `INSERT INTO workflow_tasks
+             (pr_id, po_id, task_type, assigned_role, assigned_user_id, status, due_date)
+           VALUES (NULL, ?, 'PO_BUYER_VERIFY', 'SCM Buyer', ?, 'pending', ?)`,
+          [poId, verifyAssignee?.id || null, dueStr]
+        );
+      }
+    } else if (step.task === 'vendor' && row.pr_id) {
+      const [reqRows] = await conn.query(
+        `SELECT requester_id FROM purchase_requests WHERE id = ? LIMIT 1`,
+        [row.pr_id]
+      );
+      const requesterId = reqRows[0]?.requester_id ? Number(reqRows[0].requester_id) : null;
+      if (requesterId) {
+        const [existing] = await conn.query(
+          `SELECT id FROM workflow_tasks
+           WHERE pr_id = ? AND task_type = 'PO_VENDOR_ACCEPTANCE' AND status = 'pending'
+           ORDER BY id DESC LIMIT 1`,
+          [row.pr_id]
+        );
+        if (existing.length) {
+          await conn.query(
+            `UPDATE workflow_tasks
+             SET assigned_role = 'Requester', assigned_user_id = ?, due_date = ?, po_id = ?
+             WHERE id = ?`,
+            [requesterId, dueStr, poId, existing[0].id]
+          );
+        } else {
+          await conn.query(
+            `INSERT INTO workflow_tasks
+               (pr_id, po_id, task_type, assigned_role, assigned_user_id, status, due_date)
+             VALUES (?, ?, 'PO_VENDOR_ACCEPTANCE', 'Requester', ?, 'pending', ?)`,
+            [row.pr_id, poId, requesterId, dueStr]
+          );
+        }
+      }
+    }
+
+    if (row.pr_id) {
+      await conn.query(
+        `INSERT INTO pr_approvals (pr_id, stage, approver_id, action, remarks)
+         VALUES (?, 'ADMIN_PO_MOVE', ?, 'rework', ?)`,
+        [
+          row.pr_id,
+          user.id,
+          `[Admin moved PO to ${step.stageLabel}] ${remarksText}`,
+        ]
+      );
+    }
+
+    await conn.commit();
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+
+  const updated = await getPurchaseOrderById(poId);
+  try {
+    let recipientEmails = [];
+    let recipientName = 'Team';
+    if (step.task === 'sign') {
+      const resolved = signer || (await resolvePoSignRecipient(row));
+      recipientEmails = resolved?.emails || (resolved?.email ? [resolved.email] : []);
+      recipientName = resolved?.name || 'SCM Manager';
+    } else if (step.task === 'verify' || step.task === 'revision') {
+      recipientEmails = await getScmBuyerNotifyEmails();
+      if (verifyAssignee?.email) recipientEmails.push(verifyAssignee.email);
+      recipientName = verifyAssignee?.name || 'SCM Buyer';
+    } else if (row.pr_id && (step.task === 'vendor' || stepKey === 'awaiting_grn')) {
+      const requesterId = await getPoRequesterId(row);
+      if (requesterId) {
+        const [reqRows] = await pool.query(
+          `SELECT email, name FROM users WHERE id = ? LIMIT 1`,
+          [requesterId]
+        );
+        if (reqRows[0]?.email) {
+          recipientEmails = [reqRows[0].email];
+          recipientName = reqRows[0].name || 'Requester';
+        }
+      }
+    }
+    recipientEmails = [...new Set(recipientEmails.map((e) => String(e || '').trim()).filter(Boolean))];
+    if (recipientEmails.length) {
+      queuePoWorkflowNotification(updated, {
+        action: 'assign',
+        stageLabel: step.stageLabel,
+        recipientEmails,
+        recipientName,
+        actorName: user.name,
+        actorRole: user.role,
+        remarks: remarksText,
+        portalUrl: poPortalUrl(step.portalPath(poId)),
+        ctaLabel: 'Open step',
+      });
+    }
+  } catch (err) {
+    console.warn('Admin PO move notify failed:', err.message);
+  }
+
+  return { po: updated, step: { key: stepKey, label: step.stageLabel } };
+}
+
 export async function cancelPurchaseOrder(user, poId, body = {}) {
   if (!['SCM Buyer', 'SCM Manager', 'Super Admin'].includes(user.role)) {
     throw new Error('You are not allowed to cancel purchase orders');
@@ -5156,10 +5513,17 @@ export async function updatePurchaseOrder(user, poId, body) {
           }),
         });
       } else {
-        await conn.query(
-          `UPDATE purchase_orders SET status = 'pending_approval', updated_at = NOW() WHERE id = ?`,
-          [poId]
-        );
+        await startPoApprovalRouting(conn, {
+          poId,
+          prId: null,
+          createdByUserId: existing.created_by || user.id,
+          categoryCode: '',
+          amountExGst: poAmountExGst({
+            subtotal,
+            tax_amount: taxAmount,
+            grand_total: grandTotal,
+          }),
+        });
       }
       if (!existing.pr_id && existing.manual_context_json) {
         // Clear send-back marker on manual PO after resubmit to Rajeev

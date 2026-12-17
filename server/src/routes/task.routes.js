@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { authenticate, requireRolesOrPermissions } from '../middleware/auth.js';
 import { listTasks, listRequesterTasks, completeRequesterTask, processApproval } from '../services/prService.js';
+import { releaseOpenValueApprovalsToSign } from '../services/poService.js';
 
 const router = Router();
 
@@ -31,6 +32,11 @@ router.post('/:taskId/complete-rfq', canRequesterRfq, async (req, res) => {
 
 router.get('/', async (req, res) => {
   try {
+    try {
+      await releaseOpenValueApprovalsToSign();
+    } catch (err) {
+      console.warn('Value-approval release skipped:', err.message);
+    }
     const tasks = await listTasks(req.user);
     res.json({ data: tasks });
   } catch (err) {

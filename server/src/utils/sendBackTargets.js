@@ -107,6 +107,36 @@ export const SEND_BACK_TARGET_DEFS = {
     resetRfqSubmit: false,
     resetRfqFinalize: false,
   },
+  SCM_PO: {
+    key: 'SCM_PO',
+    label: 'Create PO',
+    status: PR_STATUS.PENDING_SCM_PO,
+    stage: STAGE.SCM_PO_CREATE,
+    taskType: 'RFQ_POST_APPROVAL',
+    assignedRole: 'SCM Buyer',
+    resetRfqSubmit: false,
+    resetRfqFinalize: false,
+  },
+  PO_SIGN: {
+    key: 'PO_SIGN',
+    label: 'PO Sign',
+    status: PR_STATUS.APPROVED,
+    stage: STAGE.PO_CREATED,
+    taskType: 'PO_APPROVAL',
+    assignedRole: 'SCM Manager',
+    resetRfqSubmit: false,
+    resetRfqFinalize: false,
+  },
+  BUYER_VERIFY: {
+    key: 'BUYER_VERIFY',
+    label: 'Buyer Final Verify',
+    status: PR_STATUS.APPROVED,
+    stage: STAGE.PO_CREATED,
+    taskType: 'PO_BUYER_VERIFY',
+    assignedRole: 'SCM Buyer',
+    resetRfqSubmit: false,
+    resetRfqFinalize: false,
+  },
 };
 
 const FUNCTIONAL_PREVIOUS_BY_STATUS = {
@@ -116,7 +146,15 @@ const FUNCTIONAL_PREVIOUS_BY_STATUS = {
   [PR_STATUS.PENDING_SCM_PO]: ['SCM_MANAGER', 'SCM_RFQ', 'HOD_PRE', 'REQUESTER'],
 };
 
-const ADMIN_FUNCTIONAL_KEYS = ['REQUESTER', 'HOD_PRE', 'SCM_RFQ', 'SCM_MANAGER'];
+const ADMIN_FUNCTIONAL_KEYS = [
+  'REQUESTER',
+  'HOD_PRE',
+  'SCM_RFQ',
+  'SCM_MANAGER',
+  'SCM_PO',
+  'PO_SIGN',
+  'BUYER_VERIFY',
+];
 
 function withFunctionalLabels(def) {
   if (!def) return def;
@@ -151,6 +189,9 @@ const ADMIN_OWN_KEYS = [
   'L2_VENDOR',
   'CFO_VENDOR',
   'SCM_RFQ',
+  'SCM_PO',
+  'PO_SIGN',
+  'BUYER_VERIFY',
 ];
 const ADMIN_SCM_KEYS = [
   'REQUESTER',
@@ -160,6 +201,9 @@ const ADMIN_SCM_KEYS = [
   'CFO_PRE',
   'SCM_RFQ',
   'SCM_MANAGER',
+  'SCM_PO',
+  'PO_SIGN',
+  'BUYER_VERIFY',
 ];
 
 const OWN_ONLY_KEYS = new Set(['REQUESTER_RFQ', 'HOD_VENDOR', 'L2_VENDOR', 'CFO_VENDOR']);
