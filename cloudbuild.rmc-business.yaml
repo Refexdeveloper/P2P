@@ -42,4 +42,7 @@ images:
   - 'asia-south1-docker.pkg.dev/$PROJECT_ID/cloud-run-source-deploy/p2p/p2p-backend-rmc-business:latest'
 options:
   machineType: 'E2_HIGHCPU_8'
+  # Custom build service account cannot write the default Cloud Build logs bucket.
+  # Cloud Logging lets a GitHub push on RMC-Bussiness start the deploy.
+  logging: CLOUD_LOGGING_ONLY
 timeout: 1800s
