@@ -23,6 +23,8 @@ import {
   actOnPoValueApproval,
   PO_RELEASE_CATEGORIES,
   sendBackPurchaseOrder,
+  adminMovePurchaseOrderStep,
+  ADMIN_PO_MOVE_STEPS,
   cancelPurchaseOrder,
   retrieveCancelledPurchaseOrder,
   finalVerifyPurchaseOrder,
@@ -885,6 +887,27 @@ router.post('/:id/reject', requireRoles('SCM Manager'), async (req, res) => {
     const { remarks } = req.body;
     const data = await rejectPurchaseOrder(req.user, Number(req.params.id), remarks);
     res.json({ data, message: 'PO rejected' });
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
+
+router.get('/admin/move-steps', requireRoles('Super Admin'), (_req, res) => {
+  res.json({ data: ADMIN_PO_MOVE_STEPS });
+});
+
+router.post('/:id/admin/move-step', requireRoles('Super Admin'), async (req, res) => {
+  try {
+    const data = await adminMovePurchaseOrderStep(
+      req.user,
+      Number(req.params.id),
+      req.body?.step,
+      req.body?.remarks
+    );
+    res.json({
+      data,
+      message: `Moved to ${data.step?.label || 'the selected step'}`,
+    });
   } catch (err) {
     res.status(400).json({ message: err.message });
   }

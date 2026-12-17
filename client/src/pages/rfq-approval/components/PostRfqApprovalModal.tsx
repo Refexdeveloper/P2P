@@ -178,7 +178,11 @@ export default function PostRfqApprovalModal({
                   </option>
                 ))}
               </select>
-              <p className="text-xs text-gray-500 mt-1">PR moves to the selected previous stage.</p>
+              <p className="text-xs text-gray-500 mt-1">
+                {useAdminTargets
+                  ? 'Admin: move to any step, including Create PO, PO Sign, and Buyer Final Verify.'
+                  : 'PR moves to the selected previous stage.'}
+              </p>
             </div>
           )}
 

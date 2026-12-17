@@ -1884,7 +1884,7 @@ export default function TrackPRPage() {
               {sendBackModal.title}
             </p>
             <p className="text-xs text-gray-500 mt-2">
-              Admin: send to any step — Requester (Edit PR), Requester RFQ Entry, SCM RFQ Entry, or any approval stage.
+              Admin: move this PR to any step — Requester, RFQ, approvals, Create PO, PO Sign, or Buyer Final Verify.
             </p>
 
             <label className="block text-xs font-semibold text-gray-700 mt-4 mb-1">

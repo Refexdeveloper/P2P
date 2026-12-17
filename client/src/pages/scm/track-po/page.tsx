@@ -38,22 +38,14 @@ type TrackRow = {
   kind: 'ready' | 'po';
 };
 
-const ADMIN_BUYER_VERIFY_SEND_BACK_RAW = new Set([
-  'sent_to_vendor',
-  'awaiting_grn',
-  'grn_completed',
-  'invoice_entry',
-  'pending_accounts_approval',
-  'approved_for_payment',
-]);
-
-function canAdminSendBackToBuyerVerify(row: TrackRow): boolean {
-  if (!row.poId) return false;
-  const raw = String(row.statusRaw || '').toLowerCase();
-  if (raw && ADMIN_BUYER_VERIFY_SEND_BACK_RAW.has(raw)) return true;
-  // Fallback mapped status from track list
-  return ['sent', 'grn', 'invoice', 'payment'].includes(String(row.status || '').toLowerCase());
-}
+const ADMIN_PO_MOVE_STEPS = [
+  { key: 'draft', label: 'Create PO (revise draft)' },
+  { key: 'po_sign', label: 'PO Sign' },
+  { key: 'buyer_verify', label: 'Buyer Final Verify' },
+  { key: 'awaiting_grn', label: 'GRN' },
+  { key: 'vendor_acceptance', label: 'Vendor Acceptance' },
+  { key: 'invoice_entry', label: 'Invoice Entry' },
+];
 
 type TrackPagination = {
   page: number;
@@ -265,8 +257,16 @@ export default function TrackPoPage() {
     poNumber: string;
     title: string;
     amount: number;
-    mode: 'pending_sign' | 'buyer_verify';
   } | null>(null);
+  const [moveModal, setMoveModal] = useState<{
+    poId: number;
+    poNumber: string;
+    title: string;
+  } | null>(null);
+  const [moveStep, setMoveStep] = useState('po_sign');
+  const [moveRemarks, setMoveRemarks] = useState('');
+  const [moveError, setMoveError] = useState('');
+  const [moveLoading, setMoveLoading] = useState(false);
   const mastersLoadedRef = useRef(false);
 
   useEffect(() => {
@@ -494,33 +494,62 @@ export default function TrackPoPage() {
     navigate(`/scm/create-po?poId=${poId}&from=track-po`);
   };
 
-  const openSendBack = (row: TrackRow, mode: 'pending_sign' | 'buyer_verify' = 'pending_sign') => {
+  const openSendBack = (row: TrackRow) => {
     if (!row.poId) return;
     setSendBackModal({
       poId: row.poId,
       poNumber: String(row.poNumber || `PO #${row.poId}`),
       title: String(row.title || row.vendorName || ''),
       amount: Number(row.amount) || 0,
-      mode,
     });
+  };
+
+  const openMoveStep = (row: TrackRow) => {
+    if (!row.poId) return;
+    setMoveModal({
+      poId: row.poId,
+      poNumber: String(row.poNumber || `PO #${row.poId}`),
+      title: String(row.title || row.vendorName || ''),
+    });
+    setMoveStep('po_sign');
+    setMoveRemarks('');
+    setMoveError('');
   };
 
   const handleTrackSendBack = async (remarks: string) => {
     if (!sendBackModal) return;
-    if (sendBackModal.mode === 'buyer_verify') {
-      const res = await poApi.adminSendBackToBuyerVerify(sendBackModal.poId, remarks);
-      setToast(
-        res.message ||
-          `${sendBackModal.poNumber} sent back to Buyer Verify (Approved PO verification)`
-      );
-    } else {
-      const res = await poApi.sendBack(sendBackModal.poId, remarks);
-      setToast(res.message || `${sendBackModal.poNumber} sent back to SCM Buyer for revision`);
-    }
+    const res = await poApi.sendBack(sendBackModal.poId, remarks);
+    setToast(res.message || `${sendBackModal.poNumber} sent back to SCM Buyer for revision`);
     setTimeout(() => setToast(''), 4000);
     setSendBackModal(null);
     setExpandedKey(null);
     await load();
+  };
+
+  const confirmMoveStep = async () => {
+    if (!moveModal) return;
+    if (!moveStep) {
+      setMoveError('Select a step');
+      return;
+    }
+    if (!moveRemarks.trim()) {
+      setMoveError('Remarks are required');
+      return;
+    }
+    setMoveLoading(true);
+    setMoveError('');
+    try {
+      const res = await poApi.adminMoveStep(moveModal.poId, moveStep, moveRemarks.trim());
+      setToast(res.message || `${moveModal.poNumber} moved`);
+      setTimeout(() => setToast(''), 4000);
+      setMoveModal(null);
+      setExpandedKey(null);
+      await load();
+    } catch (err) {
+      setMoveError(err instanceof Error ? err.message : 'Could not move this step');
+    } finally {
+      setMoveLoading(false);
+    }
   };
 
   const handleRetrieveCancelled = async (row: TrackRow) => {
@@ -950,7 +979,7 @@ export default function TrackPoPage() {
                                   {canSendBackPending && row.poId && row.status === 'pending' && (
                                     <button
                                       type="button"
-                                      onClick={() => openSendBack(row, 'pending_sign')}
+                                      onClick={() => openSendBack(row)}
                                       className="cursor-pointer whitespace-nowrap rounded-xl border border-orange-200 bg-orange-50 px-2.5 py-1.5 text-xs font-semibold text-orange-700 hover:bg-orange-100"
                                       title="Send back to SCM Buyer Create PO as draft"
                                     >
@@ -958,15 +987,15 @@ export default function TrackPoPage() {
                                       Send Back
                                     </button>
                                   )}
-                                  {isSuperAdmin && canAdminSendBackToBuyerVerify(row) && (
+                                  {isSuperAdmin && row.poId && row.status !== 'paid' && (
                                     <button
                                       type="button"
-                                      onClick={() => openSendBack(row, 'buyer_verify')}
+                                      onClick={() => openMoveStep(row)}
                                       className="cursor-pointer whitespace-nowrap rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
-                                      title="Send back to Approved PO verification (Buyer Verify). Clears vendor acceptance, GRN, and invoice for this PO."
+                                      title="Move this PO to any step: draft, PO sign, buyer verify, GRN, vendor acceptance, or invoice"
                                     >
-                                      <i className="ri-arrow-go-back-line mr-1"></i>
-                                      To Buyer Verify
+                                      <i className="ri-route-line mr-1"></i>
+                                      Move step
                                     </button>
                                   )}
                                   {isAdminEditor &&
@@ -1203,16 +1232,68 @@ export default function TrackPoPage() {
           grandTotal={sendBackModal.amount}
           onConfirm={handleTrackSendBack}
           onClose={() => setSendBackModal(null)}
-          {...(sendBackModal.mode === 'buyer_verify'
-            ? {
-                sendBackTitle: 'Send Back to Buyer Verify',
-                sendBackHint:
-                  'Returns this PO to Approved PO verification. Clears vendor acceptance, GRN, and invoice so the flow can restart after re-verify.',
-                sendBackPlaceholder: 'Why send this PO back to Buyer Verify?',
-                sendBackConfirmLabel: 'Send to Buyer Verify',
-              }
-            : {})}
         />
+      )}
+
+      {moveModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
+            <h3 className="flex items-center gap-2 text-base font-bold text-gray-900">
+              <i className="ri-route-line text-amber-600"></i>
+              Move step
+            </h3>
+            <p className="mt-1 break-words text-sm text-gray-600">
+              <span className="font-semibold text-gray-900">{moveModal.poNumber}</span>
+              {' — '}
+              {moveModal.title}
+            </p>
+            <p className="mt-2 text-xs text-gray-500">
+              Admin can place this PO on any step. Moving back to draft, PO sign, or buyer verify closes open GRN and invoice rows so the later flow can start again.
+            </p>
+            <label className="mb-1 mt-4 block text-xs font-semibold text-gray-700">Move to</label>
+            <select
+              value={moveStep}
+              onChange={(e) => setMoveStep(e.target.value)}
+              disabled={moveLoading}
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+            >
+              {ADMIN_PO_MOVE_STEPS.map((step) => (
+                <option key={step.key} value={step.key}>
+                  {step.label}
+                </option>
+              ))}
+            </select>
+            <label className="mb-1 mt-3 block text-xs font-semibold text-gray-700">
+              Remarks <span className="text-red-500">*</span>
+            </label>
+            <textarea
+              value={moveRemarks}
+              onChange={(e) => setMoveRemarks(e.target.value)}
+              rows={3}
+              placeholder="Why is this PO being moved?"
+              className="w-full resize-y rounded-lg border border-gray-300 px-3 py-2 text-sm"
+            />
+            {moveError && <p className="mt-2 text-sm text-red-600">{moveError}</p>}
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setMoveModal(null)}
+                disabled={moveLoading}
+                className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmMoveStep()}
+                disabled={moveLoading || !moveStep}
+                className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+              >
+                {moveLoading ? 'Moving…' : 'Move step'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </DashboardLayout>
   );
