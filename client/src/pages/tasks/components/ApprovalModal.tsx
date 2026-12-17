@@ -393,7 +393,7 @@ export default function ApprovalModal({
               </select>
               <p className="text-xs text-gray-500 mt-1">
                 {useAdminTargets
-                  ? 'Admin: any step — Requester (Edit PR), RFQ Entry, or approval stages.'
+                  ? 'Admin: any step — Requester, RFQ, approvals, Create PO, PO Sign, or Buyer Final Verify.'
                   : 'PR will return to the selected previous stage for action.'}
               </p>
             </div>

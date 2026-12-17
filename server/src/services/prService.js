@@ -140,7 +140,11 @@ function applyRequesterDisplay(pr, poMeta = null) {
     hasPurchaseOrder: Boolean(display.poId || pr.hasPurchaseOrder),
   };
 }
-import { applySendBackToTarget, queueSendBackNotifications } from './sendBackService.js';
+import {
+  applySendBackToTarget,
+  queueSendBackNotifications,
+  syncLatestPoForAdminTarget,
+} from './sendBackService.js';
 import { listPrAttachments, savePrAttachments } from './prAttachmentService.js';
 import { getUserPermissionCodes, isSuperAdmin } from './permissionService.js';
 
@@ -4064,17 +4068,20 @@ export async function adminSendBackPurchaseRequest(user, prId, returnTo, remarks
       admin: true,
     });
 
-    await conn.query(
-      `UPDATE purchase_orders
-       SET status = 'cancelled',
-           cancellation_reason = ?,
-           cancelled_by = ?,
-           cancelled_at = NOW(),
-           updated_at = NOW()
-       WHERE pr_id = ?
-         AND status NOT IN ('cancelled', 'rejected')`,
-      [`Send-back from workflow: ${remarksText.slice(0, 450)}`, user.id, prId]
-    );
+    const keptPoId = await syncLatestPoForAdminTarget(conn, prId, returnTo);
+    if (!keptPoId) {
+      await conn.query(
+        `UPDATE purchase_orders
+         SET status = 'cancelled',
+             cancellation_reason = ?,
+             cancelled_by = ?,
+             cancelled_at = NOW(),
+             updated_at = NOW()
+         WHERE pr_id = ?
+           AND status NOT IN ('cancelled', 'rejected')`,
+        [`Send-back from workflow: ${remarksText.slice(0, 450)}`, user.id, prId]
+      );
+    }
 
     await conn.query(
       `INSERT INTO pr_approvals (pr_id, stage, approver_id, action, remarks) VALUES (?, ?, ?, ?, ?)`,

@@ -912,6 +912,18 @@ export async function runStartupMigrations() {
   }
 
   try {
+    const { releaseOpenValueApprovalsToSign } = await import('./poService.js');
+    const released = await releaseOpenValueApprovalsToSign();
+    if (released.released) {
+      console.log(
+        `PO value approval skipped: ${released.released} PO(s) sent to SCM Manager sign`
+      );
+    }
+  } catch (err) {
+    console.warn('PO value-approval release skipped:', err.message);
+  }
+
+  try {
     const { seedPoValueApprovalMatrix } = await import('./approvalMatrixService.js');
     const seed = await seedPoValueApprovalMatrix();
     if (seed.seeded) {

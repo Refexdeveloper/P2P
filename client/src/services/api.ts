@@ -1404,6 +1404,11 @@ export const poApi = {
       method: 'POST',
       body: JSON.stringify({ remarks }),
     }),
+  adminMoveStep: (poId: number, step: string, remarks: string) =>
+    request<{ data: unknown; message: string }>(`/api/po/${poId}/admin/move-step`, {
+      method: 'POST',
+      body: JSON.stringify({ step, remarks }),
+    }),
   cancel: (
     poId: number,
     body: {

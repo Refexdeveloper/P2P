@@ -4,7 +4,13 @@ import {
   listAdminSendBackTargets,
   resolveSendBackTarget,
 } from '../utils/sendBackTargets.js';
-import { resolveScmBuyerUser, getPreferredScmManagerEmail } from '../utils/scmAssignee.js';
+import {
+  resolveScmBuyerUser,
+  getPreferredScmManagerEmail,
+  insertScmManagerPoApprovalTask,
+  insertScmBuyerVerifyTask,
+  resolveBuyerVerifyAssignee,
+} from '../utils/scmAssignee.js';
 import {
   getL1ManagerForEmail,
   getL2ManagerForEmail,
@@ -172,14 +178,79 @@ export async function applySendBackToTarget(conn, pr, returnTo, remarks, actor, 
       assignee = await resolveRoleUser(target.assignedRole, db);
     }
 
-    // SCM Buyer / SCM Manager: role-queue (null user) so any active user of that role can act
-    const roleQueued =
-      target.assignedRole === 'SCM Buyer' || target.assignedRole === 'SCM Manager';
-    await db.query(
-      `INSERT INTO workflow_tasks (pr_id, task_type, assigned_role, assigned_user_id, status, due_date)
-       VALUES (?, ?, ?, ?, 'pending', ?)`,
-      [pr.id, target.taskType, target.assignedRole, roleQueued ? null : assignee.userId, dueStr]
-    );
+    if (target.key === 'PO_SIGN') {
+      const [poRows] = await db.query(
+        `SELECT id, created_by FROM purchase_orders
+         WHERE pr_id = ? AND status <> 'rejected'
+         ORDER BY id DESC LIMIT 1`,
+        [pr.id]
+      );
+      const approver = await insertScmManagerPoApprovalTask(
+        db,
+        pr.id,
+        dueStr,
+        poRows[0]?.created_by || null
+      );
+      if (poRows[0]?.id) {
+        const [taskRows] = await db.query(
+          `SELECT id FROM workflow_tasks
+           WHERE pr_id = ? AND task_type = 'PO_APPROVAL' AND status = 'pending'
+           ORDER BY id DESC LIMIT 1`,
+          [pr.id]
+        );
+        if (taskRows[0]?.id) {
+          await db.query(`UPDATE workflow_tasks SET po_id = ? WHERE id = ?`, [
+            poRows[0].id,
+            taskRows[0].id,
+          ]);
+        }
+      }
+      assignee = {
+        userId: approver?.id || null,
+        email: approver?.email || null,
+        name: approver?.name || null,
+      };
+    } else if (target.key === 'BUYER_VERIFY') {
+      const [poRows] = await db.query(
+        `SELECT id, created_by FROM purchase_orders
+         WHERE pr_id = ? AND status <> 'rejected'
+         ORDER BY id DESC LIMIT 1`,
+        [pr.id]
+      );
+      const buyer = await resolveBuyerVerifyAssignee(
+        { created_by: poRows[0]?.created_by || null },
+        db
+      );
+      await insertScmBuyerVerifyTask(db, pr.id, dueStr, buyer?.id || null);
+      if (poRows[0]?.id) {
+        const [taskRows] = await db.query(
+          `SELECT id FROM workflow_tasks
+           WHERE pr_id = ? AND task_type = 'PO_BUYER_VERIFY' AND status = 'pending'
+           ORDER BY id DESC LIMIT 1`,
+          [pr.id]
+        );
+        if (taskRows[0]?.id) {
+          await db.query(`UPDATE workflow_tasks SET po_id = ? WHERE id = ?`, [
+            poRows[0].id,
+            taskRows[0].id,
+          ]);
+        }
+      }
+      assignee = {
+        userId: buyer?.id || null,
+        email: buyer?.email || null,
+        name: buyer?.name || null,
+      };
+    } else {
+      // SCM Buyer / SCM Manager: role-queue (null user) so any active user of that role can act
+      const roleQueued =
+        target.assignedRole === 'SCM Buyer' || target.assignedRole === 'SCM Manager';
+      await db.query(
+        `INSERT INTO workflow_tasks (pr_id, task_type, assigned_role, assigned_user_id, status, due_date)
+         VALUES (?, ?, ?, ?, 'pending', ?)`,
+        [pr.id, target.taskType, target.assignedRole, roleQueued ? null : assignee.userId, dueStr]
+      );
+    }
   }
 
   return {
@@ -292,6 +363,81 @@ export function queueSendBackNotifications(updatedPr, applyResult) {
       { ccEmails: rajeevCc }
     );
   }
+}
+
+const PO_STAGE_KEEP = new Set(['PO_SIGN', 'BUYER_VERIFY']);
+
+/**
+ * After admin moves a PR onto PO Sign or Buyer Verify, keep the latest PO
+ * and put it on that step. Other targets still cancel open POs (caller).
+ */
+export async function syncLatestPoForAdminTarget(db, prId, targetKey) {
+  if (!PO_STAGE_KEEP.has(targetKey)) return null;
+  const [rows] = await db.query(
+    `SELECT * FROM purchase_orders
+     WHERE pr_id = ? AND status <> 'rejected'
+     ORDER BY id DESC LIMIT 1`,
+    [prId]
+  );
+  const po = rows[0];
+  if (!po) {
+    throw new Error('No purchase order on this PR. Move it to Create PO first.');
+  }
+
+  if (targetKey === 'PO_SIGN') {
+    await db.query(
+      `UPDATE purchase_orders SET
+         status = 'pending_approval',
+         value_approval_status = 'skipped',
+         value_approval_level = 0,
+         signed_pdf_path = NULL,
+         signer_id = NULL,
+         signature_name = NULL,
+         signature_image_path = NULL,
+         signature_image_data = NULL,
+         signer_comments = NULL,
+         signed_at = NULL,
+         cancellation_reason = NULL,
+         cancelled_by = NULL,
+         cancelled_at = NULL,
+         vendor_acceptance_status = NULL,
+         vendor_acceptance_token = NULL,
+         vendor_acceptance_mode = NULL,
+         vendor_acceptance_remarks = NULL,
+         vendor_notified_at = NULL,
+         updated_at = NOW()
+       WHERE id = ?`,
+      [po.id]
+    );
+  } else {
+    await db.query(
+      `UPDATE purchase_orders SET
+         status = 'pending_buyer_verify',
+         cancellation_reason = NULL,
+         cancelled_by = NULL,
+         cancelled_at = NULL,
+         vendor_acceptance_status = NULL,
+         vendor_acceptance_token = NULL,
+         vendor_acceptance_mode = NULL,
+         vendor_acceptance_remarks = NULL,
+         vendor_notified_at = NULL,
+         updated_at = NOW()
+       WHERE id = ?`,
+      [po.id]
+    );
+  }
+
+  await db.query(
+    `UPDATE grn_headers SET status = 'rejected', updated_at = NOW()
+     WHERE po_id = ? AND status <> 'rejected'`,
+    [po.id]
+  );
+  await db.query(
+    `UPDATE invoices SET status = 'rejected', updated_at = NOW()
+     WHERE po_id = ? AND status <> 'rejected'`,
+    [po.id]
+  );
+  return po.id;
 }
 
 export { listSendBackTargets, resolveSendBackTarget };
