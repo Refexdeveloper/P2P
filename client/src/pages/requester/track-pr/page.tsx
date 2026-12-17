@@ -335,6 +335,31 @@ function prHasPurchaseOrder(pr: Record<string, unknown>): boolean {
   return Boolean(pr.hasPurchaseOrder || pr.poId || pr.poNumber);
 }
 
+function isCloudPurchase(pr: Record<string, unknown>): boolean {
+  const purchaseType = asText(pr.purchaseType || pr.purchase_type)
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  return purchaseType === 'sass' || purchaseType === 'saas' || purchaseType === 'cloud_subscription';
+}
+
+function personToken(value: string): string {
+  return value.toLowerCase().split(/[\s.@]+/).filter(Boolean)[0] || '';
+}
+
+function samePerson(a: string, b: string): boolean {
+  const left = personToken(a);
+  const right = personToken(b);
+  return Boolean(left && right && left === right);
+}
+
+function cloudApprovalTitle(name: string): string {
+  const token = personToken(name);
+  if (token === 'mugesh') return 'Mugesh Approval';
+  if (token === 'srivaths') return 'Srivaths Approval';
+  const first = name.trim().split(/\s+/)[0];
+  return first ? `${first} Approval` : 'User Approval';
+}
+
 function currentStageLabel(
   rawStatus: string,
   statusUI: string,
@@ -346,8 +371,8 @@ function currentStageLabel(
     if (vendor === 'it') return 'User Approval';
     const purchaseType = asText(pr.purchaseType || pr.purchase_type).toLowerCase().replace(/[\s-]+/g, '_');
     if (purchaseType === 'sass' || purchaseType === 'saas' || purchaseType === 'cloud_subscription') {
-      const ui = asText(statusUI).replace(/^Pending\s+/i, '').trim();
-      return ui || 'User Approval';
+      const pending = personName(pr.currentApprover) || personName(pr.approvalUserName);
+      return pending ? cloudApprovalTitle(pending) : 'User Approval';
     }
     return functional ? 'User Approval' : 'L1 Manager Approval';
   }
@@ -612,15 +637,20 @@ function buildTimeline(pr: Record<string, unknown>): TimelineStage[] {
     else if (action.includes('return') || action.includes('rework')) stageStatus = 'returned';
 
     // Avoid duplicate consecutive same stage labels
+    const approverName = asText(h.user || h.approver, 'Approver');
+    if (isCloudPurchase(pr) && /user approval|l1 manager/i.test(stageName)) {
+      stageName = cloudApprovalTitle(approverName);
+    }
     const last = stages[stages.length - 1];
     if (
       last &&
       last.stage === stageName &&
+      last.approver === approverName &&
       last.status === 'completed' &&
       stageStatus === 'completed'
     ) {
       last.date = dateOnly || last.date;
-      last.approver = asText(h.user || h.approver, last.approver);
+      last.approver = approverName || last.approver;
       if (h.remarks) last.remarks = asText(h.remarks);
       prevDate = dateOnly || prevDate;
       continue;
@@ -629,7 +659,7 @@ function buildTimeline(pr: Record<string, unknown>): TimelineStage[] {
     stages.push({
       stage: stageName,
       date: dateOnly || '',
-      approver: asText(h.user || h.approver, 'Approver'),
+      approver: approverName,
       status: stageStatus,
       remarks: asText(h.remarks),
       sla: computeSla(prevDate || dateOnly, dateOnly, stageStatus),
@@ -637,7 +667,21 @@ function buildTimeline(pr: Record<string, unknown>): TimelineStage[] {
     prevDate = dateOnly || prevDate;
   }
 
-  const currentLabel = currentStageLabel(rawStatus, asText(pr.statusUI), pr);
+  let currentLabel = currentStageLabel(rawStatus, asText(pr.statusUI), pr);
+  let currentApprover = approverForCurrentStage(pr, rawStatus);
+  if (isCloudPurchase(pr) && rawStatus === 'PENDING_HOD_APPROVAL') {
+    const lastDone = [...stages].reverse().find((s) => s.status === 'completed' && s.approver);
+    const arrow = String(lastDone?.remarks || '').match(/→\s*([^[\]]+)/);
+    const nextName = arrow?.[1]?.trim() || '';
+    if (
+      nextName &&
+      lastDone &&
+      (!currentApprover || currentApprover === '—' || samePerson(lastDone.approver, currentApprover))
+    ) {
+      currentApprover = nextName;
+    }
+    if (currentApprover && currentApprover !== '—') currentLabel = cloudApprovalTitle(currentApprover);
+  }
   const terminal = ['APPROVED', 'REJECTED', 'RETURNED', 'DRAFT'].includes(rawStatus);
   const functionalStillOpen =
     rawStatus === 'APPROVED' && isFunctionalFlow(pr) && !prHasPurchaseOrder(pr);
@@ -652,8 +696,8 @@ function buildTimeline(pr: Record<string, unknown>): TimelineStage[] {
     const nextApproverSameStage =
       alreadyCompleted &&
       rawStatus === 'PENDING_HOD_APPROVAL' &&
-      isFunctionalFlow(pr);
-    const currentApprover = approverForCurrentStage(pr, rawStatus);
+      isFunctionalFlow(pr) &&
+      !isCloudPurchase(pr);
     if (!alreadyCurrent && (!alreadyCompleted || nextApproverSameStage)) {
       stages.push({
         stage: currentLabel,
@@ -909,6 +953,8 @@ export default function TrackPRPage() {
   const [error, setError] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [requestTypeFilter, setRequestTypeFilter] = useState<RequestTypeFilter>('all');
+  const [requesterFilter, setRequesterFilter] = useState('all');
+  const [requesterOptions, setRequesterOptions] = useState<Array<{ id: number; name: string }>>([]);
   const [searchParams] = useSearchParams();
   const urlSearch = String(searchParams.get('q') || searchParams.get('search') || '');
   const [searchQuery, setSearchQuery] = useState(urlSearch);
@@ -1073,7 +1119,7 @@ export default function TrackPRPage() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [statusFilter, requestTypeFilter, debouncedSearch, dateFrom, dateTo]);
+  }, [statusFilter, requestTypeFilter, requesterFilter, debouncedSearch, dateFrom, dateTo]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1084,6 +1130,7 @@ export default function TrackPRPage() {
         search: debouncedSearch || undefined,
         status: statusFilter,
         requestType: requestTypeFilter,
+        requesterId: requesterFilter !== 'all' ? requesterFilter : undefined,
         dateFrom: dateFrom || undefined,
         dateTo: dateTo || undefined,
         scope: 'requester',
@@ -1093,7 +1140,10 @@ export default function TrackPRPage() {
       setRows(list.map(mapApiPr));
       setDetailedKeys(new Set());
       setExpandedRow(null);
-      if (res.meta) setMeta(res.meta);
+      if (res.meta) {
+        setMeta(res.meta);
+        if (res.meta.requesters?.length) setRequesterOptions(res.meta.requesters);
+      }
       setError('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load purchase requests');
@@ -1101,7 +1151,7 @@ export default function TrackPRPage() {
     } finally {
       setLoading(false);
     }
-  }, [currentPage, statusFilter, requestTypeFilter, debouncedSearch, dateFrom, dateTo]);
+  }, [currentPage, statusFilter, requestTypeFilter, requesterFilter, debouncedSearch, dateFrom, dateTo]);
 
   useEffect(() => {
     load();
@@ -1212,6 +1262,18 @@ export default function TrackPRPage() {
                 <option value="Opex">Opex</option>
                 <option value="Service">Service</option>
               </select>
+              <select
+                value={requesterFilter}
+                onChange={(e) => setRequesterFilter(e.target.value)}
+                className={`${softInput} w-auto min-w-[180px] cursor-pointer`}
+              >
+                <option value="all">All Requesters</option>
+                {requesterOptions.map((person) => (
+                  <option key={person.id} value={String(person.id)}>
+                    {person.name}
+                  </option>
+                ))}
+              </select>
               <label className="flex items-center gap-2 text-xs font-semibold text-slate-500">
                 From
                 <input
@@ -1235,6 +1297,7 @@ export default function TrackPRPage() {
                 onClick={() => {
                   setStatusFilter('all');
                   setRequestTypeFilter('all');
+                  setRequesterFilter('all');
                   setSearchQuery('');
                   setDateFrom('');
                   setDateTo('');

@@ -140,7 +140,22 @@ function applyRequesterDisplay(pr, poMeta = null) {
       purchaseType
     );
     if (isSassPurchaseType(purchaseType) && pr.status === PR_STATUS.PENDING_HOD_APPROVAL) {
-      statusUI = cloudSubscriptionPendingLabel(pr.approvalUserEmail, pr.approvalUserName);
+      const pendingName = pr.pendingAssigneeName || pr.currentApprover?.name || pr.approvalUserName;
+      const pendingEmail = pr.pendingAssigneeEmail || pr.currentApprover?.email || pr.approvalUserEmail;
+      const hint = latestApprovalHint(pr);
+      const routed = cloudRoutedApproverName(hint.remarks, hint.approver, pendingName);
+      statusUI = cloudSubscriptionPendingLabel(routed ? '' : pendingEmail, routed || pendingName);
+      if (routed) {
+        pr = {
+          ...pr,
+          currentApprover: {
+            ...(pr.currentApprover || {}),
+            name: routed,
+            email: '',
+            role: '',
+          },
+        };
+      }
     }
     return {
       ...pr,
@@ -175,10 +190,43 @@ function clipText(value, max) {
   return String(value || '').trim().slice(0, max);
 }
 
+function personToken(value) {
+  return (
+    String(value || '')
+      .toLowerCase()
+      .split(/[\s.@]+/)
+      .filter(Boolean)[0] || ''
+  );
+}
+
+function samePersonName(a, b) {
+  const left = personToken(a);
+  const right = personToken(b);
+  return Boolean(left && right && left === right);
+}
+
+/** "user approval → Mugesh" when the open task is still the person who just approved. */
+function cloudRoutedApproverName(remarks, lastApproverName, pendingName) {
+  const match = String(remarks || '').match(/→\s*([^[\]]+)/);
+  const next = match ? String(match[1]).trim() : '';
+  if (!next || samePersonName(next, lastApproverName)) return '';
+  if (pendingName && !samePersonName(pendingName, lastApproverName)) return '';
+  return next;
+}
+
+function latestApprovalHint(pr) {
+  if (pr.lastApprovalRemarks) {
+    return { remarks: pr.lastApprovalRemarks, approver: pr.lastApproverName || '' };
+  }
+  const history = Array.isArray(pr.approvalHistory) ? pr.approvalHistory : [];
+  const last = [...history].reverse().find((entry) => /approve/i.test(String(entry?.status || entry?.action || '')));
+  return { remarks: last?.remarks || '', approver: last?.user || last?.approver || '' };
+}
+
 function cloudSubscriptionPendingLabel(email, name) {
   const who = String(email || '').trim().toLowerCase();
-  if (who === SASS_MUGESH_EMAIL.toLowerCase()) return 'Pending Mugesh Approval';
-  if (who === SASS_L2_EMAIL.toLowerCase()) return 'Pending Srivaths Approval';
+  if (who === SASS_MUGESH_EMAIL.toLowerCase() || personToken(name) === 'mugesh') return 'Pending Mugesh Approval';
+  if (who === SASS_L2_EMAIL.toLowerCase() || personToken(name) === 'srivaths') return 'Pending Srivaths Approval';
   const full = String(name || '').trim();
   if (!full) return 'Pending User Approval';
   const label = `Pending ${full} Approval`;
@@ -463,8 +511,8 @@ function formatPrApprovalStage(stage, prFlow = 'standard', purchaseType = 'purch
   if (isSassPurchaseType(purchaseType)) {
     const sassLabels = {
       SUBMITTED: 'PR Submitted',
-      HOD_REVIEW: 'L1 Manager Approval',
-      PR_MANAGER_REVIEW: 'L2 Manager Approval (Srivaths)',
+      HOD_REVIEW: 'User Approval',
+      PR_MANAGER_REVIEW: 'Srivaths Approval',
       CFO_REVIEW: 'Mugesh Approval',
       SASS_INVOICE_UPLOAD: 'Mugesh Invoice Upload',
     };
@@ -2467,6 +2515,7 @@ export async function listRequesterPurchaseRequests(user, filters = {}) {
   const search = String(filters.search || '').trim();
   const statusGroup = String(filters.status || 'all').toLowerCase();
   const requestType = String(filters.requestType || 'all');
+  const requesterId = Number(filters.requesterId) || 0;
   const dateFrom = String(filters.dateFrom || '').trim();
   const dateTo = String(filters.dateTo || '').trim();
   const involvedOnly =
@@ -2514,6 +2563,11 @@ export async function listRequesterPurchaseRequests(user, filters = {}) {
     params.push(requestType);
   }
 
+  if (requesterId) {
+    where += ' AND pr.requester_id = ?';
+    params.push(requesterId);
+  }
+
   if (search) {
     const like = `%${search}%`;
     where += ` AND (
@@ -2552,7 +2606,24 @@ export async function listRequesterPurchaseRequests(user, filters = {}) {
             d.name AS department_name, u.name AS requester_name,
             au.name AS approval_user_name, au.email AS approval_user_email,
             e.name AS entity_name, e.code AS entity_code, e.cost_center AS entity_cost_center,
-            (SELECT COUNT(*) FROM pr_line_items pli WHERE pli.pr_id = pr.id) AS item_count
+            (SELECT COUNT(*) FROM pr_line_items pli WHERE pli.pr_id = pr.id) AS item_count,
+            (SELECT pa.remarks FROM pr_approvals pa
+              WHERE pa.pr_id = pr.id AND pa.action = 'approve'
+              ORDER BY pa.id DESC LIMIT 1) AS last_approval_remarks,
+            (SELECT ua.name FROM pr_approvals pa
+              JOIN users ua ON ua.id = pa.approver_id
+              WHERE pa.pr_id = pr.id AND pa.action = 'approve'
+              ORDER BY pa.id DESC LIMIT 1) AS last_approver_name,
+            (SELECT pu.name FROM workflow_tasks wt
+              JOIN users pu ON pu.id = wt.assigned_user_id
+              WHERE wt.pr_id = pr.id AND wt.status = 'pending'
+                AND wt.task_type IN ('PR_APPROVAL', 'INVOICE_UPLOAD')
+              ORDER BY wt.id DESC LIMIT 1) AS pending_assignee_name,
+            (SELECT pu.email FROM workflow_tasks wt
+              JOIN users pu ON pu.id = wt.assigned_user_id
+              WHERE wt.pr_id = pr.id AND wt.status = 'pending'
+                AND wt.task_type IN ('PR_APPROVAL', 'INVOICE_UPLOAD')
+              ORDER BY wt.id DESC LIMIT 1) AS pending_assignee_email
      ${fromSql}
      ORDER BY COALESCE(pr.submitted_at, pr.created_at) DESC, pr.id DESC
      LIMIT ? OFFSET ?`,
@@ -2595,7 +2666,13 @@ export async function listRequesterPurchaseRequests(user, filters = {}) {
       currentStage: row.current_stage,
       items: Number(row.item_count || 0),
       requestType: row.request_type,
-      currentApprover: null,
+      lastApprovalRemarks: row.last_approval_remarks || '',
+      lastApproverName: row.last_approver_name || '',
+      pendingAssigneeName: row.pending_assignee_name || '',
+      pendingAssigneeEmail: row.pending_assignee_email || '',
+      currentApprover: row.pending_assignee_name
+        ? { name: row.pending_assignee_name, email: row.pending_assignee_email || '', role: '' }
+        : null,
       l1Manager: null,
       scmBuyer: null,
       },
@@ -2604,6 +2681,25 @@ export async function listRequesterPurchaseRequests(user, filters = {}) {
     return toRequesterDashboardFormat(enriched);
   });
 
+  let requesterWhere = 'WHERE 1=1';
+  const requesterParams = [];
+  if (involvedOnly && !isSuperAdmin(user.role)) {
+    const inv = buildPrInvolvementFilterSql(user);
+    requesterWhere += inv.clause;
+    requesterParams.push(...inv.params);
+  } else if (user.role === 'Requester' || user.role === 'HR') {
+    requesterWhere += ' AND pr.requester_id = ?';
+    requesterParams.push(user.id);
+  }
+  const [requesterRows] = await pool.query(
+    `SELECT DISTINCT u.id, u.name
+     FROM purchase_requests pr
+     JOIN users u ON u.id = pr.requester_id
+     ${requesterWhere}
+     ORDER BY u.name ASC`,
+    requesterParams
+  );
+
   return {
     data,
     meta: {
@@ -2611,6 +2707,7 @@ export async function listRequesterPurchaseRequests(user, filters = {}) {
       pageSize,
       total,
       totalPages: Math.max(1, Math.ceil(total / pageSize) || 1),
+      requesters: requesterRows.map((row) => ({ id: Number(row.id), name: row.name || '' })),
     },
   };
 }

@@ -108,6 +108,7 @@ router.get('/', async (req, res) => {
         search: req.query.search,
         status: req.query.status,
         requestType: req.query.requestType,
+        requesterId: req.query.requesterId,
         dateFrom: req.query.dateFrom,
         dateTo: req.query.dateTo,
         involvedOnly:

@@ -277,6 +277,7 @@ export type RequesterPrListParams = {
   search?: string;
   status?: string;
   requestType?: string;
+  requesterId?: number | string;
   dateFrom?: string;
   dateTo?: string;
   scope?: 'requester';
@@ -288,6 +289,7 @@ export type RequesterPrListMeta = {
   pageSize: number;
   total: number;
   totalPages: number;
+  requesters?: Array<{ id: number; name: string }>;
 };
 
 export type PrAttachmentRecord = {
@@ -317,6 +319,9 @@ export const prApi = {
     if (params?.search) qs.set('search', params.search);
     if (params?.status && params.status !== 'all') qs.set('status', params.status);
     if (params?.requestType && params.requestType !== 'all') qs.set('requestType', params.requestType);
+    if (params?.requesterId && String(params.requesterId) !== 'all') {
+      qs.set('requesterId', String(params.requesterId));
+    }
     if (params?.dateFrom) qs.set('dateFrom', params.dateFrom);
     if (params?.dateTo) qs.set('dateTo', params.dateTo);
     if (params?.scope) qs.set('scope', params.scope);
