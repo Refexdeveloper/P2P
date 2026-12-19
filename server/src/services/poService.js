@@ -946,16 +946,137 @@ async function assignOfficialPoNumberIfNeeded({
   });
 }
 
+async function recommendationPrIds(prId) {
+  const ids = [Number(prId)].filter(Boolean);
+  try {
+    const [rows] = await pool.query(
+      `SELECT b.primary_pr_id
+       FROM rfq_bundle_members bm
+       JOIN rfq_bundles b ON b.id = bm.bundle_id
+       WHERE bm.pr_id = ?
+       LIMIT 1`,
+      [prId]
+    );
+    const primary = Number(rows[0]?.primary_pr_id || 0);
+    if (primary && !ids.includes(primary)) ids.push(primary);
+  } catch {
+    /* bundle tables may be absent on an older database */
+  }
+  return ids;
+}
+
+async function savedRecommendedInvitationId(prId) {
+  const [configRows] = await pool.query(
+    `SELECT recommended_invitation_id FROM rfq_configs WHERE pr_id = ? LIMIT 1`,
+    [prId]
+  );
+  return Number(configRows[0]?.recommended_invitation_id || 0);
+}
+
+/** Quoted vendor with the lowest latest submitted price, used when no winner was saved. */
+async function quotedInvitationId(prIds) {
+  if (!prIds.length) return 0;
+  const placeholders = prIds.map(() => '?').join(',');
+  const [quoted] = await pool.query(
+    `SELECT ri.id
+     FROM rfq_invitations ri
+     JOIN vendor_quotation_submissions vqs ON vqs.id = (
+       SELECT s.id
+       FROM vendor_quotation_submissions s
+       WHERE s.rfq_invitation_id = ri.id AND s.status = 'submitted'
+       ORDER BY s.round DESC, s.id DESC
+       LIMIT 1
+     )
+     WHERE ri.pr_id IN (${placeholders})
+     ORDER BY vqs.quoted_price ASC, ri.id ASC
+     LIMIT 1`,
+    prIds
+  );
+  if (quoted[0]?.id) return Number(quoted[0].id);
+  const [anyInv] = await pool.query(
+    `SELECT id FROM rfq_invitations
+     WHERE pr_id IN (${placeholders}) AND TRIM(IFNULL(vendor_name, '')) <> ''
+     ORDER BY id ASC
+     LIMIT 1`,
+    prIds
+  );
+  return Number(anyInv[0]?.id || 0);
+}
+
+async function persistRecommendedInvitation(prId, invitationId) {
+  const id = Number(invitationId) || 0;
+  if (!id) return;
+  const [cfg] = await pool.query(`SELECT pr_id, recommended_invitation_id FROM rfq_configs WHERE pr_id = ? LIMIT 1`, [
+    prId,
+  ]);
+  if (cfg.length) {
+    if (!cfg[0].recommended_invitation_id) {
+      await pool.query(
+        `UPDATE rfq_configs SET recommended_invitation_id = ?, updated_at = NOW() WHERE pr_id = ?`,
+        [id, prId]
+      );
+    }
+    return;
+  }
+  await pool.query(
+    `INSERT INTO rfq_configs (pr_id, field_definitions, recommended_invitation_id)
+     VALUES (?, ?, ?)`,
+    [prId, JSON.stringify([]), id]
+  );
+}
+
 async function getRecommendedVendor(prId) {
-  const [configRows] = await pool.query(`SELECT recommended_invitation_id FROM rfq_configs WHERE pr_id = ?`, [prId]);
-  if (!configRows.length || !configRows[0].recommended_invitation_id) {
+  const prIds = await recommendationPrIds(prId);
+  let invitationId = 0;
+  for (const id of prIds) {
+    invitationId = await savedRecommendedInvitationId(id);
+    if (invitationId) break;
+  }
+  if (!invitationId) invitationId = await quotedInvitationId(prIds);
+  if (!invitationId) {
     throw new Error('No recommended vendor found for this PR');
   }
-  const [inv] = await pool.query(`SELECT * FROM rfq_invitations WHERE id = ?`, [
-    configRows[0].recommended_invitation_id,
-  ]);
+  const [inv] = await pool.query(`SELECT * FROM rfq_invitations WHERE id = ?`, [invitationId]);
   if (!inv.length) throw new Error('Recommended vendor invitation not found');
+  await persistRecommendedInvitation(prId, inv[0].id).catch(() => {});
   return inv[0];
+}
+
+function quoteLinesFromSubmission(customFields) {
+  let parsed = customFields;
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      parsed = null;
+    }
+  }
+  return Array.isArray(parsed?.quoteLineItems) ? parsed.quoteLineItems : [];
+}
+
+function applyQuotePricesToLineItems(lineItems, quoteLines) {
+  if (!Array.isArray(lineItems) || !lineItems.length || !quoteLines.length) return lineItems;
+  return lineItems.map((li, index) => {
+    const current = Number(li.unitCost ?? li.unitPrice) || 0;
+    if (current > 0) return li;
+    const id = String(li.id ?? '');
+    const desc = String(li.description || li.itemName || '')
+      .trim()
+      .toLowerCase();
+    const hit =
+      quoteLines.find((line) => String(line.lineItemId ?? line.id ?? '') === id) ||
+      quoteLines.find((line) => {
+        const label = String(line.description || line.itemName || '')
+          .trim()
+          .toLowerCase();
+        return Boolean(desc) && label === desc;
+      }) ||
+      (quoteLines.length === lineItems.length ? quoteLines[index] : null);
+    const unit = Number(hit?.quotedUnitPrice ?? hit?.unitPrice) || 0;
+    if (!(unit > 0)) return li;
+    const qty = Number(li.quantity) || 0;
+    return { ...li, unitCost: unit, unitPrice: unit, total: qty * unit };
+  });
 }
 
 function vendorNameKey(value) {
@@ -1727,13 +1848,16 @@ export async function getPoCreateContext(user, prId) {
 
   const vendor = await getRecommendedVendor(prId);
   const [subRows] = await pool.query(
-    `SELECT payment_terms, delivery_terms, quoted_price FROM vendor_quotation_submissions
+    `SELECT payment_terms, delivery_terms, quoted_price, custom_fields FROM vendor_quotation_submissions
      WHERE rfq_invitation_id = ? AND status = 'submitted' ORDER BY round DESC LIMIT 1`,
     [vendor.id]
   );
   const quote = subRows[0] || {};
 
-  const lineItems = await lookupUnitsFromItemMaster(pr.lineItems || []);
+  const lineItems = applyQuotePricesToLineItems(
+    await lookupUnitsFromItemMaster(pr.lineItems || []),
+    quoteLinesFromSubmission(quote.custom_fields)
+  );
 
   let draftSql = `SELECT id FROM purchase_orders WHERE pr_id = ? AND status = 'draft'`;
   const draftParams = [prId];
