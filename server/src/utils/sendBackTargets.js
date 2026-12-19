@@ -161,6 +161,18 @@ export const SEND_BACK_TARGET_DEFS = {
     poStatus: 'pending_approval',
     poSignStep: 'mugesh',
   },
+  PO_SUSMITHA_SIGN: {
+    key: 'PO_SUSMITHA_SIGN',
+    label: 'Susmitha Sign & Upload',
+    status: PR_STATUS.APPROVED,
+    stage: STAGE.PO_CREATED,
+    taskType: 'PO_MUGESH_SIGN',
+    assignedRole: 'CFO',
+    resetRfqSubmit: false,
+    resetRfqFinalize: false,
+    poStatus: 'pending_approval',
+    poSignStep: 'mugesh',
+  },
   PO_REQUESTER_VERIFY: {
     key: 'PO_REQUESTER_VERIFY',
     label: 'Requester Buyer Final Verify',
@@ -263,6 +275,7 @@ const ADMIN_ANY_STEP_KEYS = [
   'REQUESTER_PO',
   'PO_MANAGER_SIGN',
   'PO_MUGESH_SIGN',
+  'PO_SUSMITHA_SIGN',
   'PO_BUYER_VERIFY',
   'PO_REQUESTER_VERIFY',
 ];
@@ -296,6 +309,7 @@ const ADMIN_REQUESTER_PO_STEP_KEYS = [
   'CFO_VENDOR',
   'REQUESTER_PO',
   'PO_MUGESH_SIGN',
+  'PO_SUSMITHA_SIGN',
   'PO_REQUESTER_VERIFY',
 ];
 

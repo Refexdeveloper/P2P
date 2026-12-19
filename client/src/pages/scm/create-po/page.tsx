@@ -4186,6 +4186,7 @@ export default function CreatePOPage() {
         poNumber: isDraftLikePoNumber(poNumber) ? undefined : poNumber.trim() || undefined,
         scmManagerEmail: user?.role === 'Requester' ? undefined : scmManager?.email || undefined,
         requesterPoSignerEmail: requesterSendsToMugesh ? requesterPoSigner.email : undefined,
+        requesterPoSignerName: requesterSendsToMugesh ? requesterPoSigner.name : undefined,
       };
 
       if (isManualPoFlow) {
@@ -4270,10 +4271,10 @@ export default function CreatePOPage() {
           if (saved?.poNumber) setPoNumber(String(saved.poNumber));
           const mgr = scmManager?.name || 'Rajeev V';
           alert(
-            updateRes.message ||
-              (requesterSendsToMugesh
-                ? `${saved?.poNumber || poNumber || docLabel} sent to ${requesterPoSigner.name} for sign and upload`
-                : `${saved?.poNumber || poNumber || docLabel} ${isRejectedEdit ? 'resent' : 'sent'} to SCM Manager (${mgr}) for sign / approval`)
+            requesterSendsToMugesh
+              ? `${saved?.poNumber || poNumber || docLabel} sent to ${requesterPoSigner.name} for sign and upload`
+              : updateRes.message ||
+                  `${saved?.poNumber || poNumber || docLabel} ${isRejectedEdit ? 'resent' : 'sent'} to SCM Manager (${mgr}) for sign / approval`
           );
           navigate('/scm/create-po');
           return;
@@ -4299,10 +4300,10 @@ export default function CreatePOPage() {
       if (statusAfter === 'pending_approval' || statusAfter === 'pendingapproval') {
         const mgr = scmManager?.name || 'Rajeev V';
         alert(
-          res.message ||
-            (requesterSendsToMugesh
-              ? `${data.poNumber || docLabel} sent to ${requesterPoSigner.name} for sign and upload`
-              : `${data.poNumber || docLabel} sent to SCM Manager (${mgr}) for sign / approval`)
+          requesterSendsToMugesh
+            ? `${data.poNumber || docLabel} sent to ${requesterPoSigner.name} for sign and upload`
+            : res.message ||
+                `${data.poNumber || docLabel} sent to SCM Manager (${mgr}) for sign / approval`
         );
       }
       try {

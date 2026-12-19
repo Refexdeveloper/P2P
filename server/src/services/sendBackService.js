@@ -21,10 +21,20 @@ import {
 } from './refexOneService.js';
 import { queuePrApprovalPendingNotification, queuePostRfqActionNotification } from './emailService.js';
 import { isItVendorSelection } from '../utils/constants.js';
+import { SUSMITHA_EMAIL } from '../templates/emailUtils.js';
 import {
   NEW_JOINERS_RFQ_EMAIL,
   resolveNewJoinersRfqAssignee,
 } from './newJoinersLaptopWorkflow.js';
+
+async function resolvePoSignerAssignee(email, name, db) {
+  const userId = await ensureApproverUser({ email, name }, 'CFO');
+  const [rows] = await db.query(`SELECT id, email, name FROM users WHERE id = ? LIMIT 1`, [userId]);
+  if (rows[0]) {
+    return { userId: rows[0].id, email: rows[0].email, name: rows[0].name || name };
+  }
+  return { userId, email, name };
+}
 
 async function resolveHodUser(requesterEmail, departmentId) {
   let l1 = null;
@@ -165,7 +175,7 @@ export async function applySendBackToTarget(conn, pr, returnTo, remarks, actor, 
     await db.query(`UPDATE rfq_configs SET ${sets.join(', ')} WHERE pr_id = ?`, params);
   }
 
-  if (target.key === 'REQUESTER_PO') {
+  if (target.key === 'REQUESTER_PO' || target.key === 'PO_SUSMITHA_SIGN') {
     await db.query(
       `UPDATE purchase_requests SET po_creation_by = 'requester', status = ?, current_stage = ?, updated_at = NOW() WHERE id = ?`,
       [newStatus, newStage, pr.id]
@@ -264,29 +274,29 @@ export async function applySendBackToTarget(conn, pr, returnTo, remarks, actor, 
           ? NEW_JOINERS_RFQ_EMAIL
           : requester?.email || '';
       assignee = await resolveL2User(l2Email, pr.department_id);
+    } else if (target.key === 'PO_SUSMITHA_SIGN') {
+      assignee = await resolvePoSignerAssignee(SUSMITHA_EMAIL, 'Susmitha S', db);
     } else if (target.key === 'PO_MUGESH_SIGN') {
-      const [priorRows] = await db.query(
-        `SELECT u.id, u.email, u.name
-         FROM workflow_tasks wt
-         JOIN users u ON u.id = wt.assigned_user_id
-         WHERE wt.pr_id = ? AND wt.task_type = 'PO_MUGESH_SIGN'
-         ORDER BY wt.id DESC
-         LIMIT 1`,
-        [pr.id]
-      );
-      const priorEmail = String(priorRows[0]?.email || '').toLowerCase();
-      const keepPrior =
-        priorEmail.includes('susmitha.s@') || priorEmail.includes('mugesh.m@') ? priorRows[0] : null;
-      if (keepPrior) {
-        assignee = { userId: keepPrior.id, email: keepPrior.email, name: keepPrior.name };
+      if (admin) {
+        assignee = await resolvePoSignerAssignee(SASS_MUGESH_EMAIL, 'Mugesh', db);
       } else {
-        const [mugeshRows] = await db.query(
-          `SELECT id, email, name FROM users WHERE LOWER(email) = LOWER(?) AND is_active = 1 LIMIT 1`,
-          [SASS_MUGESH_EMAIL]
+        const [priorRows] = await db.query(
+          `SELECT u.id, u.email, u.name
+           FROM workflow_tasks wt
+           JOIN users u ON u.id = wt.assigned_user_id
+           WHERE wt.pr_id = ? AND wt.task_type = 'PO_MUGESH_SIGN'
+           ORDER BY wt.id DESC
+           LIMIT 1`,
+          [pr.id]
         );
-        assignee = mugeshRows[0]
-          ? { userId: mugeshRows[0].id, email: mugeshRows[0].email, name: mugeshRows[0].name }
-          : { userId: null, email: SASS_MUGESH_EMAIL, name: 'Mugesh' };
+        const priorEmail = String(priorRows[0]?.email || '').toLowerCase();
+        const keepPrior =
+          priorEmail.includes('susmitha.s@') || priorEmail.includes('mugesh.m@') ? priorRows[0] : null;
+        if (keepPrior) {
+          assignee = { userId: keepPrior.id, email: keepPrior.email, name: keepPrior.name };
+        } else {
+          assignee = await resolvePoSignerAssignee(SASS_MUGESH_EMAIL, 'Mugesh', db);
+        }
       }
     } else {
       assignee = await resolveRoleUser(target.assignedRole, db);

@@ -132,6 +132,32 @@ function applyRequesterDisplay(pr, poMeta = null) {
     purchaseType,
     pr.currentStage || pr.current_stage || null
   );
+  const requesterPo = String(pr.poCreationBy || pr.po_creation_by || 'scm') === 'requester';
+  const poStatusNow = String(poMeta?.status || pr.poStatus || '');
+  if (requesterPo && poStatusNow === 'pending_approval') {
+    const pendingName = String(
+      pr.pendingAssigneeName || pr.currentApprover?.name || ''
+    ).trim();
+    const pendingEmail = String(
+      pr.pendingAssigneeEmail || pr.currentApprover?.email || ''
+    ).toLowerCase();
+    const signerName = pendingEmail.includes('susmitha') || /susmitha/i.test(pendingName)
+      ? pendingName || 'Susmitha S'
+      : pendingEmail.includes('mugesh') || /mugesh/i.test(pendingName)
+        ? pendingName || 'Mugesh'
+        : pendingName || 'PO Approver';
+    return {
+      ...pr,
+      statusFrontend: 'pending_approval',
+      statusUI: `Pending ${signerName} Sign & Upload`,
+      poId: poMeta?.id ? Number(poMeta.id) : pr.poId || null,
+      poNumber: poMeta?.poNumber || pr.poNumber || '',
+      poStatus: poStatusNow,
+      poDocumentAvailable: false,
+      poSentBack: false,
+      hasPurchaseOrder: Boolean(poMeta?.id || pr.hasPurchaseOrder || pr.poId),
+    };
+  }
   if (isInvoiceFlow) {
     let statusUI = mapStatusToManagerUI(
       pr.status,
@@ -2252,8 +2278,20 @@ async function buildApprovalProgress(row, pr) {
       'Create PO',
       row.po_creation_by === 'requester' ? requesterName : scmBuyerName
     );
-    add('po_sign', 'SCM Manager PO Sign', scmManagerName);
-    add('buyer_verify', 'Buyer Final Verify', scmBuyerName);
+    if (row.po_creation_by === 'requester') {
+      const signerEmail = String(task?.user_email || '').toLowerCase();
+      const signerName = String(task?.user_name || '').trim();
+      const susmitha = signerEmail.includes('susmitha.s@') || /susmitha/i.test(signerName);
+      add(
+        'po_sign',
+        susmitha ? 'Susmitha Sign & Upload' : 'Mugesh Sign & Upload',
+        signerName || (susmitha ? 'Susmitha S' : 'Mugesh')
+      );
+      add('buyer_verify', 'Requester Buyer Final Verify', requesterName);
+    } else {
+      add('po_sign', 'SCM Manager PO Sign', scmManagerName);
+      add('buyer_verify', 'Buyer Final Verify', scmBuyerName);
+    }
     add('vendor_acceptance', 'Vendor PO Acceptance', requesterName);
     if (!isWorkOrder) add('grn', 'GRN (Goods Receipt)', requesterName);
     add('invoice_entry', 'Vendor Invoice Upload', requesterName);
@@ -2617,12 +2655,12 @@ export async function listRequesterPurchaseRequests(user, filters = {}) {
             (SELECT pu.name FROM workflow_tasks wt
               JOIN users pu ON pu.id = wt.assigned_user_id
               WHERE wt.pr_id = pr.id AND wt.status = 'pending'
-                AND wt.task_type IN ('PR_APPROVAL', 'INVOICE_UPLOAD')
+                AND wt.task_type IN ('PR_APPROVAL', 'INVOICE_UPLOAD', 'PO_MUGESH_SIGN', 'PO_APPROVAL', 'PO_BUYER_VERIFY')
               ORDER BY wt.id DESC LIMIT 1) AS pending_assignee_name,
             (SELECT pu.email FROM workflow_tasks wt
               JOIN users pu ON pu.id = wt.assigned_user_id
               WHERE wt.pr_id = pr.id AND wt.status = 'pending'
-                AND wt.task_type IN ('PR_APPROVAL', 'INVOICE_UPLOAD')
+                AND wt.task_type IN ('PR_APPROVAL', 'INVOICE_UPLOAD', 'PO_MUGESH_SIGN', 'PO_APPROVAL', 'PO_BUYER_VERIFY')
               ORDER BY wt.id DESC LIMIT 1) AS pending_assignee_email
      ${fromSql}
      ORDER BY COALESCE(pr.submitted_at, pr.created_at) DESC, pr.id DESC
@@ -7018,6 +7056,7 @@ export function toRequesterDashboardFormat(pr) {
     requesterId: pr.requesterId || null,
     vendorSelection: pr.vendorSelection,
     prFlow: pr.prFlow,
+    poCreationBy: pr.poCreationBy === 'requester' ? 'requester' : 'scm',
     currentStage: pr.currentStage,
     currentApprover: pr.currentApprover || null,
     l1Manager: pr.l1Manager || null,

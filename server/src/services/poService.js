@@ -64,7 +64,11 @@ function normalizeRequesterPoSignerEmail(raw) {
   const email = String(raw || '')
     .trim()
     .toLowerCase();
-  if (email === String(SUSMITHA_EMAIL).toLowerCase() || email.includes('susmitha.s@')) {
+  if (
+    email === String(SUSMITHA_EMAIL).toLowerCase() ||
+    email.includes('susmitha.s@') ||
+    email.includes('susmitha')
+  ) {
     return String(SUSMITHA_EMAIL).toLowerCase();
   }
   return String(SASS_MUGESH_EMAIL).toLowerCase();
@@ -2737,6 +2741,7 @@ async function assignRequesterPoMugesh(conn, poRow, actor, body = {}) {
     body?.requester_po_signer_email ||
     body?.poSignerEmail ||
     body?.signerEmail ||
+    body?.requesterPoSignerName ||
     '';
   const preferredEmail =
     requestedEmail || (await previousRequesterPoSignerEmail(poRow.pr_id, conn)) || SASS_MUGESH_EMAIL;
@@ -3102,6 +3107,11 @@ export async function createPurchaseOrder(user, prId, body) {
     po.pdfPath = fileName;
     } catch (pdfErr) {
       console.warn(`PO PDF after create failed for ${poNumber}:`, pdfErr.message);
+    }
+
+    if (requesterSign?.mugesh) {
+      po.poSignerName = requesterSign.display?.name || requesterSign.mugesh.name || '';
+      po.poSignerEmail = requesterSign.mugesh.email || '';
     }
 
     if (!skipApproval && requesterSign?.mugesh) {
@@ -6461,6 +6471,9 @@ export async function updatePurchaseOrder(user, poId, body) {
   }
 
   if (requesterL1Assigned?.mugesh) {
+    updatedPo.poSignerName =
+      requesterL1Assigned.display?.name || requesterL1Assigned.mugesh.name || '';
+    updatedPo.poSignerEmail = requesterL1Assigned.mugesh.email || '';
     notifyRequesterPoMugesh(updatedPo, requesterL1Assigned.mugesh, user);
   } else if (canBuyerRevise && !canRequesterRevise) {
     await notifyScmManagerPoApproval(updatedPo, {

@@ -290,6 +290,12 @@ function normalizeTimelineStageName(stageName: string): string {
     return 'L2 Manager Approval';
   }
   if (s.includes('mugesh') && s.includes('invoice')) return 'Mugesh Invoice Upload';
+  if (s.includes('susmitha') && (s.includes('sign') || s.includes('upload') || s.includes('approval'))) {
+    return 'Susmitha Sign & Upload';
+  }
+  if (s.includes('mugesh') && (s.includes('sign') || s.includes('upload'))) {
+    return 'Mugesh Sign & Upload';
+  }
   if (s.includes('mugesh') || s.includes('cfo')) {
     if (s.includes('post') || s.includes('vendor') || s.includes('rfq')) return 'Mugesh Approval';
     return 'Mugesh Approval';
@@ -395,6 +401,8 @@ function currentStageLabel(
     if (functional && !prHasPurchaseOrder(pr)) {
       return vendor === 'own' ? 'SCM Final RFQ' : 'SCM RFQ Entry';
     }
+    if (/susmitha/i.test(statusUI)) return 'Susmitha Sign & Upload';
+    if (/mugesh/i.test(statusUI) && /sign/i.test(statusUI)) return 'Mugesh Sign & Upload';
     return 'PO Create';
   }
   if (rawStatus === 'DRAFT') return null;
@@ -716,7 +724,27 @@ function buildTimeline(pr: Record<string, unknown>): TimelineStage[] {
     }
   }
 
-  return ensureScmPipelineStages(stages, pr, rawStatus, prevDate || submittedDate);
+  const timeline = ensureScmPipelineStages(stages, pr, rawStatus, prevDate || submittedDate);
+  const signUi = asText(pr.statusUI);
+  if (/sign\s*&\s*upload/i.test(signUi)) {
+    const pendingName = personName(pr.currentApprover);
+    const susmitha = /susmitha/i.test(signUi) || /susmitha/i.test(pendingName);
+    const label = susmitha
+      ? 'Susmitha Sign & Upload'
+      : /mugesh/i.test(signUi) || /mugesh/i.test(pendingName)
+        ? 'Mugesh Sign & Upload'
+        : 'Sign & Upload';
+    if (!timeline.some((s) => s.stage === label && s.status === 'current')) {
+      timeline.push({
+        stage: label,
+        date: '',
+        approver: pendingName || (susmitha ? 'Susmitha S' : 'PO Approver'),
+        status: 'current',
+        sla: computeSla(prevDate || submittedDate, null, 'current'),
+      });
+    }
+  }
+  return timeline;
 }
 
 function mapApiPr(pr: Record<string, unknown>): TrackPR {

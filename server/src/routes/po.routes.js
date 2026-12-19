@@ -587,11 +587,12 @@ router.post('/pr/:prId', requireRoles('SCM Buyer', 'Requester', 'Super Admin'), 
     const statusRaw = String(data.statusRaw || data.status || '').toLowerCase();
     const pendingManager =
       statusRaw === 'pending_approval' || statusRaw === 'pendingapproval';
-    const toMugesh = String(data.poSignStep || '') === 'mugesh';
+    const toSigner = String(data.poSignStep || '') === 'mugesh';
+    const signerName = String(data.poSignerName || '').trim() || 'the PO approver';
     res.json({
       data,
-      message: toMugesh
-        ? `PO ${data.poNumber} sent to Mugesh for sign and upload`
+      message: toSigner
+        ? `PO ${data.poNumber} sent to ${signerName} for sign and upload`
         : pendingManager
           ? `PO ${data.poNumber} sent to SCM Manager for sign / approval`
           : `PO ${data.poNumber} created and sent for SCM Manager approval`,
@@ -901,11 +902,12 @@ router.put('/:id', requireRoles('SCM Manager', 'SCM Buyer', 'Requester', 'Super 
     const statusRaw = String(data.statusRaw || data.status || '').toLowerCase();
     const sentToManager =
       statusRaw === 'pending_approval' || statusRaw === 'pendingapproval';
-    const toMugesh = String(data.poSignStep || '') === 'mugesh';
+    const toSigner = String(data.poSignStep || '') === 'mugesh';
+    const signerName = String(data.poSignerName || '').trim() || 'the PO approver';
     res.json({
       data,
-      message: toMugesh
-        ? `PO ${data.poNumber} sent to Mugesh for sign and upload`
+      message: toSigner
+        ? `PO ${data.poNumber} sent to ${signerName} for sign and upload`
         : sentToManager
           ? `PO ${data.poNumber} sent to SCM Manager for sign / approval`
           : `PO ${data.poNumber} updated successfully`,
