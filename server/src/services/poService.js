@@ -1878,6 +1878,7 @@ export async function getPoCreateContext(user, prId) {
       entityName: pr.entityName || '',
       entityCode: pr.entityCode || '',
       requester: pr.requester,
+      poCreationBy: pr.poCreationBy === 'requester' ? 'requester' : 'scm',
       totalAmount: pr.totalAmount,
       currency: pr.currency,
       purchaseType: pr.purchaseType,
@@ -2712,15 +2713,33 @@ async function designationForUser(userRow) {
   return lookedUp.slice(0, 150);
 }
 
+async function previousRequesterPoSignerEmail(prId, conn = pool) {
+  if (!prId) return '';
+  const [rows] = await conn.query(
+    `SELECT u.email
+     FROM workflow_tasks wt
+     JOIN users u ON u.id = wt.assigned_user_id
+     WHERE wt.pr_id = ? AND wt.task_type = 'PO_MUGESH_SIGN'
+     ORDER BY wt.id DESC
+     LIMIT 1`,
+    [prId]
+  );
+  const email = String(rows[0]?.email || '').trim().toLowerCase();
+  if (email.includes('susmitha.s@') || email.includes('mugesh.m@')) return email;
+  return '';
+}
+
 async function assignRequesterPoMugesh(conn, poRow, actor, body = {}) {
   const prRow = await loadPrPoCreation(poRow.pr_id);
   if (!prIsRequesterPo(prRow)) return null;
-  const preferredEmail =
+  const requestedEmail =
     body?.requesterPoSignerEmail ||
     body?.requester_po_signer_email ||
     body?.poSignerEmail ||
     body?.signerEmail ||
-    SASS_MUGESH_EMAIL;
+    '';
+  const preferredEmail =
+    requestedEmail || (await previousRequesterPoSignerEmail(poRow.pr_id, conn)) || SASS_MUGESH_EMAIL;
   const mugesh = await resolveRequesterPoSigner(preferredEmail);
   const display = requesterPoSignerDisplay(mugesh);
   const dueDate = new Date();
@@ -6482,7 +6501,8 @@ export async function decideRequesterPoL1(user, poId, action, remarks) {
   const requesterId = await getPoRequesterId(po);
 
   if (act === 'approve') {
-    const mugesh = await resolveMugeshSigner();
+    const chosenEmail = (await previousRequesterPoSignerEmail(po.pr_id)) || SASS_MUGESH_EMAIL;
+    const mugesh = await resolveRequesterPoSigner(chosenEmail);
     await pool.query(
       `UPDATE purchase_orders SET po_sign_step = 'mugesh', updated_at = NOW() WHERE id = ?`,
       [poId]
@@ -6510,9 +6530,9 @@ export async function decideRequesterPoL1(user, poId, action, remarks) {
     const updated = await getPurchaseOrderById(poId);
     queuePoWorkflowNotification(updated, {
       action: 'assign',
-      stageLabel: 'Mugesh Sign & Upload',
+      stageLabel: `${requesterPoSignerDisplay(mugesh).name} Sign & Upload`,
       recipientEmails: [mugesh.email],
-      recipientName: mugesh.name || 'Mugesh',
+      recipientName: requesterPoSignerDisplay(mugesh).name,
       actorName: user.name,
       actorRole: user.role,
       remarks: remarks.trim(),

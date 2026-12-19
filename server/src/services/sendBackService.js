@@ -265,13 +265,29 @@ export async function applySendBackToTarget(conn, pr, returnTo, remarks, actor, 
           : requester?.email || '';
       assignee = await resolveL2User(l2Email, pr.department_id);
     } else if (target.key === 'PO_MUGESH_SIGN') {
-      const [mugeshRows] = await db.query(
-        `SELECT id, email, name FROM users WHERE LOWER(email) = LOWER(?) AND is_active = 1 LIMIT 1`,
-        [SASS_MUGESH_EMAIL]
+      const [priorRows] = await db.query(
+        `SELECT u.id, u.email, u.name
+         FROM workflow_tasks wt
+         JOIN users u ON u.id = wt.assigned_user_id
+         WHERE wt.pr_id = ? AND wt.task_type = 'PO_MUGESH_SIGN'
+         ORDER BY wt.id DESC
+         LIMIT 1`,
+        [pr.id]
       );
-      assignee = mugeshRows[0]
-        ? { userId: mugeshRows[0].id, email: mugeshRows[0].email, name: mugeshRows[0].name }
-        : { userId: null, email: SASS_MUGESH_EMAIL, name: 'Mugesh' };
+      const priorEmail = String(priorRows[0]?.email || '').toLowerCase();
+      const keepPrior =
+        priorEmail.includes('susmitha.s@') || priorEmail.includes('mugesh.m@') ? priorRows[0] : null;
+      if (keepPrior) {
+        assignee = { userId: keepPrior.id, email: keepPrior.email, name: keepPrior.name };
+      } else {
+        const [mugeshRows] = await db.query(
+          `SELECT id, email, name FROM users WHERE LOWER(email) = LOWER(?) AND is_active = 1 LIMIT 1`,
+          [SASS_MUGESH_EMAIL]
+        );
+        assignee = mugeshRows[0]
+          ? { userId: mugeshRows[0].id, email: mugeshRows[0].email, name: mugeshRows[0].name }
+          : { userId: null, email: SASS_MUGESH_EMAIL, name: 'Mugesh' };
+      }
     } else {
       assignee = await resolveRoleUser(target.assignedRole, db);
     }

@@ -1183,6 +1183,7 @@ export default function CreatePOPage() {
     entityName?: string;
     entityCode?: string;
     requester: string;
+    poCreationBy?: 'requester' | 'scm';
     recommendedVendor: string;
     vendorEmail: string;
     lineItems: Array<{ id: number; description: string; quantity: number; unitPrice: number; category?: string; unit?: string }>;
@@ -1285,7 +1286,8 @@ export default function CreatePOPage() {
   const [requesterPoSigner, setRequesterPoSigner] = useState<{ name: string; email: string }>(
     REQUESTER_PO_SIGNERS[0]
   );
-  const requesterSendsToMugesh = user?.role === 'Requester';
+  const requesterSendsToMugesh =
+    user?.role === 'Requester' || pr?.poCreationBy === 'requester';
   const [activeTab, setActiveTab] = useState<'details' | 'lineItems' | 'terms' | 'preview'>('details');
   const [draftSaved, setDraftSaved] = useState(false);
   const [autoSaving, setAutoSaving] = useState(false);
@@ -2496,6 +2498,7 @@ export default function CreatePOPage() {
         entityName: String(po.prEntityName || ''),
         entityCode: String(po.prEntityCode || ''),
         requester: String(po.requester || ''),
+        poCreationBy: String(po.poCreationBy || '') === 'requester' ? 'requester' : 'scm',
         recommendedVendor: String(po.vendorName || ''),
         vendorEmail: String(po.vendorEmail || ''),
         lineItems: ((po.lineItems as Array<Record<string, unknown>>) || []).map((li) => ({
@@ -2755,6 +2758,7 @@ export default function CreatePOPage() {
         entityName?: string;
         entityCode?: string;
         requester: string;
+        poCreationBy?: 'requester' | 'scm';
         currency?: string;
         purchaseType?: 'purchase_order' | 'work_order';
         purchaseTypeLabel?: string;
@@ -2784,6 +2788,7 @@ export default function CreatePOPage() {
         entityName: prData.entityName || '',
         entityCode: prData.entityCode || '',
         requester: prData.requester,
+        poCreationBy: prData.poCreationBy === 'requester' ? 'requester' : 'scm',
         purchaseType: prData.purchaseType === 'work_order' ? 'work_order' : 'purchase_order',
         purchaseTypeLabel: prData.purchaseTypeLabel || (prData.purchaseType === 'work_order' ? 'Work Order' : 'Purchase Order'),
         recommendedVendor: vendor.name,
@@ -4180,7 +4185,7 @@ export default function CreatePOPage() {
         // Omit DRAFT-* so the server assigns if somehow still a draft.
         poNumber: isDraftLikePoNumber(poNumber) ? undefined : poNumber.trim() || undefined,
         scmManagerEmail: user?.role === 'Requester' ? undefined : scmManager?.email || undefined,
-        requesterPoSignerEmail: user?.role === 'Requester' ? requesterPoSigner.email : undefined,
+        requesterPoSignerEmail: requesterSendsToMugesh ? requesterPoSigner.email : undefined,
       };
 
       if (isManualPoFlow) {
@@ -4266,7 +4271,7 @@ export default function CreatePOPage() {
           const mgr = scmManager?.name || 'Rajeev V';
           alert(
             updateRes.message ||
-              (user?.role === 'Requester'
+              (requesterSendsToMugesh
                 ? `${saved?.poNumber || poNumber || docLabel} sent to ${requesterPoSigner.name} for sign and upload`
                 : `${saved?.poNumber || poNumber || docLabel} ${isRejectedEdit ? 'resent' : 'sent'} to SCM Manager (${mgr}) for sign / approval`)
           );
@@ -4295,7 +4300,7 @@ export default function CreatePOPage() {
         const mgr = scmManager?.name || 'Rajeev V';
         alert(
           res.message ||
-            (user?.role === 'Requester'
+            (requesterSendsToMugesh
               ? `${data.poNumber || docLabel} sent to ${requesterPoSigner.name} for sign and upload`
               : `${data.poNumber || docLabel} sent to SCM Manager (${mgr}) for sign / approval`)
         );
@@ -4411,7 +4416,7 @@ export default function CreatePOPage() {
             <div>
               <h1 className="text-lg font-bold text-gray-900">{poNumber}</h1>
               <p className="text-sm text-gray-500">
-                {user?.role === 'Requester'
+                {requesterSendsToMugesh
                   ? `Refex PO document — sent to ${requesterPoSigner.name} for sign and upload`
                   : 'Refex PO document — sent for SCM Manager approval'}
               </p>
