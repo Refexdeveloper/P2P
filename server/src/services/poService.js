@@ -4094,10 +4094,7 @@ export async function listPurchaseOrders(
   // Cloud Subscription shells are not real POs — never list in SCM PO queues
   sql += ` AND COALESCE(po.purchase_type, 'purchase_order') <> 'sass'`;
   if (isRequesterPoSignerActor(user)) {
-    sql += ` AND EXISTS (
-      SELECT 1 FROM purchase_requests pr_own
-      WHERE pr_own.id = po.pr_id AND pr_own.po_creation_by = 'requester'
-    ) AND COALESCE(po.po_sign_step, '') IN ('mugesh', 'signed')
+    sql += ` AND COALESCE(po.po_sign_step, '') IN ('mugesh', 'signed')
     AND (
       po.signer_id = ?
       OR EXISTS (
@@ -4708,7 +4705,9 @@ export async function getPurchaseOrderVendorComparison(user, poId) {
   const po = await getPurchaseOrderById(Number(poId));
   if (!po) throw new Error('PO not found');
 
-  const allowed = ['SCM Manager', 'SCM Buyer', 'Super Admin'].includes(user?.role);
+  const allowed =
+    ['SCM Manager', 'SCM Buyer', 'Super Admin'].includes(user?.role) ||
+    isRequesterPoSignerActor(user);
   if (!allowed) throw new Error('Unauthorized');
 
   if (po.prId) {

@@ -1,6 +1,6 @@
 import express, { Router } from 'express';
 import { authenticate, requireRoles, requireRolesOrPermissions } from '../middleware/auth.js';
-import { isMugeshActor } from '../templates/emailUtils.js';
+import { isRequesterPoSignerActor } from '../templates/emailUtils.js';
 import {
   getPoCreateContext,
   getManualPoPrefillByPrNumber,
@@ -717,9 +717,19 @@ router.get('/track', requireRoles('SCM Buyer', 'SCM Manager', 'Super Admin', 'Re
   }
 });
 
+function canOpenPoApprovalQueue(user) {
+  return (
+    isRequesterPoSignerActor(user) ||
+    ['SCM Buyer', 'SCM Manager'].includes(user?.role)
+  );
+}
+
+function canViewPoApprovalDocs(user) {
+  return canOpenPoApprovalQueue(user) || user?.role === 'Super Admin';
+}
+
 router.get('/', async (req, res) => {
-  const mugesh = isMugeshActor(req.user);
-  if (!mugesh && !['SCM Buyer', 'SCM Manager'].includes(req.user.role)) {
+  if (!canOpenPoApprovalQueue(req.user)) {
     return res.status(403).json({ message: 'Forbidden' });
   }
   try {
@@ -861,7 +871,10 @@ router.get('/:id/fulfillment', canReadPo, async (req, res) => {
   }
 });
 
-router.get('/:id/comparison', requireRoles('SCM Manager', 'SCM Buyer', 'Super Admin'), async (req, res) => {
+router.get('/:id/comparison', (req, res, next) => {
+  if (canViewPoApprovalDocs(req.user)) return next();
+  return res.status(403).json({ message: 'Insufficient permissions' });
+}, async (req, res) => {
   try {
     const data = await getPurchaseOrderVendorComparison(req.user, Number(req.params.id));
     res.json({ data });
@@ -870,7 +883,10 @@ router.get('/:id/comparison', requireRoles('SCM Manager', 'SCM Buyer', 'Super Ad
   }
 });
 
-router.post('/:id/preview-document', requireRoles('SCM Manager', 'SCM Buyer', 'Requester', 'Super Admin'), async (req, res) => {
+router.post('/:id/preview-document', (req, res, next) => {
+  if (canViewPoApprovalDocs(req.user) || req.user.role === 'Requester') return next();
+  return res.status(403).json({ message: 'Insufficient permissions' });
+}, async (req, res) => {
   try {
     const po = await buildPoPreviewForPo(req.user, Number(req.params.id), req.body);
     const { buildSignatureRenderOptionsAsync } = await import('../services/signatureService.js');
@@ -882,7 +898,10 @@ router.post('/:id/preview-document', requireRoles('SCM Manager', 'SCM Buyer', 'R
   }
 });
 
-router.post('/:id/preview-pdf', requireRoles('SCM Manager', 'SCM Buyer', 'Requester', 'Super Admin'), async (req, res) => {
+router.post('/:id/preview-pdf', (req, res, next) => {
+  if (canViewPoApprovalDocs(req.user) || req.user.role === 'Requester') return next();
+  return res.status(403).json({ message: 'Insufficient permissions' });
+}, async (req, res) => {
   try {
     // Same PO payload + HTML path as preview-document → PDF matches preview exactly
     const po = await buildPoPreviewForPo(req.user, Number(req.params.id), req.body);

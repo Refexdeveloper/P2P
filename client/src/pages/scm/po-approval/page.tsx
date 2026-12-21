@@ -14,7 +14,7 @@ import { PM_BTN_PRIMARY, PM_BTN_SECONDARY } from '../../../constants/pmTheme';
 import AnimatedKpiCard, { type KpiVariant } from '../../../components/feature/AnimatedKpiCard';
 import '../../../styles/dashboard-fx.css';
 import { useAuth } from '../../../contexts/AuthContext';
-import { isRequesterPoSignerUser } from '../../../utils/roleDisplay';
+import { isRequesterPoSignerUser, isSusmithaUser } from '../../../utils/roleDisplay';
 import meetSignature from '../../../assets/signatures/meet_g_default.png';
 
 const formatCurrency = (amount: number) =>
@@ -666,6 +666,20 @@ export default function POApprovalPage() {
       setLoading(true);
       const res = await poApi.list();
       const rawList = (res.data as Record<string, unknown>[]) || [];
+      const linkedPoId = Number(searchParams.get('poId') || 0);
+      if (linkedPoId && !rawList.some((row) => Number(row.id) === linkedPoId)) {
+        try {
+          const one = await poApi.get(linkedPoId);
+          const linked = (one?.data || {}) as Record<string, unknown>;
+          const step = String(linked.poSignStep || '');
+          const status = String(linked.status || '');
+          if (linked.id && (step === 'mugesh' || step === 'signed' || status === 'Sign & Upload')) {
+            rawList.unshift(linked);
+          }
+        } catch {
+          /* keep the queue list if the linked PO cannot be opened */
+        }
+      }
       const items = rawList.map(mapApiPo);
       const idMap: Record<string, number> = {};
       rawList.forEach((r) => {
@@ -677,10 +691,14 @@ export default function POApprovalPage() {
       console.error('Failed to load POs for manager approval', err);
       setPoList([]);
       setPoIdMap({});
+      setToast({
+        text: err instanceof Error ? err.message : 'Failed to load purchase orders',
+        type: 'error',
+      });
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [searchParams]);
 
   useEffect(() => {
     loadPos();
@@ -841,7 +859,9 @@ export default function POApprovalPage() {
             </h1>
             <p className="max-w-[640px]">
               {mugeshMode
-                ? 'Requester-created POs. Your default signature, name Mugesh M, and designation IT Infrastructure Head are printed on the PDF.'
+                ? isSusmithaUser(user)
+                  ? `Requester-created POs. Your default signature and name ${user?.name || 'Susmitha S'} are printed on the PDF.`
+                  : 'Requester-created POs. Your default signature, name Mugesh M, and designation IT Infrastructure Head are printed on the PDF.'
                 : 'Sign POs with comments — after sign-off, SCM Buyer final-verifies before the vendor email is sent'}
             </p>
           </div>
