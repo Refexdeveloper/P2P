@@ -278,6 +278,7 @@ export type RequesterPrListParams = {
   status?: string;
   requestType?: string;
   requesterId?: number | string;
+  combined?: boolean | string;
   dateFrom?: string;
   dateTo?: string;
   scope?: 'requester';
@@ -321,6 +322,9 @@ export const prApi = {
     if (params?.requestType && params.requestType !== 'all') qs.set('requestType', params.requestType);
     if (params?.requesterId && String(params.requesterId) !== 'all') {
       qs.set('requesterId', String(params.requesterId));
+    }
+    if (params?.combined === true || params?.combined === 'combined' || params?.combined === '1') {
+      qs.set('combined', '1');
     }
     if (params?.dateFrom) qs.set('dateFrom', params.dateFrom);
     if (params?.dateTo) qs.set('dateTo', params.dateTo);

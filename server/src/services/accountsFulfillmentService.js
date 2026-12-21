@@ -9,7 +9,7 @@ import { sendVendorInvoiceRequestNotification } from './emailService.js';
 import { getWhatsAppPublicBaseUrl } from './whatsappService.js';
 import { listPrAttachments } from './prAttachmentService.js';
 import { isSassPurchaseType } from './sassWorkflow.js';
-import { ownFulfillmentSql, userOwnsFulfillment } from '../utils/fulfillmentScope.js';
+import { isReginoldFulfillmentPr, ownFulfillmentSql, userOwnsFulfillment, withReginoldFulfillmentScope } from '../utils/fulfillmentScope.js';
 
 /** Roles that see every GRN / invoice. Everyone else (Requester, L1 Manager via menu permission, …) sees their own. */
 const GRN_ALL_ROLES = ['SCM Buyer', 'SCM Manager', 'Super Admin', 'Functional Team', 'Accounts Payable', 'Accounts Manager'];
@@ -355,7 +355,12 @@ export async function listPendingGrnPos(user = null) {
        AND g.id IS NULL`;
 
   if (user && !GRN_ALL_ROLES.includes(user.role)) {
-    sql += ownFulfillmentSql('pr', 'po');
+    const scope = await withReginoldFulfillmentScope(user, {
+      excludeReginoldFlow: true,
+      taskTypes: ['GRN_ENTRY'],
+      pendingTasksOnly: true,
+    });
+    sql += ownFulfillmentSql('pr', 'po', scope);
     params.push(user.id, user.id);
   }
 
@@ -445,7 +450,11 @@ export async function listGrns(user = null) {
      WHERE 1=1`;
 
   if (user && !GRN_ALL_ROLES.includes(user.role)) {
-    sql += ownFulfillmentSql('pr', 'po');
+    const scope = await withReginoldFulfillmentScope(user, {
+      excludeReginoldFlow: true,
+      taskTypes: ['GRN_ENTRY'],
+    });
+    sql += ownFulfillmentSql('pr', 'po', scope);
     params.push(user.id, user.id);
   }
 
@@ -524,8 +533,23 @@ export async function submitGrn(user, body) {
   if (po.status !== 'awaiting_grn') {
     throw new Error('PO is not awaiting GRN');
   }
-  if (!GRN_ALL_ROLES.includes(user?.role) && !(await userOwnsFulfillment(user, poId))) {
-    throw new Error('This GRN is assigned to another person');
+  if (
+    !GRN_ALL_ROLES.includes(user?.role) &&
+    !(await userOwnsFulfillment(user, poId, {
+      excludeReginoldFlow: true,
+      taskTypes: ['GRN_ENTRY'],
+      pendingTasksOnly: true,
+    }))
+  ) {
+    const [[pr]] = await pool.query(
+      `SELECT vendor_selection, purchase_type FROM purchase_requests WHERE id = ? LIMIT 1`,
+      [po.pr_id]
+    );
+    throw new Error(
+      isReginoldFulfillmentPr(pr || {})
+        ? 'This GRN is assigned to Reginold'
+        : 'This GRN is assigned to another person'
+    );
   }
 
   const [existing] = await pool.query(`SELECT id FROM grn_headers WHERE po_id = ? LIMIT 1`, [poId]);
@@ -647,6 +671,11 @@ export async function submitGrn(user, body) {
         `INSERT INTO pr_approvals (pr_id, stage, approver_id, action, remarks)
          VALUES (?, 'GRN_SUBMITTED', ?, 'verified', ?)`,
         [po.pr_id, user.id, `GRN ${grnNumber} submitted — invoice base #${invResult.insertId} created`]
+      );
+      await conn.query(
+        `UPDATE workflow_tasks SET status = 'completed', completed_at = NOW()
+         WHERE pr_id = ? AND task_type = 'GRN_ENTRY' AND status = 'pending'`,
+        [po.pr_id]
       );
     }
 

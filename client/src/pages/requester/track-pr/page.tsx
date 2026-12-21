@@ -1035,6 +1035,7 @@ export default function TrackPRPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [requestTypeFilter, setRequestTypeFilter] = useState<RequestTypeFilter>('all');
   const [requesterFilter, setRequesterFilter] = useState('all');
+  const [combinedFilter, setCombinedFilter] = useState('all');
   const [requesterOptions, setRequesterOptions] = useState<Array<{ id: number; name: string }>>([]);
   const [searchParams] = useSearchParams();
   const urlSearch = String(searchParams.get('q') || searchParams.get('search') || '');
@@ -1200,7 +1201,7 @@ export default function TrackPRPage() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [statusFilter, requestTypeFilter, requesterFilter, debouncedSearch, dateFrom, dateTo]);
+  }, [statusFilter, requestTypeFilter, requesterFilter, combinedFilter, debouncedSearch, dateFrom, dateTo]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1212,6 +1213,7 @@ export default function TrackPRPage() {
         status: statusFilter,
         requestType: requestTypeFilter,
         requesterId: requesterFilter !== 'all' ? requesterFilter : undefined,
+        combined: combinedFilter === 'combined' ? 'combined' : undefined,
         dateFrom: dateFrom || undefined,
         dateTo: dateTo || undefined,
         scope: 'requester',
@@ -1232,7 +1234,7 @@ export default function TrackPRPage() {
     } finally {
       setLoading(false);
     }
-  }, [currentPage, statusFilter, requestTypeFilter, requesterFilter, debouncedSearch, dateFrom, dateTo]);
+  }, [currentPage, statusFilter, requestTypeFilter, requesterFilter, combinedFilter, debouncedSearch, dateFrom, dateTo]);
 
   useEffect(() => {
     load();
@@ -1355,6 +1357,14 @@ export default function TrackPRPage() {
                   </option>
                 ))}
               </select>
+              <select
+                value={combinedFilter}
+                onChange={(e) => setCombinedFilter(e.target.value)}
+                className={`${softInput} w-auto min-w-[180px] cursor-pointer`}
+              >
+                <option value="all">All Requests</option>
+                <option value="combined">Combined Requests</option>
+              </select>
               <label className="flex items-center gap-2 text-xs font-semibold text-slate-500">
                 From
                 <input
@@ -1379,6 +1389,7 @@ export default function TrackPRPage() {
                   setStatusFilter('all');
                   setRequestTypeFilter('all');
                   setRequesterFilter('all');
+                  setCombinedFilter('all');
                   setSearchQuery('');
                   setDateFrom('');
                   setDateTo('');

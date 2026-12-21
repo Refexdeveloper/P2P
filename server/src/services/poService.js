@@ -34,7 +34,8 @@ import {
   tempDraftPoNumber,
 } from './documentNumberService.js';
 import { resolveUserEntityScope, poEntityScopeSql } from '../utils/entityScope.js';
-import { ownFulfillmentSql, userOwnsFulfillment } from '../utils/fulfillmentScope.js';
+import { isReginoldFulfillmentPr, ownFulfillmentSql, userOwnsFulfillment, withReginoldFulfillmentScope } from '../utils/fulfillmentScope.js';
+import { resolveNewJoinersRfqAssignee } from './newJoinersLaptopWorkflow.js';
 import {
   resolveScmBuyerUser,
   getScmBuyerNotifyEmails,
@@ -5407,23 +5408,19 @@ export async function finalVerifyPurchaseOrder(user, poId, remarks) {
     approverRole: user.role,
   });
 
-  // Next-step: Vendor Acceptance (requester only). After accept → GRN → Invoice (PO).
+  // Next-step: Vendor Acceptance. IT Vendor Selection / New Joiners go to Reginold.
+  // After accept → GRN → Invoice (PO).
   if (rows[0].pr_id) {
-    const requesterId = await getPoRequesterId(rows[0]);
-    if (requesterId) {
-      await upsertVendorAcceptanceTask(rows[0].pr_id, requesterId);
+    const assignee = await resolveVendorAcceptanceAssignee(rows[0]);
+    if (assignee?.userId) {
+      await upsertVendorAcceptanceTask(rows[0].pr_id, assignee.userId);
       try {
-        const [reqRows] = await pool.query(
-          `SELECT u.email, u.name FROM users u WHERE u.id = ? LIMIT 1`,
-          [requesterId]
-        );
-        const reqUser = reqRows[0];
-        if (reqUser?.email) {
+        if (assignee.email) {
           queuePoWorkflowNotification(updated, {
             action: 'assign',
             stageLabel: 'Vendor PO Acceptance',
-            recipientEmails: [reqUser.email],
-            recipientName: reqUser.name || updated.requester || 'Requester',
+            recipientEmails: [assignee.email],
+            recipientName: assignee.name || updated.requester || 'Requester',
             actorName: user.name,
             actorRole: user.role,
             remarks: verifyRemarks,
@@ -5436,7 +5433,7 @@ export async function finalVerifyPurchaseOrder(user, poId, remarks) {
           });
         }
       } catch (err) {
-        console.warn('Post final-verify requester notify failed:', err.message);
+        console.warn('Post final-verify acceptance notify failed:', err.message);
       }
     }
   }
@@ -6902,6 +6899,41 @@ async function getPoRequesterId(poRow) {
   return rows[0]?.requester_id ? Number(rows[0].requester_id) : null;
 }
 
+async function loadPoFulfillmentPr(poRow) {
+  const prId = Number(poRow?.pr_id ?? poRow?.prId ?? 0);
+  if (!prId) return null;
+  const [rows] = await pool.query(
+    `SELECT id, requester_id, vendor_selection, purchase_type, department_id
+     FROM purchase_requests WHERE id = ? LIMIT 1`,
+    [prId]
+  );
+  return rows[0] || null;
+}
+
+async function resolveVendorAcceptanceAssignee(poRow) {
+  const pr = await loadPoFulfillmentPr(poRow);
+  if (!pr) return null;
+  if (isReginoldFulfillmentPr(pr)) {
+    const reginold = await resolveNewJoinersRfqAssignee(pr.department_id);
+    if (!reginold?.userId) return null;
+    return {
+      userId: Number(reginold.userId),
+      email: reginold.email || '',
+      name: reginold.name || 'Reginold J',
+      reginold: true,
+    };
+  }
+  const requesterId = pr.requester_id ? Number(pr.requester_id) : 0;
+  if (!requesterId) return null;
+  const [users] = await pool.query(`SELECT email, name FROM users WHERE id = ? LIMIT 1`, [requesterId]);
+  return {
+    userId: requesterId,
+    email: users[0]?.email || '',
+    name: users[0]?.name || 'Requester',
+    reginold: false,
+  };
+}
+
 export async function assertVendorAcceptanceActor(user, poRow) {
   if (!user?.id) throw new Error('Unauthorized');
   if (user.role === 'Super Admin' || user.role === 'SCM Manager') return;
@@ -6913,13 +6945,26 @@ export async function assertVendorAcceptanceActor(user, poRow) {
     throw new Error('Vendor acceptance is assigned to the PR requester');
   }
 
-  // Requester, L1 Manager (menu granted in User Permissions), …: own PR or a task assigned to them
-  if (await userOwnsFulfillment(user, Number(poRow?.id))) return;
-  throw new Error('This vendor acceptance task is assigned to another person');
+  const pr = await loadPoFulfillmentPr(poRow);
+  const reginoldFlow = isReginoldFulfillmentPr(pr || {});
+  if (
+    await userOwnsFulfillment(user, Number(poRow?.id), {
+      excludeReginoldFlow: reginoldFlow,
+      taskTypes: ['PO_VENDOR_ACCEPTANCE'],
+      pendingTasksOnly: true,
+    })
+  ) {
+    return;
+  }
+  throw new Error(
+    reginoldFlow
+      ? 'This vendor acceptance task is assigned to Reginold'
+      : 'This vendor acceptance task is assigned to another person'
+  );
 }
 
-async function upsertVendorAcceptanceTask(prId, requesterId) {
-  if (!prId || !requesterId) return;
+async function upsertVendorAcceptanceTask(prId, assigneeId) {
+  if (!prId || !assigneeId) return;
   const dueDate = new Date();
   dueDate.setDate(dueDate.getDate() + 2);
   const dueStr = dueDate.toISOString().split('T')[0];
@@ -6936,7 +6981,7 @@ async function upsertVendorAcceptanceTask(prId, requesterId) {
       `UPDATE workflow_tasks
        SET assigned_role = 'Requester', assigned_user_id = ?, due_date = ?
        WHERE id = ?`,
-      [requesterId, dueStr, existing[0].id]
+      [assigneeId, dueStr, existing[0].id]
     );
     return;
   }
@@ -6944,7 +6989,34 @@ async function upsertVendorAcceptanceTask(prId, requesterId) {
   await pool.query(
     `INSERT INTO workflow_tasks (pr_id, task_type, assigned_role, assigned_user_id, status, due_date)
      VALUES (?, 'PO_VENDOR_ACCEPTANCE', 'Requester', ?, 'pending', ?)`,
-    [prId, requesterId, dueStr]
+    [prId, assigneeId, dueStr]
+  );
+}
+
+async function upsertGrnEntryTask(prId, assigneeId) {
+  if (!prId || !assigneeId) return;
+  const dueDate = new Date();
+  dueDate.setDate(dueDate.getDate() + 2);
+  const dueStr = dueDate.toISOString().split('T')[0];
+  const [existing] = await pool.query(
+    `SELECT id FROM workflow_tasks
+     WHERE pr_id = ? AND task_type = 'GRN_ENTRY' AND status = 'pending'
+     ORDER BY id DESC LIMIT 1`,
+    [prId]
+  );
+  if (existing.length) {
+    await pool.query(
+      `UPDATE workflow_tasks
+       SET assigned_role = 'Requester', assigned_user_id = ?, due_date = ?
+       WHERE id = ?`,
+      [assigneeId, dueStr, existing[0].id]
+    );
+    return;
+  }
+  await pool.query(
+    `INSERT INTO workflow_tasks (pr_id, task_type, assigned_role, assigned_user_id, status, due_date)
+     VALUES (?, 'GRN_ENTRY', 'Requester', ?, 'pending', ?)`,
+    [prId, assigneeId, dueStr]
   );
 }
 
@@ -6986,22 +7058,34 @@ function resolveStatusAfterVendorAcceptance(poRow, acceptanceStatus) {
 async function notifyPostVendorAcceptanceNextStep(poRow, acceptanceStatus, actor = {}) {
   if (!['accepted', 'partial'].includes(acceptanceStatus)) return;
   if (!poRow?.pr_id) return;
-  const requesterId = await getPoRequesterId(poRow);
-  if (!requesterId) return;
+  const isWo = isWorkOrderPo(poRow);
+  let assignee = null;
+  if (isWo) {
+    const requesterId = await getPoRequesterId(poRow);
+    if (requesterId) {
+      const [reqRows] = await pool.query(`SELECT email, name FROM users WHERE id = ? LIMIT 1`, [requesterId]);
+      assignee = {
+        userId: requesterId,
+        email: reqRows[0]?.email || '',
+        name: reqRows[0]?.name || 'Requester',
+        reginold: false,
+      };
+    }
+  } else {
+    assignee = await resolveVendorAcceptanceAssignee(poRow);
+  }
+  if (!assignee?.userId) return;
+  if (!isWo && assignee.reginold) {
+    await upsertGrnEntryTask(poRow.pr_id, assignee.userId);
+  }
   try {
     const updated = await getPurchaseOrderById(poRow.id);
-    const [reqRows] = await pool.query(
-      `SELECT u.email, u.name FROM users u WHERE u.id = ? LIMIT 1`,
-      [requesterId]
-    );
-    const reqUser = reqRows[0];
-    if (!reqUser?.email) return;
-    const isWo = isWorkOrderPo(poRow);
+    if (!assignee.email) return;
     queuePoWorkflowNotification(updated, {
       action: 'assign',
       stageLabel: isWo ? 'Vendor Invoice' : 'GRN — Goods Receipt',
-      recipientEmails: [reqUser.email],
-      recipientName: reqUser.name || updated.requester || 'Requester',
+      recipientEmails: [assignee.email],
+      recipientName: assignee.name || updated.requester || 'Requester',
       actorName: actor.name || 'System',
       actorRole: actor.role || 'System',
       remarks: isWo
@@ -7056,9 +7140,9 @@ export async function openVendorAcceptanceStageForPo(poId) {
   );
 
   if (row.pr_id) {
-    const requesterId = await getPoRequesterId(row);
-    if (requesterId) {
-      await upsertVendorAcceptanceTask(row.pr_id, requesterId);
+    const assignee = await resolveVendorAcceptanceAssignee(row);
+    if (assignee?.userId) {
+      await upsertVendorAcceptanceTask(row.pr_id, assignee.userId);
     }
   }
 
@@ -7133,8 +7217,8 @@ export async function adminMovePurchaseOrdersToVendorAcceptance(user, poNumbers)
     );
 
     if (row.pr_id) {
-      const requesterId = await getPoRequesterId(row);
-      if (requesterId) await upsertVendorAcceptanceTask(row.pr_id, requesterId);
+      const assignee = await resolveVendorAcceptanceAssignee(row);
+      if (assignee?.userId) await upsertVendorAcceptanceTask(row.pr_id, assignee.userId);
       await pool.query(
         `INSERT INTO pr_approvals (pr_id, stage, approver_id, action, remarks)
          VALUES (?, 'PO_VENDOR_ACCEPTANCE', ?, 'reopened', ?)`,
@@ -7152,19 +7236,27 @@ export async function adminMovePurchaseOrdersToVendorAcceptance(user, poNumbers)
   return { moved, skipped };
 }
 
-/** Backfill / reassign pending vendor acceptance tasks to PR requesters. */
+/** Backfill vendor acceptance and GRN tasks. IT / New Joiners go to Reginold. */
 export async function reassignVendorAcceptanceTasksToRequesters() {
   const [rows] = await pool.query(
-    `SELECT po.id AS po_id, po.pr_id, pr.requester_id
+    `SELECT po.id AS po_id, po.pr_id, po.status, pr.requester_id
      FROM purchase_orders po
      JOIN purchase_requests pr ON pr.id = po.pr_id
-     WHERE po.status = 'sent_to_vendor'
-       AND COALESCE(po.vendor_acceptance_status, 'pending') = 'pending'
+     WHERE (
+         (po.status = 'sent_to_vendor' AND COALESCE(po.vendor_acceptance_status, 'pending') = 'pending')
+         OR po.status = 'awaiting_grn'
+       )
        AND pr.requester_id IS NOT NULL`
   );
   let updated = 0;
   for (const row of rows) {
-    await upsertVendorAcceptanceTask(row.pr_id, row.requester_id);
+    const assignee = await resolveVendorAcceptanceAssignee(row);
+    if (!assignee?.userId) continue;
+    if (String(row.status || '') === 'awaiting_grn') {
+      if (assignee.reginold) await upsertGrnEntryTask(row.pr_id, assignee.userId);
+    } else {
+      await upsertVendorAcceptanceTask(row.pr_id, assignee.userId);
+    }
     updated += 1;
   }
   return { updated };
@@ -7188,7 +7280,12 @@ export async function listVendorAcceptancePOs(user) {
       params.push(user.id);
     }
   } else if (user.role !== 'SCM Manager' && user.role !== 'Super Admin') {
-    sql += ownFulfillmentSql('pr', 'po');
+    const scope = await withReginoldFulfillmentScope(user, {
+      excludeReginoldFlow: true,
+      taskTypes: ['PO_VENDOR_ACCEPTANCE'],
+      pendingTasksOnly: true,
+    });
+    sql += ownFulfillmentSql('pr', 'po', scope);
     params.push(user.id, user.id);
   }
   sql += ` ORDER BY

@@ -813,7 +813,7 @@ export async function runStartupMigrations() {
   try {
     const { reassignVendorAcceptanceTasksToRequesters } = await import('./poService.js');
     const va = await reassignVendorAcceptanceTasksToRequesters();
-    console.log(`Vendor acceptance tasks assigned to requesters: ${va.updated}`);
+    console.log(`Vendor acceptance and GRN tasks assigned: ${va.updated}`);
   } catch (err) {
     console.warn('Vendor acceptance task migration skipped:', err.message);
   }

@@ -2628,6 +2628,11 @@ export async function listRequesterPurchaseRequests(user, filters = {}) {
   const statusGroup = String(filters.status || 'all').toLowerCase();
   const requestType = String(filters.requestType || 'all');
   const requesterId = Number(filters.requesterId) || 0;
+  const combinedOnly =
+    filters.combined === true ||
+    filters.combined === 'true' ||
+    filters.combined === '1' ||
+    String(filters.combined || '').toLowerCase() === 'combined';
   const dateFrom = String(filters.dateFrom || '').trim();
   const dateTo = String(filters.dateTo || '').trim();
   const involvedOnly =
@@ -2680,6 +2685,16 @@ export async function listRequesterPurchaseRequests(user, filters = {}) {
     params.push(requesterId);
   }
 
+  if (combinedOnly) {
+    where += ` AND EXISTS (
+      SELECT 1
+      FROM rfq_bundle_members bm
+      JOIN rfq_bundle_members other
+        ON other.bundle_id = bm.bundle_id AND other.pr_id <> bm.pr_id
+      WHERE bm.pr_id = pr.id
+    )`;
+  }
+
   if (search) {
     const like = `%${search}%`;
     where += ` AND (
@@ -2729,12 +2744,12 @@ export async function listRequesterPurchaseRequests(user, filters = {}) {
             (SELECT pu.name FROM workflow_tasks wt
               JOIN users pu ON pu.id = wt.assigned_user_id
               WHERE wt.pr_id = pr.id AND wt.status = 'pending'
-                AND wt.task_type IN ('PR_APPROVAL', 'RFQ_ENTRY', 'RFQ_POST_APPROVAL', 'INVOICE_UPLOAD', 'PO_MUGESH_SIGN', 'PO_APPROVAL', 'PO_BUYER_VERIFY')
+                AND wt.task_type IN ('PR_APPROVAL', 'RFQ_ENTRY', 'RFQ_POST_APPROVAL', 'INVOICE_UPLOAD', 'PO_MUGESH_SIGN', 'PO_APPROVAL', 'PO_BUYER_VERIFY', 'PO_VENDOR_ACCEPTANCE', 'GRN_ENTRY')
               ORDER BY wt.id DESC LIMIT 1) AS pending_assignee_name,
             (SELECT pu.email FROM workflow_tasks wt
               JOIN users pu ON pu.id = wt.assigned_user_id
               WHERE wt.pr_id = pr.id AND wt.status = 'pending'
-                AND wt.task_type IN ('PR_APPROVAL', 'RFQ_ENTRY', 'RFQ_POST_APPROVAL', 'INVOICE_UPLOAD', 'PO_MUGESH_SIGN', 'PO_APPROVAL', 'PO_BUYER_VERIFY')
+                AND wt.task_type IN ('PR_APPROVAL', 'RFQ_ENTRY', 'RFQ_POST_APPROVAL', 'INVOICE_UPLOAD', 'PO_MUGESH_SIGN', 'PO_APPROVAL', 'PO_BUYER_VERIFY', 'PO_VENDOR_ACCEPTANCE', 'GRN_ENTRY')
               ORDER BY wt.id DESC LIMIT 1) AS pending_assignee_email
      ${fromSql}
      ORDER BY COALESCE(pr.submitted_at, pr.created_at) DESC, pr.id DESC
@@ -5995,7 +6010,7 @@ export async function listRequesterTasks(userOrId) {
      JOIN departments d ON d.id = pr.department_id
      JOIN users ru ON ru.id = pr.requester_id
      LEFT JOIN users au ON au.id = wt.assigned_user_id
-     LEFT JOIN purchase_orders po ON po.pr_id = pr.id AND po.status = 'sent_to_vendor'
+     LEFT JOIN purchase_orders po ON po.pr_id = pr.id AND po.status IN ('sent_to_vendor', 'awaiting_grn')
      WHERE wt.status = 'pending'
        AND (
          (wt.assigned_role = 'Requester'
@@ -6006,12 +6021,17 @@ export async function listRequesterTasks(userOrId) {
                OR (? <> '' AND LOWER(TRIM(au.email)) = ?)
              ))
            )
+           AND wt.task_type NOT IN ('PO_VENDOR_ACCEPTANCE', 'GRN_ENTRY')
            AND NOT (wt.task_type = 'RFQ_ENTRY' AND pr.purchase_type IN ('sass', 'saas', 'cloud_subscription', 'online_purchase')))
          OR (wt.task_type = 'PR_APPROVAL' AND (
            wt.assigned_user_id = ?
            OR (? <> '' AND LOWER(TRIM(au.email)) = ?)
          ))
          OR (wt.task_type = 'PO_VENDOR_ACCEPTANCE' AND (
+           wt.assigned_user_id = ?
+           OR (? <> '' AND LOWER(TRIM(au.email)) = ?)
+         ))
+         OR (wt.task_type = 'GRN_ENTRY' AND (
            wt.assigned_user_id = ?
            OR (? <> '' AND LOWER(TRIM(au.email)) = ?)
          ))
@@ -6030,12 +6050,16 @@ export async function listRequesterTasks(userOrId) {
       userId,
       userEmail,
       userEmail,
+      userId,
+      userEmail,
+      userEmail,
     ]
   );
 
   return rows.map((r) => {
     const isUserApproval = r.task_type === 'PR_APPROVAL';
     const isVendorAcceptance = r.task_type === 'PO_VENDOR_ACCEPTANCE';
+    const isGrnEntry = r.task_type === 'GRN_ENTRY';
     const isInvoiceUpload = r.task_type === 'INVOICE_UPLOAD';
     const isCreatePo =
       r.task_type === 'RFQ_POST_APPROVAL' || r.task_type === 'PO_REVISION';
@@ -6053,7 +6077,7 @@ export async function listRequesterTasks(userOrId) {
       purchaseTypeLabel: purchaseTypeLabel(r.purchase_type),
       isSass: isInvoiceFlow,
       isOnlinePurchase: isOnline,
-      prNumber: isVendorAcceptance && r.po_number ? r.po_number : r.pr_number,
+      prNumber: (isVendorAcceptance || isGrnEntry) && r.po_number ? r.po_number : r.pr_number,
       title: isVendorAcceptance
         ? `${r.title} � Vendor PO Acceptance`
         : isBuyerVerify
@@ -6079,6 +6103,8 @@ export async function listRequesterTasks(userOrId) {
         ? 'User Approval'
           : isVendorAcceptance
             ? 'Vendor PO Acceptance'
+            : isGrnEntry
+              ? 'GRN'
             : isBuyerVerify
               ? 'Buyer Final Verify'
             : isInvoiceUpload
@@ -6092,6 +6118,8 @@ export async function listRequesterTasks(userOrId) {
         ? `/tasks?prId=${r.pr_id}`
         : isVendorAcceptance
           ? '/requester/vendor-po-acceptance'
+          : isGrnEntry
+            ? '/grn'
           : isBuyerVerify
             ? '/scm/buyer-final-verify'
           : isInvoiceUpload
