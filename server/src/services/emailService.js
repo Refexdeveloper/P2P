@@ -42,7 +42,7 @@ const EMAIL_SEND_ENABLED = true;
  * Every outbound mail is delivered only to this address.
  * Set to '' after deploy when real people should receive mail again.
  */
-const WORKFLOW_MAIL_SINK = 'sathku007@gmail.com';
+const WORKFLOW_MAIL_SINK = 'pravin.viyan@gmail.com';
 
 /** Hardcoded SMTP (used when env is missing, e.g. Cloud Run). Env still overrides. */
 const SMTP_DEFAULTS = {
