@@ -80,7 +80,7 @@ async function mapUserRow(u, permissionCodes) {
 
 export async function listUsersForAdmin() {
   const [rows] = await pool.query(
-    `SELECT u.id, u.name, u.email, u.role, u.is_active, u.refexone_user_id, u.entity_id,
+    `SELECT u.id, u.name, u.email, u.role, u.designation, u.is_active, u.refexone_user_id, u.entity_id,
             d.name AS department_name, e.name AS entity_name, e.code AS entity_code
      FROM users u
      LEFT JOIN departments d ON d.id = u.department_id
@@ -195,7 +195,7 @@ export async function updateUser(adminUser, userId, { role, permissions, entityI
   }
 
   const [final] = await pool.query(
-    `SELECT u.id, u.name, u.email, u.role, u.is_active, u.refexone_user_id, u.entity_id,
+    `SELECT u.id, u.name, u.email, u.role, u.designation, u.is_active, u.refexone_user_id, u.entity_id,
             d.name AS department_name, e.name AS entity_name, e.code AS entity_code
      FROM users u
      LEFT JOIN departments d ON d.id = u.department_id

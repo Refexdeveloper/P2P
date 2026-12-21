@@ -695,7 +695,78 @@ async function getApprovalHistory(prId, prFlow = 'functional', purchaseType = 'p
   }
 
   history.sort((a, b) => a.sortAt - b.sortAt);
-  return collapseConsecutiveAdminEdits(history).map(({ sortAt: _s, ...entry }) => entry);
+  return collapseConsecutiveAdminEdits(history);
+}
+
+async function loadRfqBundleTrackContext(prId, ownHistory, prFlow, purchaseType) {
+  const id = Number(prId);
+  let memberRows = [];
+  try {
+    const [rows] = await pool.query(
+      `SELECT bm.pr_id, bm.is_primary, b.primary_pr_id, pr.pr_number, pr.title, pr.status,
+              pr.pr_flow, pr.purchase_type, pr.vendor_selection, pr.current_stage, pr.po_creation_by
+       FROM rfq_bundle_members bm
+       JOIN rfq_bundles b ON b.id = bm.bundle_id
+       JOIN purchase_requests pr ON pr.id = bm.pr_id
+       WHERE bm.bundle_id = (
+         SELECT bundle_id FROM rfq_bundle_members WHERE pr_id = ? LIMIT 1
+       )
+       ORDER BY bm.is_primary DESC, bm.pr_id ASC`,
+      [id]
+    );
+    memberRows = rows;
+  } catch {
+    memberRows = [];
+  }
+  const own = ownHistory.map(({ sortAt: _s, ...entry }) => entry);
+  if (memberRows.length < 2) {
+    return { history: own, rfqBundle: null };
+  }
+
+  const members = [];
+  for (const member of memberRows) {
+    const memberId = Number(member.pr_id);
+    const history = (
+      memberId === id
+        ? ownHistory
+        : await getApprovalHistory(memberId, member.pr_flow, member.purchase_type)
+    ).map(({ sortAt: _s, ...entry }) => entry);
+    const [taskRows] = await pool.query(
+      `SELECT u.name AS user_name, u.email AS user_email, wt.task_type
+       FROM workflow_tasks wt
+       LEFT JOIN users u ON u.id = wt.assigned_user_id
+       WHERE wt.pr_id = ? AND wt.status = 'pending'
+       ORDER BY wt.id DESC
+       LIMIT 1`,
+      [memberId]
+    );
+    const statusUI = mapStatusToManagerUI(
+      member.status,
+      member.pr_flow,
+      member.vendor_selection,
+      member.purchase_type,
+      member.po_creation_by,
+      member.current_stage
+    );
+    members.push({
+      prId: memberId,
+      prNumber: member.pr_number,
+      title: member.title || '',
+      status: member.status,
+      statusUI,
+      isPrimary: Boolean(member.is_primary) || Number(member.pr_id) === Number(member.primary_pr_id),
+      currentApprover: taskRows[0]?.user_name || taskRows[0]?.user_email || '',
+      currentTask: taskRows[0]?.task_type || '',
+      approvalHistory: history,
+    });
+  }
+  return {
+    history: own,
+    rfqBundle: {
+      primaryPrId: Number(memberRows[0].primary_pr_id),
+      members,
+    },
+  };
 }
 
 let cachedScmBuyer = null;
@@ -860,9 +931,11 @@ function mapVendorQuoteRounds(rows = []) {
 }
 
 async function enrichPR(row) {
-  const [lineItems, approvalHistory, assignees, vendorRows, poRows, rfqMetaRows, attachments, sassInvoiceRows, scmRfqEntryRows, vendorQuoteRows] = await Promise.all([
+  const [lineItems, approvalBundle, assignees, vendorRows, poRows, rfqMetaRows, attachments, sassInvoiceRows, scmRfqEntryRows, vendorQuoteRows] = await Promise.all([
     getLineItems(row.id),
-    getApprovalHistory(row.id, row.pr_flow, row.purchase_type),
+    getApprovalHistory(row.id, row.pr_flow, row.purchase_type).then((history) =>
+      loadRfqBundleTrackContext(row.id, history, row.pr_flow, row.purchase_type)
+    ),
     getTimelineAssignees(row.id, row.requester_id, row.status),
     pool
       .query(
@@ -1059,7 +1132,8 @@ async function enrichPR(row) {
       gstPercentage: Number.isFinite(Number(li.gst_percentage)) ? Number(li.gst_percentage) : 18,
       total: Number(li.total),
     })),
-    approvalHistory,
+    approvalHistory: approvalBundle.history,
+    rfqBundle: approvalBundle.rfqBundle,
     attachments,
     sassInvoice,
     items: lineItems.length,
@@ -2655,12 +2729,12 @@ export async function listRequesterPurchaseRequests(user, filters = {}) {
             (SELECT pu.name FROM workflow_tasks wt
               JOIN users pu ON pu.id = wt.assigned_user_id
               WHERE wt.pr_id = pr.id AND wt.status = 'pending'
-                AND wt.task_type IN ('PR_APPROVAL', 'INVOICE_UPLOAD', 'PO_MUGESH_SIGN', 'PO_APPROVAL', 'PO_BUYER_VERIFY')
+                AND wt.task_type IN ('PR_APPROVAL', 'RFQ_ENTRY', 'RFQ_POST_APPROVAL', 'INVOICE_UPLOAD', 'PO_MUGESH_SIGN', 'PO_APPROVAL', 'PO_BUYER_VERIFY')
               ORDER BY wt.id DESC LIMIT 1) AS pending_assignee_name,
             (SELECT pu.email FROM workflow_tasks wt
               JOIN users pu ON pu.id = wt.assigned_user_id
               WHERE wt.pr_id = pr.id AND wt.status = 'pending'
-                AND wt.task_type IN ('PR_APPROVAL', 'INVOICE_UPLOAD', 'PO_MUGESH_SIGN', 'PO_APPROVAL', 'PO_BUYER_VERIFY')
+                AND wt.task_type IN ('PR_APPROVAL', 'RFQ_ENTRY', 'RFQ_POST_APPROVAL', 'INVOICE_UPLOAD', 'PO_MUGESH_SIGN', 'PO_APPROVAL', 'PO_BUYER_VERIFY')
               ORDER BY wt.id DESC LIMIT 1) AS pending_assignee_email
      ${fromSql}
      ORDER BY COALESCE(pr.submitted_at, pr.created_at) DESC, pr.id DESC

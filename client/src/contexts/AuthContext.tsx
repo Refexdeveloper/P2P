@@ -167,7 +167,8 @@ function mapAuthUser(u: AuthUser): User {
         ? MEET_DESIGNATION
         : isSrivathsUser(u)
           ? getUserDesignation({ role, email: u.email, name: u.name })
-          : u.displayRole ?? getUserDesignation({ role, email: u.email, name: u.name }),
+          : String(u.displayRole || '').trim() ||
+            getUserDesignation({ role, email: u.email, name: u.name, displayRole: u.displayRole }),
     departmentId: u.departmentId,
     departmentName: u.departmentName,
     entityId: u.entityId ?? null,

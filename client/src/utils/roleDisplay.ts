@@ -132,9 +132,10 @@ export function getUserDesignation(
   if (isDineshUser(user)) return DINESH_DESIGNATION;
   if (isMeetUser(user)) return MEET_DESIGNATION;
   if (isSrivathsUser(user)) return SRIVATHS_DESIGNATION;
-  if (user.displayRole != null && user.displayRole !== undefined) {
+  if (user.displayRole != null && user.displayRole !== undefined && String(user.displayRole).trim()) {
     return user.displayRole;
   }
+  if (isSusmithaUser(user) || isMugeshUser(user)) return '';
   return formatRoleDisplayName(user.role, user);
 }
 
@@ -146,7 +147,7 @@ export function formatRoleDisplayName(
   role?: string | null,
   userOrEmail?: { email?: string | null; name?: string | null } | string | null
 ): string {
-  if (isMugeshUser(userOrEmail)) return '';
+  if (isMugeshUser(userOrEmail) || isSusmithaUser(userOrEmail)) return '';
   if (isDineshUser(userOrEmail)) return DINESH_DESIGNATION;
   if (isMeetUser(userOrEmail)) return MEET_DESIGNATION;
   if (isSrivathsUser(userOrEmail)) return SRIVATHS_DESIGNATION;

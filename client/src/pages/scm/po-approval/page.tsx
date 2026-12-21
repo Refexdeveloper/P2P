@@ -860,7 +860,7 @@ export default function POApprovalPage() {
             <p className="max-w-[640px]">
               {mugeshMode
                 ? isSusmithaUser(user)
-                  ? `Requester-created POs. Your default signature and name ${user?.name || 'Susmitha S'} are printed on the PDF.`
+                  ? `Requester-created POs. Your default signature, name ${user?.name || 'Susmitha S'}${user?.displayRole ? `, and role ${user.displayRole}` : ''} are printed on the PDF.`
                   : 'Requester-created POs. Your default signature, name Mugesh M, and designation IT Infrastructure Head are printed on the PDF.'
                 : 'Sign POs with comments — after sign-off, SCM Buyer final-verifies before the vendor email is sent'}
             </p>

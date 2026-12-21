@@ -154,8 +154,10 @@ async function sendPoHtml(res, po) {
     /* keep enrichPO result */
   }
   const { buildSignatureRenderOptionsAsync } = await import('../services/signatureService.js');
-  const html = buildPoHtml(doc, {
-    signature: await buildSignatureRenderOptionsAsync(doc),
+  const { attachRequesterPoSigner } = await import('../services/poPdfService.js');
+  const signedDoc = await attachRequesterPoSigner(doc);
+  const html = buildPoHtml(signedDoc, {
+    signature: await buildSignatureRenderOptionsAsync(signedDoc),
   });
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.send(html);
@@ -180,6 +182,8 @@ async function sendPoPdf(res, po) {
     ? doc.signedPdfPath || `${safePoNumber}_signed.pdf`
     : `${safePoNumber}_draft.pdf`;
   const { buildSignatureRenderOptionsAsync } = await import('../services/signatureService.js');
+  const { attachRequesterPoSigner } = await import('../services/poPdfService.js');
+  doc = await attachRequesterPoSigner(doc);
   const signatureOpts = await buildSignatureRenderOptionsAsync(doc);
   const status = String(doc.statusRaw || doc.status || '').toLowerCase();
   const storedLooksStale =
@@ -890,7 +894,9 @@ router.post('/:id/preview-document', (req, res, next) => {
   try {
     const po = await buildPoPreviewForPo(req.user, Number(req.params.id), req.body);
     const { buildSignatureRenderOptionsAsync } = await import('../services/signatureService.js');
-    const html = buildPoHtml(po, { signature: await buildSignatureRenderOptionsAsync(po) });
+    const { attachRequesterPoSigner } = await import('../services/poPdfService.js');
+    const signedPo = await attachRequesterPoSigner(po);
+    const html = buildPoHtml(signedPo, { signature: await buildSignatureRenderOptionsAsync(signedPo) });
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(html);
   } catch (err) {

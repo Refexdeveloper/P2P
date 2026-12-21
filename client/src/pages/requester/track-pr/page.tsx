@@ -40,6 +40,16 @@ interface TimelineStage {
   status: StageStatus;
   sla: StageSla;
   remarks?: string;
+  prNumber?: string;
+}
+
+interface CombinedPrStage {
+  prId: number;
+  prNumber: string;
+  title: string;
+  statusUI: string;
+  isPrimary: boolean;
+  currentApprover: string;
 }
 
 interface LineItem {
@@ -98,6 +108,7 @@ interface TrackPR {
   vendorName?: string;
   lineItems: LineItem[];
   approvalHistory: TimelineStage[];
+  combinedPrs?: CombinedPrStage[];
   returnReason?: string;
   poId?: number | null;
   poNumber?: string;
@@ -637,7 +648,8 @@ function buildTimeline(pr: Record<string, unknown>): TimelineStage[] {
       }
       continue;
     }
-    if (action === 'submitted' || action === 'resubmitted') continue;
+    const rfqSubmit = /rfq/i.test(stageName) || /rfq/i.test(asText(h.stage));
+    if ((action === 'submitted' || action === 'resubmitted') && !rfqSubmit) continue;
 
     const dateOnly = toDateOnly(h.date || h.timestamp) || prevDate;
     let stageStatus: StageStatus = 'completed';
@@ -654,6 +666,7 @@ function buildTimeline(pr: Record<string, unknown>): TimelineStage[] {
       last &&
       last.stage === stageName &&
       last.approver === approverName &&
+      last.prNumber === (asText(h.prNumber) || undefined) &&
       last.status === 'completed' &&
       stageStatus === 'completed'
     ) {
@@ -670,6 +683,7 @@ function buildTimeline(pr: Record<string, unknown>): TimelineStage[] {
       approver: approverName,
       status: stageStatus,
       remarks: asText(h.remarks),
+      prNumber: asText(h.prNumber) || undefined,
       sla: computeSla(prevDate || dateOnly, dateOnly, stageStatus),
     });
     prevDate = dateOnly || prevDate;
@@ -745,6 +759,39 @@ function buildTimeline(pr: Record<string, unknown>): TimelineStage[] {
     }
   }
   return timeline;
+}
+
+function combinedHistoryFromBundle(pr: Record<string, unknown>): Array<Record<string, unknown>> {
+  const bundle = pr.rfqBundle && typeof pr.rfqBundle === 'object' ? (pr.rfqBundle as Record<string, unknown>) : null;
+  const members = Array.isArray(bundle?.members) ? (bundle?.members as Array<Record<string, unknown>>) : [];
+  if (members.length < 2) {
+    return Array.isArray(pr.approvalHistory) ? (pr.approvalHistory as Array<Record<string, unknown>>) : [];
+  }
+  const merged: Array<Record<string, unknown>> = [];
+  for (const member of members) {
+    const history = Array.isArray(member.approvalHistory) ? member.approvalHistory : [];
+    for (const raw of history) {
+      const entry = raw as Record<string, unknown>;
+      merged.push({
+        ...entry,
+        prNumber: asText(member.prNumber || entry.prNumber),
+      });
+    }
+  }
+  return merged;
+}
+
+function combinedPrStages(pr: Record<string, unknown>): CombinedPrStage[] {
+  const bundle = pr.rfqBundle && typeof pr.rfqBundle === 'object' ? (pr.rfqBundle as Record<string, unknown>) : null;
+  const members = Array.isArray(bundle?.members) ? (bundle?.members as Array<Record<string, unknown>>) : [];
+  return members.map((member) => ({
+    prId: Number(member.prId) || 0,
+    prNumber: asText(member.prNumber),
+    title: asText(member.title),
+    statusUI: asText(member.statusUI || member.status),
+    isPrimary: Boolean(member.isPrimary),
+    currentApprover: asText(member.currentApprover),
+  }));
 }
 
 function mapApiPr(pr: Record<string, unknown>): TrackPR {
@@ -854,7 +901,13 @@ function mapApiPr(pr: Record<string, unknown>): TrackPR {
         total: Number(item.total || 0),
       };
     }),
-    approvalHistory: buildTimeline({ ...pr, statusRaw: rawStatus, submittedDate }),
+    approvalHistory: buildTimeline({
+      ...pr,
+      statusRaw: rawStatus,
+      submittedDate,
+      approvalHistory: combinedHistoryFromBundle(pr),
+    }),
+    combinedPrs: combinedPrStages(pr),
     returnReason: returnEntry
       ? asText(returnEntry.remarks)
       : undefined,
@@ -1996,7 +2049,7 @@ export default function TrackPRPage() {
                                     <div className="lg:col-span-3">
                                       <div className="relative overflow-hidden rounded-2xl bg-white p-4 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.10)] sm:p-5">
                                         <div className="pointer-events-none absolute inset-0" style={softWash} />
-                                        <div className="relative z-[1] mb-5 flex flex-wrap items-center justify-between gap-3">
+                                          <div className="relative z-[1] mb-5 flex flex-wrap items-center justify-between gap-3">
                                           <div>
                                             <h3 className="text-base font-extrabold text-[#0f172a]">
                                               Approval Workflow & SLA Tracking
@@ -2004,6 +2057,22 @@ export default function TrackPRPage() {
                                             <p className="mt-0.5 text-xs font-normal text-slate-500">
                                               SLA Target: 1 business day per approval stage
                                             </p>
+                                            {pr.combinedPrs && pr.combinedPrs.length > 1 && (
+                                              <div className="mt-3 space-y-1.5">
+                                                <p className="text-xs font-semibold text-slate-600">
+                                                  Combined request · current stage
+                                                </p>
+                                                {pr.combinedPrs.map((member) => (
+                                                  <p key={member.prId || member.prNumber} className="text-xs text-slate-600">
+                                                    <span className="font-semibold text-slate-800">{member.prNumber}</span>
+                                                    {member.isPrimary ? ' · primary' : ''}
+                                                    {' · '}
+                                                    {member.statusUI || 'In progress'}
+                                                    {member.currentApprover ? ` · ${member.currentApprover}` : ''}
+                                                  </p>
+                                                ))}
+                                              </div>
+                                            )}
                                           </div>
                                           <div className="flex items-center gap-2">
                                             {(() => {
@@ -2082,7 +2151,7 @@ export default function TrackPRPage() {
                                                                     : 'text-gray-400'
                                                           }`}
                                                         >
-                                                          {stage.stage}
+                                                          {stage.prNumber ? `${stage.prNumber} · ${stage.stage}` : stage.stage}
                                                         </span>
                                                       </div>
                                                       <SLABadge status={sla.slaStatus} />

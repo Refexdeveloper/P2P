@@ -1388,6 +1388,8 @@ async function enrichPO(row) {
     signedPdfPath: row.signed_pdf_path,
     signatureName: row.signature_name,
     signerDesignation: row.signer_designation || '',
+    signerId: row.signer_id || null,
+    signerEmail: '',
     poSignStep: row.po_sign_step || null,
     poCreationBy: pr?.poCreationBy === 'requester' ? 'requester' : 'scm',
     signatureImagePath: row.signature_image_path || null,
@@ -5017,14 +5019,19 @@ export async function resolvePoPdfPath(po) {
 async function signedPoPdfMailAttachment(po) {
   if (!po) return [];
   try {
-    const signature = buildSignatureRenderOptions(po);
+    const { attachRequesterPoSigner } = await import('./poPdfService.js');
+    const signedPo = await attachRequesterPoSigner(po);
+    const signature = buildSignatureRenderOptions(signedPo);
     const preferred =
-      po.signedPdfPath || po.signed_pdf_path || `${po.poNumber || 'PO'}_signed.pdf`;
-    const { fullPath, fileName, buffer } = await ensurePoPdf(po, {
+      signedPo.signedPdfPath || signedPo.signed_pdf_path || `${signedPo.poNumber || 'PO'}_signed.pdf`;
+    const requesterPo =
+      String(signedPo.poCreationBy || signedPo.po_creation_by || '') === 'requester' ||
+      ['l1', 'mugesh', 'requester', 'signed'].includes(String(signedPo.poSignStep || signedPo.po_sign_step || ''));
+    const { fullPath, fileName, buffer } = await ensurePoPdf(signedPo, {
       fileName: String(preferred).replace(/\.html$/i, '.pdf'),
       signed: true,
       signature,
-      forceRegenerate: false,
+      forceRegenerate: requesterPo,
     });
     if (po.id && fileName && fileName !== po.signedPdfPath) {
       await pool.query(`UPDATE purchase_orders SET signed_pdf_path = ? WHERE id = ?`, [fileName, po.id]);
@@ -6822,6 +6829,8 @@ export async function uploadMugeshSignedPo(user, poId, body = {}) {
         poSignStep: 'signed',
         signatureName: display.name,
         signerEmail: signer.email,
+        signerName: display.name,
+        signerDesignation: designation || display.designation,
         signatureImagePath,
         signatureImageData: parsed.buffer,
       },

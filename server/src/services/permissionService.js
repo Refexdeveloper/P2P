@@ -1,5 +1,5 @@
 import pool from '../config/db.js';
-import { isMugeshActor, isSrivathsActor, isSusmithaActor } from '../templates/emailUtils.js';
+import { isMugeshActor, isSrivathsActor } from '../templates/emailUtils.js';
 
 export const SUPER_ADMIN_ROLE = 'Super Admin';
 
@@ -22,19 +22,21 @@ export function getEmailNavPermissionOverride(email) {
   return EMAIL_NAV_PERMISSIONS[String(email || '').trim().toLowerCase()] || null;
 }
 
-/** UI designation for header/profile — Srivaths is Group CTO, Mugesh has none. */
+/** UI designation for header/profile. Prefer the RefexOne role stored on the user. */
 export function resolveUserDisplayRole(userRow = {}) {
   const email = String(userRow.email || '').trim().toLowerCase();
   const name = String(userRow.name || '').trim();
   if (isSrivathsActor({ email, name })) return 'Group CTO';
   if (email === 'dinesh@refex.co.in') return 'Group Chief Executive Officer';
   if (email === 'meet.g@refex.co.in') return 'COO-RGML';
-  if (isMugeshActor({ email, name }) || isSusmithaActor({ email, name })) return '';
+  const designation = String(userRow.designation || '').trim();
+  if (designation) return designation;
+  if (isMugeshActor({ email, name })) return '';
   const role = String(userRow.role || '').trim();
   if (role === 'HOD Approver') return 'L1 Manager';
   if (role === 'PR Manager') return 'L2 Manager';
   if (role === 'CFO') return '';
-  return '';
+  return role;
 }
 
 export async function syncEmailNavPermissions(userId, email) {
@@ -704,6 +706,35 @@ export async function enrichAuthUser(userRow) {
       effectiveUser.entity_id = Number(entityRows[0].entity_id);
       effectiveUser.entity_name = entityRows[0].entity_name || null;
       effectiveUser.entity_code = entityRows[0].entity_code || null;
+    }
+  }
+
+  if (effectiveUser.id && !String(effectiveUser.designation || '').trim()) {
+    try {
+      const [designationRows] = await pool.query(
+        `SELECT designation FROM users WHERE id = ? LIMIT 1`,
+        [effectiveUser.id]
+      );
+      if (designationRows[0]?.designation) {
+        effectiveUser.designation = designationRows[0].designation;
+      }
+    } catch (err) {
+      if (err?.code !== 'ER_BAD_FIELD_ERROR') {
+        console.warn('Could not read user designation:', err.message);
+      }
+    }
+  }
+
+  if (!String(effectiveUser.designation || '').trim() && effectiveUser.email) {
+    try {
+      const { lookupEmployeeDesignation } = await import('./refexOneService.js');
+      const lookedUp = await lookupEmployeeDesignation(effectiveUser.email);
+      if (lookedUp) {
+        await pool.query(`UPDATE users SET designation = ? WHERE id = ?`, [lookedUp, effectiveUser.id]);
+        effectiveUser.designation = lookedUp;
+      }
+    } catch (err) {
+      console.warn('RefexOne designation lookup skipped:', err.message);
     }
   }
 

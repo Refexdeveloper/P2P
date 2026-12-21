@@ -229,6 +229,7 @@ async function resolveProfileFromJwtAndDirectory(accessToken) {
           refexoneUserId: normalized.refexoneUserId,
           email: normalized.email,
           name: normalized.name,
+          designation: normalized.designation || '',
           accessToken,
         };
       }
@@ -289,18 +290,22 @@ function scheduleRefexProfileSync(existing, refexProfile, email) {
   const idChanged = Boolean(refexId) && existing.refexone_user_id !== refexId;
   const nameChanged = Boolean(refexProfile.name) && refexProfile.name !== existing.name;
   const emailChanged = email !== String(existing.email || '').toLowerCase();
-  if (!idChanged && !nameChanged && !emailChanged) return existing;
+  const designation = String(refexProfile.designation || '').trim().slice(0, 150);
+  const designationChanged = Boolean(designation) && designation !== String(existing.designation || '').trim();
+  if (!idChanged && !nameChanged && !emailChanged && !designationChanged) return existing;
 
   const next = { ...existing, name, email };
   if (idChanged) next.refexone_user_id = refexId;
+  if (designation) next.designation = designation;
   const userId = existing.id;
   setImmediate(() => {
     pool
       .query(
         `UPDATE users
-         SET refexone_user_id = COALESCE(?, refexone_user_id), name = ?, email = ?
+         SET refexone_user_id = COALESCE(?, refexone_user_id), name = ?, email = ?,
+             designation = COALESCE(NULLIF(?, ''), designation)
          WHERE id = ?`,
-        [idChanged ? refexId : null, name, email, userId]
+        [idChanged ? refexId : null, name, email, designation, userId]
       )
       .catch((err) => console.warn('RefexOne profile sync skipped:', err.message));
   });
@@ -339,9 +344,16 @@ export async function resolveLocalUserFromRefexOne(refexProfile) {
   }
 
   const [result] = await pool.query(
-    `INSERT INTO users (name, email, password_hash, role, is_active, refexone_user_id)
-     VALUES (?, ?, ?, ?, 1, ?)`,
-    [refexProfile.name, email, PLACEHOLDER_PASSWORD_HASH, DEFAULT_ROLE, refexId]
+    `INSERT INTO users (name, email, password_hash, role, is_active, refexone_user_id, designation)
+     VALUES (?, ?, ?, ?, 1, ?, ?)`,
+    [
+      refexProfile.name,
+      email,
+      PLACEHOLDER_PASSWORD_HASH,
+      DEFAULT_ROLE,
+      refexId,
+      String(refexProfile.designation || '').trim() || null,
+    ]
   );
 
   const userId = result.insertId;
@@ -358,6 +370,7 @@ export async function resolveLocalUserFromRefexOne(refexProfile) {
     role: DEFAULT_ROLE,
     is_active: 1,
     refexone_user_id: refexId,
+    designation: String(refexProfile.designation || '').trim() || null,
     department_id: null,
     department_name: null,
     entity_id: null,
@@ -378,6 +391,47 @@ function extractUserList(body) {
   return [];
 }
 
+function designationFromRefexOneUser(raw) {
+  if (!raw || typeof raw !== 'object') return '';
+  const keys = [
+    'designation',
+    'job_title',
+    'jobTitle',
+    'employee_designation',
+    'position',
+    'title',
+    'role_name',
+    'roleName',
+    'job_role',
+    'employee_role',
+  ];
+  const read = (source) => {
+    if (!source || typeof source !== 'object') return '';
+    for (const key of keys) {
+      const value = source[key];
+      if (value && typeof value === 'object') {
+        const nested = String(value.name || value.title || value.label || '').trim();
+        if (nested) return nested.slice(0, 150);
+        continue;
+      }
+      const text = String(value || '').trim();
+      if (text) return text.slice(0, 150);
+    }
+    if (source.role && typeof source.role === 'object') {
+      const nested = String(source.role.name || source.role.title || source.role.label || '').trim();
+      if (nested) return nested.slice(0, 150);
+    }
+    return '';
+  };
+  const direct = read(raw);
+  if (direct) return direct;
+  for (const nest of ['employee', 'profile', 'job', 'details', 'user']) {
+    const nested = read(raw[nest]);
+    if (nested) return nested;
+  }
+  return '';
+}
+
 function normalizeRefexOneUser(raw) {
   const refexoneUserId = raw.id || raw.user_id || raw.uuid || null;
   const email = (raw.email || '').trim().toLowerCase();
@@ -386,6 +440,7 @@ function normalizeRefexOneUser(raw) {
   const supervisorEmail = (raw.supervisor_email || '').trim().toLowerCase() || null;
   const supervisorName = (raw.supervisor_name || '').trim() || null;
   const l2ManagerEmail = (raw.l2_manager_email || '').trim().toLowerCase() || null;
+  const designation = designationFromRefexOneUser(raw);
   const phoneRaw =
     raw.work_mobile ||
     raw.mobile ||
@@ -407,6 +462,7 @@ function normalizeRefexOneUser(raw) {
     supervisorName,
     l2ManagerEmail,
     phone,
+    designation,
   };
 }
 
@@ -475,19 +531,7 @@ export async function lookupEmployeeDesignation(email) {
     (row) => String(row?.email || '').trim().toLowerCase() === target
   );
   if (!raw || typeof raw !== 'object') return '';
-  const keys = [
-    'designation',
-    'job_title',
-    'jobTitle',
-    'employee_designation',
-    'position',
-    'title',
-  ];
-  for (const key of keys) {
-    const value = String(raw[key] || '').trim();
-    if (value) return value.slice(0, 150);
-  }
-  return '';
+  return designationFromRefexOneUser(raw);
 }
 
 async function findRefexOneUserInDirectory(email) {
@@ -682,7 +726,7 @@ export async function syncRefexOneUsers() {
   let created = 0;
   for (let i = 0; i < toInsert.length; i += INSERT_BATCH_SIZE) {
     const batch = toInsert.slice(i, i + INSERT_BATCH_SIZE);
-    const placeholders = batch.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ');
+    const placeholders = batch.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ');
     const values = batch.flatMap((u) => [
       u.name,
       u.email,
@@ -694,10 +738,11 @@ export async function syncRefexOneUsers() {
       u.supervisorName,
       u.l2ManagerEmail,
       u.phone || null,
+      u.designation || null,
     ]);
 
     await pool.query(
-      `INSERT INTO users (name, email, password_hash, role, is_active, refexone_user_id, supervisor_email, supervisor_name, l2_manager_email, phone)
+      `INSERT INTO users (name, email, password_hash, role, is_active, refexone_user_id, supervisor_email, supervisor_name, l2_manager_email, phone, designation)
        VALUES ${placeholders}`,
       values
     );
@@ -720,7 +765,8 @@ export async function syncRefexOneUsers() {
       `UPDATE users
        SET name = ?, email = ?, is_active = ?, refexone_user_id = ?,
            supervisor_email = ?, supervisor_name = ?, l2_manager_email = ?,
-           phone = COALESCE(?, phone)
+           phone = COALESCE(?, phone),
+           designation = COALESCE(NULLIF(?, ''), designation)
        WHERE id = ?`,
       [
         remote.name,
@@ -731,6 +777,7 @@ export async function syncRefexOneUsers() {
         remote.supervisorName,
         remote.l2ManagerEmail,
         remote.phone || null,
+        remote.designation || '',
         localId,
       ]
     );

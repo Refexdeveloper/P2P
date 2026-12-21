@@ -405,12 +405,19 @@ export function buildSignatureRenderOptions(po = {}) {
       dsc
   );
 
+  const requesterSignerEmail = String(po.signerEmail || po.signer_email || '').trim().toLowerCase();
+  const requesterSignerIsSusmitha =
+    requesterSignerEmail.includes('susmitha.s@') ||
+    String(name || po.signerName || '').toLowerCase().includes('susmitha');
   if (requesterPoSign) {
     dsc = null;
     const approved = String(po.poSignStep || po.po_sign_step || '') === 'signed';
     if (!approved) {
       imageDataUrl = null;
       imagePath = '';
+    } else if (requesterSignerIsSusmitha) {
+      imagePath = DEFAULT_SUSMITHA_SIGNATURE_FILE;
+      imageDataUrl = getDefaultSusmithaSignatureDataUrl() || imageDataUrl;
     } else {
       imagePath = DEFAULT_MUGESH_SIGNATURE_FILE;
       imageDataUrl = getDefaultMugeshSignatureDataUrl() || null;
@@ -431,9 +438,14 @@ export function buildSignatureRenderOptions(po = {}) {
 
   if (!name && !imageDataUrl && !dsc && !requesterPoSign) return undefined;
   return {
-    name: requesterPoSign ? 'Mugesh M' : (name || dsc?.holderName || getPreferredScmManagerName() || 'SCM Manager'),
+    name: requesterPoSign
+      ? requesterSignerIsSusmitha
+        ? String(name || po.signerName || 'Susmitha S').trim() || 'Susmitha S'
+        : 'Mugesh M'
+      : (name || dsc?.holderName || getPreferredScmManagerName() || 'SCM Manager'),
     designation: requesterPoSign
-      ? 'IT Infrastructure Head'
+      ? String(po.signerDesignation || po.signer_designation || '').trim() ||
+        (requesterSignerIsSusmitha ? '' : 'IT Infrastructure Head')
       : String(name || '').trim().toLowerCase().startsWith('meet')
         ? 'COO-RGML'
         : String(po.signerDesignation || po.signer_designation || '').trim(),
@@ -453,18 +465,22 @@ export async function buildSignatureRenderOptionsAsync(po = {}) {
     String(po.poCreationBy || po.po_creation_by || '') === 'requester';
   if (requesterPoSign && String(po.poSignStep || po.po_sign_step || '') !== 'signed') return sync;
   if (requesterPoSign) {
-    const mugeshImage = await signatureFileToDataUrlAsync(DEFAULT_MUGESH_SIGNATURE_FILE);
-    if (!mugeshImage) return sync;
+    const email = String(po.signerEmail || po.signer_email || '').trim().toLowerCase();
+    const signerName = String(po.signatureName || po.signature_name || po.signerName || '').trim();
+    const susmitha = email.includes('susmitha.s@') || signerName.toLowerCase().includes('susmitha');
+    const imageFile = susmitha ? DEFAULT_SUSMITHA_SIGNATURE_FILE : DEFAULT_MUGESH_SIGNATURE_FILE;
+    const signerImage = await signatureFileToDataUrlAsync(imageFile);
+    if (!signerImage) return sync;
     return {
       ...(sync || {
-        name: 'Mugesh M',
-        designation: 'IT Infrastructure Head',
         date: po.signedAt || po.signed_at || '',
         comments: po.signerComments || po.signer_comments || '',
       }),
-      name: 'Mugesh M',
-      designation: 'IT Infrastructure Head',
-      imageDataUrl: mugeshImage,
+      name: susmitha ? signerName || 'Susmitha S' : 'Mugesh M',
+      designation:
+        String(po.signerDesignation || po.signer_designation || '').trim() ||
+        (susmitha ? '' : 'IT Infrastructure Head'),
+      imageDataUrl: signerImage,
     };
   }
   const imagePath = po.signatureImagePath || po.signature_image_path || '';

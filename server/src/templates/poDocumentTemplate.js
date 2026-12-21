@@ -1720,16 +1720,29 @@ function isMeetSignName(name) {
   return String(name || '').trim().toLowerCase().startsWith('meet');
 }
 
+function isSusmithaSignName(name) {
+  return String(name || '').trim().toLowerCase().includes('susmitha');
+}
+
 function signatoryDesignation(signatureOrSignatory, mugeshApproval) {
   if (isMeetSignName(signatureOrSignatory?.name)) return 'COO-RGML';
   const given = String(signatureOrSignatory?.designation || '').trim();
   if (given) return given;
+  if (isSusmithaSignName(signatureOrSignatory?.name)) return '';
   if (mugeshApproval || isMugeshSignName(signatureOrSignatory?.name)) return 'IT Infrastructure Head';
   return 'SCM - Head';
 }
 
 function mugeshDisplayName(name) {
-  return isMugeshSignName(name) ? 'Mugesh M' : String(name || '');
+  if (isMugeshSignName(name)) return 'Mugesh M';
+  return String(name || '');
+}
+
+function requesterPoSignatoryName(signatureOrSignatory, mugeshApproval) {
+  const name = String(signatureOrSignatory?.name || '').trim();
+  if (isSusmithaSignName(name)) return name;
+  if (mugeshApproval || isMugeshSignName(name)) return 'Mugesh M';
+  return name;
 }
 
 function specialNotesInnerHtml(po, options = {}) {
@@ -1738,7 +1751,9 @@ function specialNotesInnerHtml(po, options = {}) {
   const mugeshApproval =
     options.mugeshApproval === true ||
     isMugeshSignName(signature?.name) ||
-    isMugeshSignName(options.signatory?.name);
+    isMugeshSignName(options.signatory?.name) ||
+    isSusmithaSignName(signature?.name) ||
+    isSusmithaSignName(options.signatory?.name);
   const td = po.poTermsDetails || {};
   const siteAddress = td.siteAddress || po.deliveryAddress || '';
   return `
@@ -1778,17 +1793,17 @@ function specialNotesInnerHtml(po, options = {}) {
       </div>
       <p>${escapeHtml(signature.date)}<br>
       ${mugeshApproval ? '' : `<strong>Authorized Signatory${signature.dsc ? ' (DSC)' : ''}</strong><br>`}
-      Name: ${escapeHtml(mugeshApproval ? 'Mugesh M' : signature.name)}<br>
+      Name: ${escapeHtml(requesterPoSignatoryName(signature, mugeshApproval) || signature.name)}<br>
       Designation: ${escapeHtml(signatoryDesignation(signature, mugeshApproval))}</p>` : options.signatory ? `
       <p><strong>FOR ${escapeHtml(entityLabel)},</strong></p>
       <div class="sig-space"></div>
       <p>${mugeshApproval ? '' : '<strong>Authorized Signatory</strong><br>'}
-      Name: ${escapeHtml(mugeshApproval ? 'Mugesh M' : mugeshDisplayName(options.signatory.name || ''))}<br>
+      Name: ${escapeHtml(requesterPoSignatoryName(options.signatory, mugeshApproval) || mugeshDisplayName(options.signatory.name || ''))}<br>
       Designation: ${escapeHtml(signatoryDesignation(options.signatory, mugeshApproval))}</p>` : mugeshApproval ? `
       <p><strong>FOR ${escapeHtml(entityLabel)},</strong></p>
       <div class="sig-space"></div>
-      <p>Name: Mugesh M<br>
-      Designation: IT Infrastructure Head</p>` : `
+      <p>Name: ${escapeHtml(requesterPoSignatoryName(options.signatory || signature, mugeshApproval) || 'Mugesh M')}<br>
+      Designation: ${escapeHtml(signatoryDesignation(options.signatory || signature, mugeshApproval) || 'IT Infrastructure Head')}</p>` : `
       <p><strong>FOR ${escapeHtml(entityLabel)},</strong></p>
       <div class="sig-space"></div>
       <p><strong>Authorized Signatory</strong><br>

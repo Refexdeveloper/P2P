@@ -18,6 +18,7 @@ import {
   getDefaultRequesterPoSignerSignatureDataUrl,
 } from './signatureService.js';
 import { isSusmithaActor } from '../templates/emailUtils.js';
+import { lookupEmployeeDesignation } from './refexOneService.js';
 import { parseAnnexureIi, serializeAnnexureIi } from '../utils/annexureIi.js';
 
 const MUGESH_PO_DESIGNATION = 'IT Infrastructure Head';
@@ -26,32 +27,85 @@ const MUGESH_EMAIL = 'mugesh.m@refex.co.in';
 
 function requesterPoSignatoryHint(po, options = {}) {
   const email = String(
-    options?.signature?.email ||
-      po?.signerEmail ||
+    po?.signerEmail ||
       po?.signer_email ||
       po?.signatureEmail ||
+      options?.signature?.email ||
       ''
   )
     .trim()
     .toLowerCase();
   const name = String(
-    options?.signature?.name || po?.signatureName || po?.signature_name || po?.signerName || ''
+    po?.signerName || po?.signatureName || po?.signature_name || options?.signature?.name || ''
   ).trim();
   if (isSusmithaActor({ email, name })) {
     return {
-      name: name || 'Susmitha S',
-      designation: String(options?.signature?.designation || po?.signerDesignation || po?.signer_designation || '').trim(),
-      email: SUSMITHA_EMAIL,
+      name: name && /susmitha/i.test(name) ? name : 'Susmitha S',
+      designation: String(
+        po?.signerDesignation || po?.signer_designation || options?.signature?.designation || ''
+      ).trim(),
+      email: email || SUSMITHA_EMAIL,
       imageDataUrl: getDefaultSusmithaSignatureDataUrl(),
     };
   }
   return {
-    name: name || 'Mugesh M',
+    name: 'Mugesh M',
     designation:
-      String(options?.signature?.designation || po?.signerDesignation || po?.signer_designation || '').trim() ||
+      String(po?.signerDesignation || po?.signer_designation || options?.signature?.designation || '').trim() ||
       MUGESH_PO_DESIGNATION,
-    email: MUGESH_EMAIL,
+    email: email || MUGESH_EMAIL,
     imageDataUrl: getDefaultMugeshSignatureDataUrl(),
+  };
+}
+
+export async function attachRequesterPoSigner(po) {
+  if (!isRequesterCreatedPo(po)) return po;
+  const prId = Number(po?.prId || po?.pr_id || 0);
+  const signerId = Number(po?.signerId || po?.signer_id || 0);
+  let user = null;
+  if (signerId) {
+    const [rows] = await pool.query(
+      `SELECT id, name, email, designation, role FROM users WHERE id = ? LIMIT 1`,
+      [signerId]
+    );
+    user = rows[0] || null;
+  }
+  if (!user && prId) {
+    const [rows] = await pool.query(
+      `SELECT u.id, u.name, u.email, u.designation, u.role
+       FROM workflow_tasks wt
+       JOIN users u ON u.id = wt.assigned_user_id
+       WHERE wt.pr_id = ? AND wt.task_type = 'PO_MUGESH_SIGN'
+       ORDER BY wt.id DESC
+       LIMIT 1`,
+      [prId]
+    );
+    user = rows[0] || null;
+  }
+  if (!user) return po;
+
+  let designation = String(po?.signerDesignation || po?.signer_designation || user.designation || '').trim();
+  if (!designation) {
+    designation = await lookupEmployeeDesignation(user.email);
+    if (designation && user.id) {
+      await pool
+        .query(`UPDATE users SET designation = ? WHERE id = ? AND (designation IS NULL OR designation = '')`, [
+          designation,
+          user.id,
+        ])
+        .catch(() => {});
+    }
+  }
+  const susmitha = isSusmithaActor(user);
+  return {
+    ...po,
+    signerId: user.id,
+    signerEmail: user.email,
+    signerName: susmitha ? String(user.name || '').trim() || 'Susmitha S' : 'Mugesh M',
+    signatureName: susmitha
+      ? String(po.signatureName || po.signature_name || user.name || 'Susmitha S').trim()
+      : po.signatureName || po.signature_name || 'Mugesh M',
+    signerDesignation: designation || (susmitha ? '' : MUGESH_PO_DESIGNATION),
   };
 }
 
@@ -79,9 +133,12 @@ function withResolvedSignature(po, options = {}) {
   if (!isRequesterCreatedPo(po)) return resolved;
   const approved = String(po?.poSignStep || po?.po_sign_step || '') === 'signed';
   const signatory = requesterPoSignatoryHint(po, resolved);
-  const signedImage =
-    (approved && (resolved.signature?.imageDataUrl || signatory.imageDataUrl)) ||
-    (approved ? getDefaultRequesterPoSignerSignatureDataUrl(signatory) : null);
+  const signedImage = approved
+    ? getDefaultRequesterPoSignerSignatureDataUrl(signatory) ||
+      signatory.imageDataUrl ||
+      resolved.signature?.imageDataUrl ||
+      null
+    : null;
   resolved = { ...resolved, mugeshApproval: true };
   if (resolved.signature) {
     return {
@@ -90,7 +147,7 @@ function withResolvedSignature(po, options = {}) {
       signature: {
         ...resolved.signature,
         name: signatory.name,
-        designation: resolved.signature.designation || signatory.designation,
+        designation: signatory.designation || (isSusmithaActor(signatory) ? '' : resolved.signature.designation),
         imageDataUrl: signedImage || undefined,
         dsc: undefined,
       },
@@ -120,12 +177,13 @@ function isRequesterCreatedPo(po) {
 async function requesterPoSignatoryPreview(po, options = {}) {
   const hint = requesterPoSignatoryHint(po, options);
   const [rows] = await pool.query(
-    `SELECT name, designation FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1`,
+    `SELECT name, designation, email FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1`,
     [hint.email]
   );
   const row = rows[0];
+  const susmitha = isSusmithaActor({ email: hint.email, name: row?.name || hint.name });
   return {
-    name: String(row?.name || '').trim() || hint.name,
+    name: susmitha ? String(row?.name || '').trim() || hint.name : hint.name,
     designation: String(row?.designation || '').trim() || hint.designation,
     email: hint.email,
     imageDataUrl: hint.imageDataUrl,
@@ -133,18 +191,22 @@ async function requesterPoSignatoryPreview(po, options = {}) {
 }
 
 async function withResolvedSignatureAsync(po, options = {}) {
-  const base = withResolvedSignature(po, options);
+  const signedPo = await attachRequesterPoSigner(po);
+  const base = withResolvedSignature(signedPo, options);
   let resolved = base;
   if (!(base.signed === false || base.signature?.imageDataUrl || base.signature?.dsc) && !options.signature) {
-    const signature = await buildSignatureRenderOptionsAsync(po);
+    const signature = await buildSignatureRenderOptionsAsync(signedPo);
     if (signature) resolved = { ...base, signature };
   }
-  if (!isRequesterCreatedPo(po)) return resolved;
-  const preview = await requesterPoSignatoryPreview(po, resolved);
-  const approved = String(po?.poSignStep || po?.po_sign_step || '') === 'signed';
-  const signedImage =
-    (approved && (resolved.signature?.imageDataUrl || preview.imageDataUrl)) ||
-    (approved ? getDefaultRequesterPoSignerSignatureDataUrl(preview) : null);
+  if (!isRequesterCreatedPo(signedPo)) return resolved;
+  const preview = await requesterPoSignatoryPreview(signedPo, resolved);
+  const approved = String(signedPo?.poSignStep || signedPo?.po_sign_step || '') === 'signed';
+  const signedImage = approved
+    ? getDefaultRequesterPoSignerSignatureDataUrl(preview) ||
+      preview.imageDataUrl ||
+      resolved.signature?.imageDataUrl ||
+      null
+    : null;
   resolved = { ...resolved, mugeshApproval: true };
   if (resolved.signature) {
     return {
@@ -153,7 +215,7 @@ async function withResolvedSignatureAsync(po, options = {}) {
       signature: {
         ...resolved.signature,
         name: preview.name,
-        designation: resolved.signature.designation || preview.designation,
+        designation: preview.designation || (isSusmithaActor(preview) ? '' : resolved.signature.designation),
         imageDataUrl: signedImage || undefined,
         dsc: undefined,
       },
@@ -1744,6 +1806,7 @@ export async function generatePoPdf(po, options = {}) {
   } catch {
     poForPdf = po;
   }
+  poForPdf = await attachRequesterPoSigner(poForPdf);
   options = await withResolvedSignatureAsync(poForPdf, options);
   const poNumber = String(poForPdf.poNumber || poForPdf.po_number || '').trim() || 'PO';
   const safePoNumber = poNumber.replace(/[^\w.-]+/g, '_').replace(/_+/g, '_') || 'PO';
