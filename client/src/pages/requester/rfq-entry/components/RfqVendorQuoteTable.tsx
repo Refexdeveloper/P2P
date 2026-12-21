@@ -100,15 +100,8 @@ function roundQuote(row: RfqQuoteTableRow, roundNum: number) {
 
 function fileMetaForRow(row: RfqQuoteTableRow, focusRound: number) {
   const quote = roundQuote(row, focusRound);
-  const fileName =
-    (quote?.quotationFileName && String(quote.quotationFileName)) ||
-    (row.quotationFileName && String(row.quotationFileName)) ||
-    '';
-  const submissionId =
-    (quote?.submissionId != null && Number(quote.submissionId)) ||
-    (row.quotationSubmissionId != null && Number(row.quotationSubmissionId)) ||
-    (row.submissionId != null && Number(row.submissionId)) ||
-    null;
+  const fileName = (quote?.quotationFileName && String(quote.quotationFileName)) || '';
+  const submissionId = quote?.submissionId != null && Number(quote.submissionId) ? Number(quote.submissionId) : null;
   return {
     fileName,
     submissionId: submissionId && Number.isFinite(submissionId) && submissionId > 0 ? submissionId : null,
@@ -141,18 +134,22 @@ function filesForRow(row: RfqQuoteTableRow, focusRound: number): RfqQuoteTableFi
   const quote = roundQuote(row, focusRound);
   const fromQuote = dedupeQuoteFiles(normalizeQuoteFiles(quote?.quotationFiles));
   if (fromQuote.length) return fromQuote;
-  const fromRow = dedupeQuoteFiles(normalizeQuoteFiles(row.quotationFiles));
-  if (fromRow.length) return fromRow;
   const meta = fileMetaForRow(row, focusRound);
-  if (meta.fileName || row.hasLocalQuotationFile) {
+  if (meta.fileName) {
     return [
       {
-        fileName: meta.fileName || 'Attached',
+        fileName: meta.fileName,
         extraFileId: null,
-        isLocal: Boolean(row.hasLocalQuotationFile) && !meta.submissionId,
+        isLocal: false,
         isPrimary: true,
       },
     ];
+  }
+  const currentRound = Number(row.round) || 1;
+  if (focusRound === currentRound && row.hasLocalQuotationFile) {
+    const localFiles = dedupeQuoteFiles(normalizeQuoteFiles(row.quotationFiles)).filter((file) => file.isLocal);
+    if (localFiles.length) return localFiles;
+    return [{ fileName: 'Attached', extraFileId: null, isLocal: true, isPrimary: true }];
   }
   return [];
 }
@@ -466,7 +463,9 @@ export default function RfqVendorQuoteTable({
               const barValue = shownPrice;
               const fileFocusRound = singleQuote
                 ? latestRound || Number(row.round) || 1
-                : tabRound || latestRound || Number(row.round) || 1;
+                : tabRound ||
+                  (row.hasLocalQuotationFile ? Number(row.round) || latestRound : latestRound) ||
+                  1;
               const fileMeta = fileMetaForRow(row, fileFocusRound);
               const quoteFiles = filesForRow(row, fileFocusRound);
               const canPreviewFile = (file: RfqQuoteTableFile) =>

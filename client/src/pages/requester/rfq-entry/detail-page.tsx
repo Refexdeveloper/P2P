@@ -410,8 +410,14 @@ export default function RfqEntryDetailPage() {
           quotationFiles: files.length ? files : undefined,
         };
       });
-      const latestRound = Math.max(Number(row.round) || 1, ...quotes.map((q) => Number(q.round) || 0), 1);
-      const focusQuote = quotes.find((q) => q.round === latestRound) || quotes[quotes.length - 1];
+      const latestFilledRound = quotes.reduce((max, q) => {
+        const filled = q.status === 'submitted' || q.status === 'sent_back' || Number(q.quotedPrice) > 0;
+        return filled ? Math.max(max, Number(q.round) || 0) : max;
+      }, 0);
+      const focusQuote =
+        quotes.find((q) => Number(q.round) === latestFilledRound) ||
+        quotes.find((q) => Number(q.round) === Number(row.round)) ||
+        null;
       const saved = savedQuoteFilesFor(row, focusQuote).map((f) => ({
         fileName: f.fileName,
         extraFileId: f.id ?? null,
@@ -428,9 +434,9 @@ export default function RfqEntryDetailPage() {
       return {
         ...row,
         quotes,
-        quotationFileName: rowFiles[0]?.fileName || row.quotationFileName,
+        quotationFileName: rowFiles[0]?.fileName || '',
         quotationFiles: rowFiles,
-        quotationSubmissionId: focusQuote?.submissionId ?? row.submissionId,
+        quotationSubmissionId: focusQuote?.submissionId ?? null,
         hasLocalQuotationFile: locals.length > 0,
       };
     });
@@ -1647,8 +1653,8 @@ export default function RfqEntryDetailPage() {
       setZeroSaveAsk({ row, kind: 'new', zeroCount: zeroCount || 1, total: quotedPrice });
       return;
     }
-    const previousFile =
-      savedQuoteFilesFor(row, quoteForRound(row, editingRoundById[row.invitationId]) || row.quotes?.[0]).length > 0;
+    const currentRoundQuote = quoteForRound(row, editingRoundById[row.invitationId] || row.round || 1);
+    const previousFile = savedQuoteFilesFor(row, currentRoundQuote).length > 0;
     if (!files.length && !previousFile) {
       failQuote('Quotation file is required. Upload a PDF or photo first.');
       return;
@@ -1660,7 +1666,7 @@ export default function RfqEntryDetailPage() {
     try {
       const filePayload = await packQuoteFilePayload(
         row,
-        quoteForRound(row, editingRoundById[row.invitationId]) || row.quotes?.[0],
+        quoteForRound(row, editingRoundById[row.invitationId] || row.round || 1) || undefined,
         files
       );
 
@@ -2297,17 +2303,20 @@ export default function RfqEntryDetailPage() {
     const last = (lastRound ? quoteForRound(source, lastRound) : null) || getDisplayQuote(source);
     const vals = quoteFieldValues(last, source);
     const saved = (Array.isArray(vals.quoteLineItems) ? vals.quoteLineItems : []) as ManualQuoteLine[];
-    const keptLines = withoutRemovedLines(row.invitationId, seedQuoteLines(saved));
+    const keptLines = withoutRemovedLines(row.invitationId, seedQuoteLines(saved)).map((line) => ({
+      ...line,
+      quotedUnitPrice: '',
+      quotedTotal: 0,
+    }));
     persistWorkingLines(row.invitationId, keptLines);
     setManualDrafts((prev) => ({
       ...prev,
       [row.invitationId]: {
         ...vals,
-        ...(prev[row.invitationId] || {}),
-        quoteLineItems: withoutRemovedLines(
-          row.invitationId,
-          (prev[row.invitationId]?.quoteLineItems as ManualQuoteLine[]) || keptLines
-        ),
+        quotedPrice: '',
+        quotedPriceManual: false,
+        lineItemsTotal: 0,
+        quoteLineItems: keptLines,
         removedQuoteLineIds: prev[row.invitationId]?.removedQuoteLineIds || [],
         leadTime: vals.leadTime ?? 0,
         paymentTerms: vals.paymentTerms ?? 'Net 30',
@@ -2321,6 +2330,7 @@ export default function RfqEntryDetailPage() {
     cancelEditExistingQuote(row.invitationId);
     seedDraftFromPrevious(row, previous);
     setQuotePopupError('');
+    setEditingRoundById((prev) => ({ ...prev, [Number(row.invitationId)]: Number(row.round) || 1 }));
     setPreferredTab(Number(row.round) || 1);
     setQuotePopupId(row.invitationId);
   };
@@ -2366,11 +2376,27 @@ export default function RfqEntryDetailPage() {
       return;
     }
 
+    // Q2+ tab with no quote yet must start that round. Do not reopen Q1 prices.
+    if (wanted > existingRound) {
+      if (isFinalized && canAdminEditFinalizedQuotes) {
+        failQuote('RFQ is finalized — open an existing quote round to update amount or files.');
+        return;
+      }
+      if (row.status === 'submitted' || row.hasActiveQuote) {
+        setPreferredTab(wanted);
+        void beginNextQuoteRound(row);
+        return;
+      }
+      if (row.status === 'invited' || row.status === 'sent_back') {
+        openNewRoundPopup(row);
+        return;
+      }
+    }
+
     // Received quote with sparse quotes[] — still enter edit mode from row field values
     if (row.hasActiveQuote || existingRound > 0 || row.status === 'submitted') {
       const quote = quoteForRound(row, existingRound) || getDisplayQuote(row);
-      // Prefer editing the latest received round over starting Q2+ when Edit is tapped
-      if (wanted <= existingRound || quote || row.hasActiveQuote) {
+      if (quote || row.hasActiveQuote) {
         startEditExistingQuote(row, quote || undefined);
         setPreferredTab(existingRound || wanted);
         setQuotePopupId(invitationId);
@@ -3154,7 +3180,9 @@ export default function RfqEntryDetailPage() {
                           </span>
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                              <h3 className="text-base font-bold text-gray-900 truncate">Edit quote — {row.vendorName}</h3>
+                              <h3 className="text-base font-bold text-gray-900 truncate">
+                                Edit quote Q{editingRoundById[row.invitationId] || row.round || 1} — {row.vendorName}
+                              </h3>
                               <span
                                 className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
                                   awaitingManualEntry
