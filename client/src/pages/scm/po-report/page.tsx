@@ -363,6 +363,7 @@ export default function PoReportPage() {
   const [statuses, setStatuses] = useState<Array<{ value: string; label: string }>>([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 50, total: 0, totalPages: 1 });
   const [compareItem, setCompareItem] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [visibleCols, setVisibleCols] = useState<Record<ColumnKey, boolean>>(loadVisibleColumns);
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [funnelOpen, setFunnelOpen] = useState<ColumnKey | null>(null);
@@ -664,6 +665,60 @@ export default function PoReportPage() {
 
   const activeCompareItem = compareItem || item || null;
   const pageStart = (pagination.page - 1) * pagination.limit;
+
+  const exportValue = (row: ReportRow, key: ColumnKey) => {
+    if (key === 'compare') return '';
+    const value = row[key as keyof ReportRow];
+    return value == null ? '' : String(value);
+  };
+
+  const handleExport = async () => {
+    setExporting(true);
+    setError('');
+    try {
+      const exported: ReportRow[] = [];
+      let pageNum = 1;
+      let totalPages = 1;
+      const filters = {
+        search: searchDebounced || undefined,
+        vendor: vendor || undefined,
+        plant: plant || undefined,
+        category: category || undefined,
+        item: item || undefined,
+        compareItem: compareItem || item || undefined,
+        status: status === 'all' || status === 'draft' ? undefined : status,
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
+        purchaseType: purchaseType === 'all' ? undefined : purchaseType,
+      };
+      do {
+        const res = await poApi.consolidatedReport({ ...filters, page: pageNum, limit: 200 });
+        exported.push(...(res.data.rows || []));
+        totalPages = res.data.pagination?.totalPages || 1;
+        pageNum += 1;
+      } while (pageNum <= totalPages && pageNum <= 100);
+
+      const columns = ALL_COLUMNS.filter((col) => col.key !== 'compare' && visibleCols[col.key]);
+      const header = columns.map((col) => col.label);
+      const lines = exported.map((row) =>
+        columns
+          .map((col) => `"${exportValue(row, col.key).replace(/"/g, '""')}"`)
+          .join(',')
+      );
+      const blob = new Blob([[header.map((h) => `"${h}"`).join(','), ...lines].join('\n')], {
+        type: 'text/csv;charset=utf-8',
+      });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `po-report-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Export failed');
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const cellValue = (row: ReportRow, key: ColumnKey) => {
     switch (key) {
@@ -1140,6 +1195,15 @@ export default function PoReportPage() {
                 </div>
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={exporting || loading || pagination.total === 0}
+                  onClick={() => void handleExport()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <i className="ri-download-2-line text-[#1E88E5]" />
+                  {exporting ? 'Exporting…' : 'Export'}
+                </button>
                 <div className="relative" ref={columnsRef}>
                   <button
                     type="button"

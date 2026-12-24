@@ -2201,7 +2201,7 @@ export default function CreatePOPage() {
       );
       if (!existingDraftId) {
         try {
-          const listed = await poApi.list();
+          const listed = await poApi.list({ page: 1, limit: 50 });
           const hit = ((listed.data || []) as Array<Record<string, unknown>>).find((row) => {
             const prMatch = Number(row.prId || 0) === numericPrId;
             const status = String(row.statusRaw || row.status || '').toLowerCase().replace(/\s+/g, '_');

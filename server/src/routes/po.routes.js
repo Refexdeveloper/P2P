@@ -647,12 +647,26 @@ router.get('/', canTrackPo, async (req, res) => {
     const pendingOnly = req.query.pending === 'true';
     const buyerVerifyOnly = req.query.buyerVerify === 'true';
     const approvalQueue = req.query.approvalQueue === 'true' || req.user.role === 'SCM Manager';
-    const data = await listPurchaseOrders(req.user, {
+    const page = req.query.page != null ? Number(req.query.page) : 1;
+    const limit = req.query.limit != null ? Number(req.query.limit) : 10;
+    const search = typeof req.query.search === 'string' ? req.query.search : '';
+    const queueFilter = typeof req.query.status === 'string' ? req.query.status : 'all';
+    // Paginate the full PO list. An unpaged manager list exceeds the Cloud Run response limit.
+    const result = await listPurchaseOrders(req.user, {
       pendingOnly,
       buyerVerifyOnly,
       approvalQueue: approvalQueue && !buyerVerifyOnly,
+      paginate: !pendingOnly && !buyerVerifyOnly,
+      page: Number.isFinite(page) ? page : 1,
+      limit: Number.isFinite(limit) ? limit : 10,
+      search,
+      queueFilter,
     });
-    res.json({ data });
+    if (Array.isArray(result)) {
+      res.json({ data: result });
+      return;
+    }
+    res.json(result);
   } catch (err) {
     res.status(400).json({ message: err.message });
   }

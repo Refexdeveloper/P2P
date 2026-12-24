@@ -912,7 +912,7 @@ async function getLineItems(poId) {
   }));
 }
 
-async function enrichPO(row) {
+async function enrichPO(row, { slimList = false } = {}) {
   let pr = null;
   if (row.pr_id) {
     try {
@@ -980,12 +980,12 @@ async function enrichPO(row) {
     letterheadId: row.letterhead_id || null,
     entityId: row.entity_id || null,
     entity: row.entity || '',
-    headerLogo: row.header_logo || '',
-    footerLogo: row.footer_logo || '',
+    headerLogo: slimList ? '' : row.header_logo || '',
+    footerLogo: slimList ? '' : row.footer_logo || '',
     termsClauses: quoteMerged.terms,
     annexureClauses: parseClauseJson(row.annexure_clauses),
-    annexureIiHtml: row.annexure_ii_html || '',
-    annexureIiRows: parseAnnexureIi(row.annexure_ii_html || ''),
+    annexureIiHtml: slimList ? '' : row.annexure_ii_html || '',
+    annexureIiRows: slimList ? [] : parseAnnexureIi(row.annexure_ii_html || ''),
     poTermsDetails: quoteMerged.poTermsDetails,
     gstPercentage: Number(row.gst_percentage),
     currency: normalizeCurrency(row.currency),
@@ -1019,7 +1019,8 @@ async function enrichPO(row) {
     signatureName: row.signature_name,
     signatureImagePath: row.signature_image_path || null,
     signatureImageDataUrl:
-      row.signed_at || row.signature_image_path || row.signed_pdf_path || row.signature_image_data
+      !slimList &&
+      (row.signed_at || row.signature_image_path || row.signed_pdf_path || row.signature_image_data)
         ? buildSignatureRenderOptions({
             signatureName: row.signature_name,
             signatureImagePath: row.signature_image_path,
@@ -3256,9 +3257,54 @@ export async function releaseOpenValueApprovalsToSign() {
   return { scanned: rows.length, released };
 }
 
+const APPROVED_QUEUE_STATUSES = [
+  'pending_buyer_verify',
+  'approved',
+  'sent_to_vendor',
+  'awaiting_grn',
+  'grn_completed',
+  'invoice_entry',
+  'pending_accounts_approval',
+  'approved_for_payment',
+  'paid',
+];
+
+function summarizePoQueue(rows) {
+  const summary = { pending: 0, approved: 0, rejected: 0, total: 0, pendingValue: 0 };
+  for (const row of rows) {
+    const count = Number(row.cnt) || 0;
+    const amount = Number(row.amount) || 0;
+    summary.total += count;
+    if (row.status === 'pending_approval') {
+      summary.pending += count;
+      summary.pendingValue += amount;
+    } else if (row.status === 'rejected') {
+      summary.rejected += count;
+    } else if (
+      row.status &&
+      row.status !== 'draft' &&
+      row.status !== 'cancelled' &&
+      row.status !== 'imported' &&
+      row.status !== 'pending_value_approval'
+    ) {
+      summary.approved += count;
+    }
+  }
+  return summary;
+}
+
 export async function listPurchaseOrders(
   user,
-  { pendingOnly = false, buyerVerifyOnly = false, approvalQueue = false } = {}
+  {
+    pendingOnly = false,
+    buyerVerifyOnly = false,
+    approvalQueue = false,
+    paginate = false,
+    page = 1,
+    limit = 10,
+    search = '',
+    queueFilter = 'all',
+  } = {}
 ) {
   if (approvalQueue || pendingOnly) {
     try {
@@ -3365,7 +3411,43 @@ export async function listPurchaseOrders(
     params.push(user.id);
   }
 
-  sql += ` ORDER BY
+  const summarySql = sql;
+  const summaryParams = [...params];
+
+  const searchText = String(search || '').trim();
+  if (searchText) {
+    const like = `%${searchText}%`;
+    sql += ` AND (
+      po.po_number LIKE ?
+      OR po.vendor_name LIKE ?
+      OR EXISTS (
+        SELECT 1
+        FROM purchase_requests pr
+        LEFT JOIN departments d ON d.id = pr.department_id
+        LEFT JOIN users u ON u.id = pr.requester_id
+        WHERE pr.id = po.pr_id
+          AND (
+            pr.pr_number LIKE ?
+            OR pr.title LIKE ?
+            OR d.name LIKE ?
+            OR u.name LIKE ?
+          )
+      )
+    )`;
+    params.push(like, like, like, like, like, like);
+  }
+
+  const filter = String(queueFilter || 'all').toLowerCase();
+  if (filter === 'pending') {
+    sql += ` AND po.status = 'pending_approval'`;
+  } else if (filter === 'rejected') {
+    sql += ` AND po.status = 'rejected'`;
+  } else if (filter === 'approved') {
+    sql += ` AND po.status IN (${APPROVED_QUEUE_STATUSES.map(() => '?').join(', ')})`;
+    params.push(...APPROVED_QUEUE_STATUSES);
+  }
+
+  const orderSql = ` ORDER BY
     CASE po.status
       WHEN 'pending_approval' THEN 0
       WHEN 'pending_buyer_verify' THEN 1
@@ -3375,8 +3457,32 @@ export async function listPurchaseOrders(
       ELSE 5
     END,
     po.created_at DESC`;
-  const [rows] = await pool.query(sql, params);
-  return Promise.all(rows.map(enrichPO));
+
+  if (!paginate) {
+    const [rows] = await pool.query(`${sql}${orderSql}`, params);
+    return Promise.all(rows.map((row) => enrichPO(row)));
+  }
+
+  const pageSize = Math.min(50, Math.max(5, Number(limit) || 10));
+  const requestedPage = Math.max(1, Number(page) || 1);
+  const [[countRow]] = await pool.query(`SELECT COUNT(*) AS total FROM (${sql}) queue_rows`, params);
+  const total = Number(countRow?.total) || 0;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(requestedPage, totalPages);
+  const offset = (safePage - 1) * pageSize;
+  const [rows] = await pool.query(`${sql}${orderSql} LIMIT ? OFFSET ?`, [...params, pageSize, offset]);
+  const [statusRows] = await pool.query(
+    `SELECT po.status, COUNT(*) AS cnt, COALESCE(SUM(po.grand_total), 0) AS amount
+     FROM (${summarySql}) po
+     GROUP BY po.status`,
+    summaryParams
+  );
+
+  return {
+    data: await Promise.all(rows.map((row) => enrichPO(row, { slimList: true }))),
+    pagination: { page: safePage, limit: pageSize, total, totalPages },
+    summary: summarizePoQueue(statusRows),
+  };
 }
 
 function mapTrackPoStatus(statusRaw, purchaseType) {

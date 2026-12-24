@@ -1,5 +1,5 @@
 
-import { useState, useMemo, useEffect, useCallback, useRef, Fragment, type CSSProperties } from 'react';
+import { useState, useEffect, useCallback, useRef, Fragment, type CSSProperties } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import DashboardLayout from '../../../components/feature/DashboardLayout';
 import ApprovalHistoryPanel, {
@@ -16,6 +16,8 @@ import { useAuth } from '../../../contexts/AuthContext';
 
 const formatCurrency = (amount: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(amount);
+
+const PAGE_SIZE_OPTIONS = [10, 25, 50];
 
 const softWash = {
   background:
@@ -591,6 +593,17 @@ export default function POApprovalPage() {
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
   const [filter, setFilter] = useState(() => searchParams.get('tab') || 'all');
   const [searchTerm, setSearchTerm] = useState(() => searchParams.get('q') || '');
+  const [searchDebounced, setSearchDebounced] = useState(() => searchParams.get('q') || '');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const [pagination, setPagination] = useState({ page: 1, limit: 10, total: 0, totalPages: 1 });
+  const [summary, setSummary] = useState({
+    pending: 0,
+    approved: 0,
+    rejected: 0,
+    total: 0,
+    pendingValue: 0,
+  });
   const [toast, setToast] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [retrievingPo, setRetrievingPo] = useState<string | null>(null);
   const [modal, setModal] = useState<{
@@ -643,7 +656,12 @@ export default function POApprovalPage() {
   const loadPos = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await poApi.list();
+      const res = await poApi.list({
+        page,
+        limit: pageSize,
+        search: searchDebounced || undefined,
+        status: filter,
+      });
       const rawList = (res.data as Record<string, unknown>[]) || [];
       const items = rawList.map(mapApiPo);
       const idMap: Record<string, number> = {};
@@ -652,14 +670,35 @@ export default function POApprovalPage() {
       });
       setPoList(items);
       setPoIdMap(idMap);
+      setPagination(res.pagination || { page, limit: pageSize, total: items.length, totalPages: 1 });
+      if (res.pagination?.page && res.pagination.page !== page) setPage(res.pagination.page);
+      setSummary({
+        pending: Number(res.summary?.pending) || 0,
+        approved: Number(res.summary?.approved) || 0,
+        rejected: Number(res.summary?.rejected) || 0,
+        total: Number(res.summary?.total) || 0,
+        pendingValue: Number(res.summary?.pendingValue) || 0,
+      });
     } catch (err) {
       console.error('Failed to load POs for manager approval', err);
       setPoList([]);
       setPoIdMap({});
+      setPagination({ page: 1, limit: pageSize, total: 0, totalPages: 1 });
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [page, pageSize, searchDebounced, filter]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      const next = searchTerm.trim();
+      if (next !== searchDebounced) {
+        setSearchDebounced(next);
+        setPage(1);
+      }
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, [searchTerm, searchDebounced]);
 
   useEffect(() => {
     loadPos();
@@ -667,9 +706,29 @@ export default function POApprovalPage() {
 
   useEffect(() => {
     const poId = Number(searchParams.get('poId') || 0);
-    if (!poId || !poList.length) return;
+    if (!poId) return;
     const poNumber = Object.entries(poIdMap).find(([, id]) => id === poId)?.[0];
-    if (poNumber) setExpandedRow(poNumber);
+    if (poNumber) {
+      setExpandedRow(poNumber);
+      return;
+    }
+    let cancelled = false;
+    poApi
+      .get(poId)
+      .then((res) => {
+        if (cancelled || !res.data) return;
+        const raw = res.data as Record<string, unknown>;
+        const mapped = mapApiPo(raw);
+        setPoList((prev) => (prev.some((po) => po.poNumber === mapped.poNumber) ? prev : [mapped, ...prev]));
+        setPoIdMap((prev) => ({ ...prev, [mapped.poNumber]: poId }));
+        setExpandedRow(mapped.poNumber);
+      })
+      .catch(() => {
+        /* Deep link is optional when the PO is not on this page. */
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [searchParams, poList, poIdMap]);
 
   const showToast = (text: string, type: 'success' | 'error') => {
@@ -745,45 +804,14 @@ export default function POApprovalPage() {
     }
   };
 
-  const processedPOs = poList;
+  const filteredPOs = poList;
 
-  const filteredPOs = useMemo(() => {
-    let result = [...processedPOs];
-    if (searchTerm) {
-      const q = searchTerm.toLowerCase();
-      result = result.filter(po =>
-        po.poNumber.toLowerCase().includes(q) ||
-        po.prId.toLowerCase().includes(q) ||
-        po.prTitle.toLowerCase().includes(q) ||
-        po.vendor.toLowerCase().includes(q) ||
-        po.requester.toLowerCase().includes(q) ||
-        po.department.toLowerCase().includes(q)
-      );
-    }
-    if (filter === 'pending') {
-      result = result.filter((po) => isAwaitingManager(po.status));
-    } else if (filter === 'approved') {
-      result = result.filter((po) => isManagerApproved(po.status));
-    } else if (filter === 'rejected') {
-      result = result.filter((po) => isRejected(po.status));
-    }
-    // Pending first
-    result.sort((a, b) => {
-      const aP = isAwaitingManager(a.status) ? 0 : 1;
-      const bP = isAwaitingManager(b.status) ? 0 : 1;
-      return aP - bP;
-    });
-    return result;
-  }, [processedPOs, searchTerm, filter]);
-
-  const stats = useMemo(() => ({
-    pending: processedPOs.filter((p) => isAwaitingManager(p.status)).length,
-    approved: processedPOs.filter((p) => isManagerApproved(p.status)).length,
-    rejected: processedPOs.filter((p) => isRejected(p.status)).length,
-    totalPendingValue: processedPOs
-      .filter((p) => isAwaitingManager(p.status))
-      .reduce((s, p) => s + p.grandTotal, 0),
-  }), [processedPOs]);
+  const stats = {
+    pending: summary.pending,
+    approved: summary.approved,
+    rejected: summary.rejected,
+    totalPendingValue: summary.pendingValue,
+  };
 
   const toggleRow = (poNumber: string) => {
     setExpandedRow(prev => prev === poNumber ? null : poNumber);
@@ -795,11 +823,14 @@ export default function POApprovalPage() {
     );
 
   const tabCounts: Record<string, number> = {
-    all: processedPOs.length,
+    all: summary.total,
     pending: stats.pending,
     approved: stats.approved,
     rejected: stats.rejected,
   };
+
+  const rangeFrom = pagination.total === 0 ? 0 : (pagination.page - 1) * pagination.limit + 1;
+  const rangeTo = Math.min(pagination.page * pagination.limit, pagination.total);
 
   return (
     <DashboardLayout>
@@ -878,7 +909,7 @@ export default function POApprovalPage() {
                   {
                     key: 'all',
                     label: 'Total POs',
-                    value: processedPOs.length,
+                    value: summary.total,
                     variant: 'all',
                     sub: 'All purchase orders',
                     live: false,
@@ -891,13 +922,15 @@ export default function POApprovalPage() {
                   value={card.value}
                   variant={card.variant as KpiVariant}
                   index={i}
-                  total={processedPOs.length}
+                  total={summary.total}
                   subtitle={card.sub}
                   live={card.live}
                   selected={filter === card.key}
                   toastText={`Showing ${card.label.toLowerCase()} POs`}
                   onClick={() => {
                     setFilter(card.key);
+                    setPage(1);
+                    setExpandedRow(null);
                     goTable();
                   }}
                 />
@@ -921,8 +954,12 @@ export default function POApprovalPage() {
                     Purchase Order Approvals
                   </h2>
                   <p className="mt-1.5 text-sm text-slate-500">
-                    Showing <strong className="text-slate-800">{filteredPOs.length}</strong> purchase order
-                    {filteredPOs.length !== 1 ? 's' : ''} · click any row to expand
+                    Showing <strong className="text-slate-800">{rangeFrom}</strong>
+                    {'–'}
+                    <strong className="text-slate-800">{rangeTo}</strong>
+                    {' of '}
+                    <strong className="text-slate-800">{pagination.total}</strong> purchase order
+                    {pagination.total !== 1 ? 's' : ''} · click any row to expand
                   </p>
                 </div>
               </div>
@@ -946,7 +983,11 @@ export default function POApprovalPage() {
                   <button
                     key={tab.key}
                     type="button"
-                    onClick={() => setFilter(tab.key)}
+                    onClick={() => {
+                      setFilter(tab.key);
+                      setPage(1);
+                      setExpandedRow(null);
+                    }}
                     className={`tfx-tab inline-flex h-10 cursor-pointer items-center gap-2 whitespace-nowrap rounded-xl px-3.5 text-xs font-semibold ${
                       filter === tab.key
                         ? 'is-active border border-transparent text-white'
@@ -1218,7 +1259,7 @@ export default function POApprovalPage() {
               </table>
             </div>
 
-            {filteredPOs.length === 0 && (
+            {filteredPOs.length === 0 && !loading && (
               <div className="py-14 text-center">
                 <i className="ri-file-list-3-line mb-3 block text-5xl text-[#c5e6eb]"></i>
                 <p className="text-sm font-medium text-slate-500">No purchase orders found</p>
@@ -1236,6 +1277,63 @@ export default function POApprovalPage() {
                 )}
               </div>
             )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3">
+              <p className="text-sm text-slate-500">
+                Showing <span className="font-semibold text-slate-700">{rangeFrom}</span>
+                {'–'}
+                <span className="font-semibold text-slate-700">{rangeTo}</span>
+                {' of '}
+                <span className="font-semibold text-slate-700">{pagination.total}</span> records
+              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex items-center gap-2 text-sm text-slate-600">
+                  Rows
+                  <select
+                    value={pageSize}
+                    onChange={(e) => {
+                      setPageSize(Number(e.target.value));
+                      setPage(1);
+                      setExpandedRow(null);
+                    }}
+                    className="cursor-pointer rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-sm outline-none focus:border-[#0f6b7a] focus:ring-2 focus:ring-[#0f6b7a]/20"
+                  >
+                    {PAGE_SIZE_OPTIONS.map((size) => (
+                      <option key={size} value={size}>
+                        {size}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={pagination.page <= 1 || loading}
+                    onClick={() => {
+                      setPage((p) => Math.max(1, p - 1));
+                      setExpandedRow(null);
+                    }}
+                    className="cursor-pointer rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-[#0f6b7a] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Previous
+                  </button>
+                  <span className="whitespace-nowrap px-3 py-1.5 text-sm text-slate-600">
+                    Page {pagination.page} of {pagination.totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={pagination.page >= pagination.totalPages || loading}
+                    onClick={() => {
+                      setPage((p) => p + 1);
+                      setExpandedRow(null);
+                    }}
+                    className="cursor-pointer rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:border-[#0f6b7a] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            </div>
           </section>
         </div>
       </div>

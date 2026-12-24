@@ -47,7 +47,7 @@ export default function ScmManagerDashboardPage() {
     try {
       const [pendingRes, allRes, rfqRes, taskRes] = await Promise.all([
         poApi.listPending().catch(() => ({ data: [] as unknown[] })),
-        poApi.list().catch(() => ({ data: [] as unknown[] })),
+        poApi.list({ page: 1, limit: 10 }).catch(() => ({ data: [] as unknown[], summary: undefined })),
         rfqApi.listPostApprovalPending().catch(() => ({ data: [] as PostRfqPendingItem[] })),
         taskApi.list().catch(() => ({ data: [] as unknown[] })),
       ]);
@@ -78,12 +78,19 @@ export default function ScmManagerDashboardPage() {
         pendingFromApi.length > 0
           ? pendingFromApi
           : allPos.filter((p) => isPendingSign(p.status));
-      const approved = allPos.filter((p) => isApprovedLike(p.status));
-      const rejected = allPos.filter((p) => isRejectedLike(p.status));
+      const summary = allRes.summary;
+      const approvedCount =
+        summary != null
+          ? Number(summary.approved) || 0
+          : allPos.filter((p) => isApprovedLike(p.status)).length;
+      const rejectedCount =
+        summary != null
+          ? Number(summary.rejected) || 0
+          : allPos.filter((p) => isRejectedLike(p.status)).length;
 
       setPendingPos(pending);
-      setApprovedPos(approved.length);
-      setRejectedPos(rejected.length);
+      setApprovedPos(approvedCount);
+      setRejectedPos(rejectedCount);
       setRfqPending(rfqRes.data || []);
       const tasks = (taskRes.data as Array<{ status?: string }>) || [];
       setTaskCount(

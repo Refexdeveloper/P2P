@@ -1001,8 +1001,38 @@ export const poApi = {
     }
     return asPdfBlob(await res.arrayBuffer());
   },
-  list: (pending?: boolean) =>
-    request<{ data: unknown[] }>(`/api/po${pending ? '?pending=true' : ''}`),
+  list: (
+    pendingOrParams?:
+      | boolean
+      | {
+          pending?: boolean;
+          page?: number;
+          limit?: number;
+          search?: string;
+          status?: string;
+        }
+  ) => {
+    const params =
+      typeof pendingOrParams === 'boolean' ? { pending: pendingOrParams } : pendingOrParams || {};
+    const qs = new URLSearchParams();
+    if (params.pending) qs.set('pending', 'true');
+    if (params.page != null) qs.set('page', String(params.page));
+    if (params.limit != null) qs.set('limit', String(params.limit));
+    if (params.search) qs.set('search', params.search);
+    if (params.status && params.status !== 'all') qs.set('status', params.status);
+    const query = qs.toString();
+    return request<{
+      data: unknown[];
+      pagination?: { page: number; limit: number; total: number; totalPages: number };
+      summary?: {
+        pending: number;
+        approved: number;
+        rejected: number;
+        total: number;
+        pendingValue: number;
+      };
+    }>(`/api/po${query ? `?${query}` : ''}`);
+  },
   consolidatedReport: (params?: {
     page?: number;
     limit?: number;
