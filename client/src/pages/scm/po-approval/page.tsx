@@ -20,6 +20,21 @@ import meetSignature from '../../../assets/signatures/meet_g_default.png';
 const formatCurrency = (amount: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(amount);
 
+const PAGE_SIZE_OPTIONS = [10, 25, 50];
+
+/** Page buttons with ellipses: 1 … 4 5 6 … 12 */
+function pageNumbers(current: number, total: number): (number | '…')[] {
+  const pages = Array.from({ length: Math.max(1, total) }, (_, i) => i + 1).filter(
+    (p) => p === 1 || p === total || Math.abs(p - current) <= 1 || (current <= 3 && p <= 5) || (current >= total - 2 && p >= total - 4)
+  );
+  const out: (number | '…')[] = [];
+  pages.forEach((p, i) => {
+    if (i > 0 && p - (pages[i - 1] as number) > 1) out.push('…');
+    out.push(p);
+  });
+  return out;
+}
+
 function htmlToPlain(html: string): string {
   return String(html || '')
     .replace(/<br\s*\/?>/gi, '\n')
@@ -613,6 +628,8 @@ export default function POApprovalPage() {
     return ['all', 'pending', 'approved', 'rejected'].includes(f) ? f : 'all';
   });
   const [searchTerm, setSearchTerm] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [toast, setToast] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [modal, setModal] = useState<{
     isOpen: boolean;
@@ -717,11 +734,9 @@ export default function POApprovalPage() {
   }, [searchParams]);
 
   useEffect(() => {
-    const poId = Number(searchParams.get('poId') || 0);
-    if (!poId || !poList.length) return;
-    const poNumber = Object.entries(poIdMap).find(([, id]) => id === poId)?.[0];
-    if (poNumber) setExpandedRow(poNumber);
-  }, [searchParams, poList, poIdMap]);
+    setPage(1);
+    setExpandedRow(null);
+  }, [searchTerm, filter]);
 
   const showToast = (text: string, type: 'success' | 'error') => {
     setToast({ text, type });
@@ -843,6 +858,32 @@ export default function POApprovalPage() {
     rejected: stats.rejected,
   };
 
+  const totalPages = Math.max(1, Math.ceil(filteredPOs.length / pageSize) || 1);
+  const currentPage = Math.min(Math.max(1, page), totalPages);
+  const pagedPOs = useMemo(() => {
+    const start = (currentPage - 1) * pageSize;
+    return filteredPOs.slice(start, start + pageSize);
+  }, [filteredPOs, currentPage, pageSize]);
+  const rangeFrom = filteredPOs.length === 0 ? 0 : (currentPage - 1) * pageSize + 1;
+  const rangeTo = Math.min(currentPage * pageSize, filteredPOs.length);
+
+  const goToPage = (next: number) => {
+    setPage(Math.min(totalPages, Math.max(1, next)));
+    setExpandedRow(null);
+    goTable();
+  };
+
+  useEffect(() => {
+    const poId = Number(searchParams.get('poId') || 0);
+    if (!poId || !filteredPOs.length) return;
+    const poNumber = Object.entries(poIdMap).find(([, id]) => id === poId)?.[0];
+    if (!poNumber) return;
+    const idx = filteredPOs.findIndex((p) => p.poNumber === poNumber);
+    if (idx < 0) return;
+    setPage(Math.floor(idx / pageSize) + 1);
+    setExpandedRow(poNumber);
+  }, [searchParams, filteredPOs, poIdMap, pageSize]);
+
   return (
     <DashboardLayout>
       <div className="tasks-fx min-h-full font-sans text-[#0F172A]">
@@ -934,8 +975,12 @@ export default function POApprovalPage() {
                 <div>
                   <h2 className="tfx-panel-title text-lg font-semibold text-slate-900">Purchase Order Approvals</h2>
                   <p className="mt-1.5 text-sm text-slate-500">
-                    Showing <strong className="text-slate-800">{filteredPOs.length}</strong> purchase order
-                    {filteredPOs.length !== 1 ? 's' : ''} · click any row to expand
+                    Showing <strong className="text-slate-800">{rangeFrom}</strong>
+                    {'–'}
+                    <strong className="text-slate-800">{rangeTo}</strong>
+                    {' of '}
+                    <strong className="text-slate-800">{filteredPOs.length}</strong>{' '}
+                    {filteredPOs.length === 1 ? 'purchase order' : 'purchase orders'} · click any row to expand
                   </p>
                 </div>
               </div>
@@ -973,7 +1018,7 @@ export default function POApprovalPage() {
 
             {/* Mobile cards */}
             <div className="space-y-2.5 px-3 pb-3 md:hidden">
-              {filteredPOs.map((po, rowIndex) => {
+              {pagedPOs.map((po, rowIndex) => {
                 const isExpanded = expandedRow === po.poNumber;
                 const isPending = isAwaitingManager(po.status);
                 return (
@@ -1070,7 +1115,7 @@ export default function POApprovalPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredPOs.map((po, rowIndex) => {
+                  {pagedPOs.map((po, rowIndex) => {
                     const isExpanded = expandedRow === po.poNumber;
                     const isPending = isAwaitingManager(po.status);
                     const tone = isPending ? 'teal' : isRejected(po.status) ? 'red' : isManagerApproved(po.status) ? 'green' : 'teal';
@@ -1232,6 +1277,77 @@ export default function POApprovalPage() {
                     Clear filters
                   </button>
                 )}
+              </div>
+            )}
+
+            {filteredPOs.length > 0 && (
+              <div className="flex flex-col gap-3 border-t border-slate-100/80 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-sm text-slate-500">
+                  Showing <span className="font-semibold text-slate-700">{rangeFrom}</span>
+                  {'–'}
+                  <span className="font-semibold text-slate-700">{rangeTo}</span>
+                  {' of '}
+                  <span className="font-semibold text-slate-700">{filteredPOs.length}</span> records
+                </p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="flex items-center gap-2 text-sm text-slate-600">
+                    Rows
+                    <select
+                      value={pageSize}
+                      onChange={(e) => {
+                        setPageSize(Number(e.target.value));
+                        setPage(1);
+                        setExpandedRow(null);
+                      }}
+                      className="tfx-input h-9 cursor-pointer rounded-xl border bg-white px-2 text-sm outline-none"
+                    >
+                      {PAGE_SIZE_OPTIONS.map((size) => (
+                        <option key={size} value={size}>
+                          {size}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={currentPage <= 1 || loading}
+                      onClick={() => goToPage(currentPage - 1)}
+                      className="cursor-pointer rounded-xl border border-transparent bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.10)] hover:border-[#a9dbe2] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      Previous
+                    </button>
+                    {pageNumbers(currentPage, totalPages).map((p, idx) =>
+                      p === '…' ? (
+                        <span key={`gap-${idx}`} className="px-1 text-sm text-slate-400">
+                          …
+                        </span>
+                      ) : (
+                        <button
+                          key={p}
+                          type="button"
+                          disabled={loading}
+                          onClick={() => goToPage(p)}
+                          className={`flex h-8 min-w-[2rem] cursor-pointer items-center justify-center rounded-xl text-xs font-semibold transition-all ${
+                            currentPage === p
+                              ? 'bg-[#0f6b7a] text-white shadow-sm hover:bg-[#0b5361]'
+                              : 'border border-transparent bg-white text-slate-700 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.08)] hover:border-[#a9dbe2]'
+                          }`}
+                        >
+                          {p}
+                        </button>
+                      )
+                    )}
+                    <button
+                      type="button"
+                      disabled={currentPage >= totalPages || loading}
+                      onClick={() => goToPage(currentPage + 1)}
+                      className="cursor-pointer rounded-xl border border-transparent bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.10)] hover:border-[#a9dbe2] disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
           </section>
