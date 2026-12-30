@@ -15,7 +15,10 @@ import AnimatedKpiCard, { type KpiVariant } from '../../../components/feature/An
 import '../../../styles/dashboard-fx.css';
 import { useAuth } from '../../../contexts/AuthContext';
 import { isRequesterPoSignerUser, isSusmithaUser } from '../../../utils/roleDisplay';
+import { isAwaitingPoApproval } from '../../../utils/poApprovalStatus';
 import meetSignature from '../../../assets/signatures/meet_g_default.png';
+import mugeshSignature from '../../../assets/signatures/mugesh_m_default.png';
+import susmithaSignature from '../../../assets/signatures/susmitha_s_default.png';
 
 const formatCurrency = (amount: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(amount);
@@ -73,15 +76,7 @@ function poaGreeting() {
   return 'Good evening';
 }
 
-const isAwaitingManager = (status: string) => {
-  const s = String(status || '');
-  return (
-    s === 'Pending SCM Manager Sign' ||
-    s === 'Pending Approval' ||
-    s === 'pending_approval' ||
-    s === 'Sign & Upload'
-  );
-};
+const isAwaitingManager = isAwaitingPoApproval;
 
 const isRejected = (status: string) => {
   const s = String(status || '');
@@ -618,6 +613,14 @@ export default function POApprovalPage() {
   const { user } = useAuth();
   const mugeshMode = isRequesterPoSignerUser(user);
   const meetMode = String(user?.email || '').trim().toLowerCase() === 'meet.g@refex.co.in';
+  // The server prints these stored signatures, so the dialog shows them instead of a draw pad.
+  const presetSignature = isSusmithaUser(user)
+    ? { name: user?.name || 'Susmitha S', imageSrc: susmithaSignature }
+    : mugeshMode
+      ? { name: 'Mugesh M', imageSrc: mugeshSignature }
+      : meetMode
+        ? { name: 'Meet G', imageSrc: meetSignature }
+        : null;
   const [searchParams] = useSearchParams();
   const [poList, setPoList] = useState<POData[]>([]);
   const [poIdMap, setPoIdMap] = useState<Record<string, number>>({});
@@ -1367,7 +1370,7 @@ export default function POApprovalPage() {
             : undefined
         }
         onConfirm={handleConfirm}
-        presetSignature={meetMode ? { name: 'Meet G', imageSrc: meetSignature } : null}
+        presetSignature={presetSignature}
         onClose={() => setModal(prev => ({ ...prev, isOpen: false }))}
       />
 

@@ -2,11 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ensureNavigation, isMastersNavItem } from '../../constants/roleNavigation';
 import { useAuth } from '../../contexts/AuthContext';
-import { getUserDesignation } from '../../utils/roleDisplay';
-import { accountsApi, rfqApi, taskApi } from '../../services/api';
+import { getUserDesignation, isRequesterPoSignerUser } from '../../utils/roleDisplay';
+import { isAwaitingPoApproval } from '../../utils/poApprovalStatus';
+import { accountsApi, poApi, rfqApi, taskApi } from '../../services/api';
 
 type NavBadgeCounts = {
   tasks: number;
+  poApproval: number;
   rfqEntry: number;
   rfqApproval: number;
   invoiceVerification: number;
@@ -16,6 +18,9 @@ type NavBadgeCounts = {
 function badgeForPath(path: string, counts: NavBadgeCounts, role?: string | null): number | null {
   if (path === '/tasks') {
     return counts.tasks > 0 ? counts.tasks : null;
+  }
+  if (path === '/scm/po-approval') {
+    return counts.poApproval > 0 ? counts.poApproval : null;
   }
   if (path === '/scm/rfq-entry') {
     return counts.rfqEntry > 0 ? counts.rfqEntry : null;
@@ -65,6 +70,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }: SidebarPr
   const [mastersOpen, setMastersOpen] = useState(true);
   const [badgeCounts, setBadgeCounts] = useState<NavBadgeCounts>({
     tasks: 0,
+    poApproval: 0,
     rfqEntry: 0,
     rfqApproval: 0,
     invoiceVerification: 0,
@@ -85,6 +91,8 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }: SidebarPr
       role === 'CFO' ||
       role === 'Super Admin' ||
       role === 'Functional Team';
+    // Only people who sign POs: SCM Manager, Mugesh, Susmitha
+    const wantsPoApproval = role === 'SCM Manager' || isRequesterPoSignerUser(user);
     const wantsRfqEntry = role === 'SCM Buyer' || role === 'Super Admin';
     const wantsRfqApproval =
       role === 'SCM Manager' ||
@@ -100,7 +108,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }: SidebarPr
 
     (async () => {
       try {
-        const [taskRes, entryRes, approvalRes, invoiceRes, paymentRes] = await Promise.all([
+        const [taskRes, entryRes, approvalRes, invoiceRes, paymentRes, poRes] = await Promise.all([
           wantsTasks ? taskApi.list().catch(() => ({ data: [] as unknown[] })) : Promise.resolve({ data: [] }),
           wantsRfqEntry
             ? rfqApi.listScmEntryPending().catch(() => ({ data: [] as unknown[] }))
@@ -113,6 +121,9 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }: SidebarPr
             : Promise.resolve({ data: [] }),
           wantsAccounts
             ? accountsApi.listInvoices(true).catch(() => ({ data: [] as unknown[] }))
+            : Promise.resolve({ data: [] }),
+          wantsPoApproval
+            ? poApi.list(true).catch(() => ({ data: [] as unknown[] }))
             : Promise.resolve({ data: [] }),
         ]);
         if (cancelled) return;
@@ -150,6 +161,10 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }: SidebarPr
         }).length;
         setBadgeCounts({
           tasks: pendingTasks.length || 0,
+          // Same list and rule as the PO Approval page, so both show the same number
+          poApproval: ((poRes.data as Array<{ status?: string }>) || []).filter((po) =>
+            isAwaitingPoApproval(po.status)
+          ).length,
           // SCM Manager "RFQ Entry" menu is the approval queue
           rfqEntry:
             role === 'SCM Manager'
@@ -165,6 +180,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }: SidebarPr
         if (!cancelled) {
           setBadgeCounts({
             tasks: 0,
+            poApproval: 0,
             rfqEntry: 0,
             rfqApproval: 0,
             invoiceVerification: 0,
@@ -266,6 +282,7 @@ export default function Sidebar({ mobileOpen = false, onMobileClose }: SidebarPr
       location.pathname === item.path || location.pathname.startsWith(`${item.path}/`);
     const isAlertBadge =
       item.path === '/tasks' ||
+      item.path === '/scm/po-approval' ||
       item.path === '/scm/rfq-entry' ||
       item.path === '/rfq-approval' ||
       item.path === '/accounts/invoice-verification' ||
