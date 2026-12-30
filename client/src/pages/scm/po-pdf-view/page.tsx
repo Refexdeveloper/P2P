@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { poApi, poPdfDownloadFileName, triggerBlobDownload } from '../../../services/api';
 import { useAuth } from '../../../contexts/AuthContext';
@@ -17,44 +17,68 @@ export default function POPDFViewPage() {
   const [usingHtmlPreview, setUsingHtmlPreview] = useState(false);
   const [pdfDownloading, setPdfDownloading] = useState(false);
   const [error, setError] = useState('');
+  const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
 
   useEffect(() => {
-    let objectUrl: string | null = null;
+    const objectUrls: string[] = [];
     let cancelled = false;
 
+    const show = (blob: Blob, isHtml: boolean) => {
+      const url = URL.createObjectURL(blob);
+      objectUrls.push(url);
+      setDocUrl(url);
+      setUsingHtmlPreview(isHtml);
+    };
+
+    // Show the HTML version at once; the PDF replaces it when ready.
+    const loadDocument = async (poId: number) => {
+      let pdfShown = false;
+      const html = poApi
+        .fetchDocumentHtmlBlob(poId)
+        .then((blob) => {
+          if (!cancelled && !pdfShown) show(blob, true);
+        })
+        .catch(() => {
+          /* the PDF may still load */
+        });
+      try {
+        const pdf = await poApi.fetchPdfBlob(poId);
+        if (cancelled) return;
+        pdfShown = true;
+        setPdfBlob(pdf);
+        // Someone already reading further down keeps their place.
+        const scrolled = (frameRef.current?.contentWindow?.scrollY || 0) > 40;
+        if (!scrolled) show(pdf, false);
+      } catch {
+        await html;
+      }
+    };
+
     const load = async () => {
+      setPO(null);
       setMetaLoading(true);
-      setPdfLoading(false);
+      setPdfLoading(true);
       setUsingHtmlPreview(false);
+      setPdfBlob(null);
       setError('');
-      setDocUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return null;
-      });
+      setDocUrl(null);
 
       try {
+        const idFromUrl = Number(poIdParam);
+        const early = idFromUrl > 0 ? loadDocument(idFromUrl) : null;
         let data: Record<string, unknown>;
         if (poIdParam) {
-          const res = await poApi.get(Number(poIdParam));
-          data = res.data;
+          data = (await poApi.get(idFromUrl)).data;
         } else if (poNumber) {
-          const res = await poApi.getByNumber(poNumber);
-          data = res.data;
+          data = (await poApi.getByNumber(poNumber)).data;
         } else {
           throw new Error('PO reference missing');
         }
-
         if (cancelled) return;
         setPO(data);
         setMetaLoading(false);
-
-        const poId = Number(data.id);
-        setPdfLoading(true);
-        const preview = await poApi.fetchPreviewBlob(poId);
-        if (cancelled) return;
-        objectUrl = URL.createObjectURL(preview.blob);
-        setDocUrl(objectUrl);
-        setUsingHtmlPreview(preview.isHtml);
+        await (early ?? loadDocument(Number(data.id)));
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : 'Failed to load PO');
@@ -71,8 +95,7 @@ export default function POPDFViewPage() {
     void load();
     return () => {
       cancelled = true;
-      const url = objectUrl;
-      if (url) window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+      window.setTimeout(() => objectUrls.forEach((url) => URL.revokeObjectURL(url)), 2000);
     };
   }, [poIdParam, poNumber]);
 
@@ -136,7 +159,7 @@ export default function POPDFViewPage() {
     if (!Number.isFinite(poId) || poId <= 0) return;
     try {
       setPdfDownloading(true);
-      const blob = await poApi.fetchPdfBlob(poId);
+      const blob = pdfBlob ?? (await poApi.fetchPdfBlob(poId));
       const kind = po.signedPdfPath || po.signedAt ? 'signed' : 'final';
       triggerBlobDownload(
         blob,
@@ -156,7 +179,7 @@ export default function POPDFViewPage() {
           <h1 className="text-lg font-bold text-gray-900">{title}</h1>
           <p className="text-sm text-gray-500">
             {pdfLoading && usingHtmlPreview
-              ? 'Showing preview — final PDF is generating…'
+              ? 'Showing preview — PDF is getting ready…'
               : 'PO document viewer'}
           </p>
         </div>
@@ -189,8 +212,12 @@ export default function POPDFViewPage() {
         )}
         {docUrl ? (
           <iframe
+            key={docUrl}
+            ref={frameRef}
             title="PO Document"
             src={docUrl}
+            // The HTML version contains typed-in clause text, so scripts stay off there.
+            sandbox={usingHtmlPreview ? 'allow-same-origin' : undefined}
             className="w-full h-[calc(100vh-73px)] border-0 bg-white"
           />
         ) : !pdfLoading ? (

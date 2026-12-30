@@ -1,10 +1,11 @@
 import fs from 'fs';
+import crypto from 'crypto';
 import path from 'path';
 import os from 'os';
 import { fileURLToPath } from 'url';
 import puppeteer from 'puppeteer-core';
 import pool from '../config/db.js';
-import { uploadToGcs, downloadFromGcs, gcsEnabled, awaitGcsUpload } from './gcsStorage.js';
+import { downloadFromGcs, downloadFromGcsIfRenderHash, gcsEnabled, awaitGcsUpload } from './gcsStorage.js';
 import {
   buildPoDocumentHtml,
   buildPoPdfParts,
@@ -328,6 +329,54 @@ async function launchPdfBrowser(executablePath) {
       ...opts,
       args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
     });
+  }
+}
+
+const PDF_BROWSER_IDLE_MS = 2 * 60 * 1000;
+let sharedPdfBrowser = null;
+let pdfBrowserUsers = 0;
+let pdfBrowserIdleTimer = null;
+
+async function getSharedPdfBrowser(executablePath) {
+  if (!sharedPdfBrowser) {
+    const launching = launchPdfBrowser(executablePath);
+    sharedPdfBrowser = launching;
+    const forget = () => {
+      if (sharedPdfBrowser === launching) sharedPdfBrowser = null;
+    };
+    launching.then((browser) => browser.once('disconnected', forget), forget);
+  }
+  return sharedPdfBrowser;
+}
+
+/**
+ * Run PDF work on one shared Chrome. Starting Chrome for every PDF is the slow part,
+ * so it stays open between PDFs and closes after two idle minutes.
+ */
+async function withPdfBrowser(executablePath, work) {
+  clearTimeout(pdfBrowserIdleTimer);
+  pdfBrowserUsers += 1;
+  try {
+    const browser = await getSharedPdfBrowser(executablePath);
+    try {
+      return await work(browser);
+    } catch (err) {
+      // Chrome died while idle or mid-render: try once more on a new one.
+      if (browser.connected) throw err;
+      console.warn('PDF browser disconnected, retrying:', err.message);
+      return await work(await getSharedPdfBrowser(executablePath));
+    }
+  } finally {
+    pdfBrowserUsers -= 1;
+    if (pdfBrowserUsers === 0) {
+      clearTimeout(pdfBrowserIdleTimer);
+      pdfBrowserIdleTimer = setTimeout(() => {
+        const idle = sharedPdfBrowser;
+        sharedPdfBrowser = null;
+        idle?.then((browser) => browser.close()).catch(() => {});
+      }, PDF_BROWSER_IDLE_MS);
+      pdfBrowserIdleTimer.unref();
+    }
   }
 }
 
@@ -1594,65 +1643,68 @@ async function detectFooterCollisions(browser, html, reusePage = null, opts = {}
   return { collisions, checkPage: ownsPage ? null : checkPage };
 }
 
-async function paginatePoHtml(browser, po, options) {
-  const parts = buildPoPdfParts(po, options);
+async function paginatePoHtml(browser, parts) {
   const measurePage = await browser.newPage();
-  await measurePage.setViewport({ width: 794, height: 1123, deviceScaleFactor: 1 });
-  await measurePage.setContent(buildMeasureHtml(parts), { waitUntil: 'domcontentloaded', timeout: 60000 });
-  await measurePage.emulateMediaType('print');
-  await waitForPdfAssets(measurePage);
+  let heights;
+  try {
+    await measurePage.setViewport({ width: 794, height: 1123, deviceScaleFactor: 1 });
+    await measurePage.setContent(buildMeasureHtml(parts), { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await measurePage.emulateMediaType('print');
+    await waitForPdfAssets(measurePage);
 
-  const heights = await measurePage.evaluate(() => {
-    const h = (sel) => {
-      const el = document.querySelector(sel);
-      return el ? el.getBoundingClientRect().height : 0;
-    };
-    const pageEl = document.querySelector('.pdf-page-measure');
-    const headerEl = document.querySelector('[data-block="header"]');
-    const footerEl = document.querySelector('[data-block="footer"]');
-    const contentEl = document.querySelector('[data-block="content-area"]');
-    let contentArea = 0;
-    if (pageEl && headerEl && footerEl) {
-      contentArea = pageEl.clientHeight - headerEl.offsetHeight - footerEl.offsetHeight;
-    } else if (contentEl) {
-      contentArea = contentEl.clientHeight;
-    }
-    const map = {
-      header: h('[data-block="header"]'),
-      footer: h('[data-block="footer"]'),
-      contentArea,
-      details: h('[data-block="details"]'),
-      priceThead: document.querySelector('#measure-price thead')?.getBoundingClientRect().height || 52,
-      totals: 0,
-      termsThead: document.querySelector('#measure-terms thead')?.getBoundingClientRect().height || 48,
-      annexureThead: document.querySelector('#measure-annexure thead')?.getBoundingClientRect().height || 48,
-      annexureIiThead: document.querySelector('#measure-annexure-ii thead')?.getBoundingClientRect().height || 48,
-      notes: h('[data-block="notes"]'),
-      ack: h('[data-block="ack"]'),
-    };
-    document.querySelectorAll('#measure-price tbody tr[data-block]').forEach((el) => {
-      map[el.getAttribute('data-block')] = el.getBoundingClientRect().height;
+    heights = await measurePage.evaluate(() => {
+      const h = (sel) => {
+        const el = document.querySelector(sel);
+        return el ? el.getBoundingClientRect().height : 0;
+      };
+      const pageEl = document.querySelector('.pdf-page-measure');
+      const headerEl = document.querySelector('[data-block="header"]');
+      const footerEl = document.querySelector('[data-block="footer"]');
+      const contentEl = document.querySelector('[data-block="content-area"]');
+      let contentArea = 0;
+      if (pageEl && headerEl && footerEl) {
+        contentArea = pageEl.clientHeight - headerEl.offsetHeight - footerEl.offsetHeight;
+      } else if (contentEl) {
+        contentArea = contentEl.clientHeight;
+      }
+      const map = {
+        header: h('[data-block="header"]'),
+        footer: h('[data-block="footer"]'),
+        contentArea,
+        details: h('[data-block="details"]'),
+        priceThead: document.querySelector('#measure-price thead')?.getBoundingClientRect().height || 52,
+        totals: 0,
+        termsThead: document.querySelector('#measure-terms thead')?.getBoundingClientRect().height || 48,
+        annexureThead: document.querySelector('#measure-annexure thead')?.getBoundingClientRect().height || 48,
+        annexureIiThead: document.querySelector('#measure-annexure-ii thead')?.getBoundingClientRect().height || 48,
+        notes: h('[data-block="notes"]'),
+        ack: h('[data-block="ack"]'),
+      };
+      document.querySelectorAll('#measure-price tbody tr[data-block]').forEach((el) => {
+        map[el.getAttribute('data-block')] = el.getBoundingClientRect().height;
+      });
+      const totalRows = document.querySelectorAll('#measure-price tbody tr.total, #measure-price tbody tr.amount-words-row');
+      map.totals = Array.from(totalRows).reduce((sum, el) => sum + el.getBoundingClientRect().height, 0);
+      document.querySelectorAll('#measure-terms tbody tr').forEach((el) => {
+        const block = el.getAttribute('data-block');
+        if (block) map[block] = el.getBoundingClientRect().height;
+      });
+      document.querySelectorAll('#measure-annexure tbody tr').forEach((el) => {
+        const block = el.getAttribute('data-block');
+        if (block) map[block] = el.getBoundingClientRect().height;
+      });
+      document.querySelectorAll('#measure-annexure-ii tbody tr').forEach((el) => {
+        const block = el.getAttribute('data-block');
+        if (block) map[block] = el.getBoundingClientRect().height;
+      });
+      document.querySelectorAll('[data-block^="annexure-ii-"]').forEach((el) => {
+        map[el.getAttribute('data-block')] = el.getBoundingClientRect().height;
+      });
+      return map;
     });
-    const totalRows = document.querySelectorAll('#measure-price tbody tr.total, #measure-price tbody tr.amount-words-row');
-    map.totals = Array.from(totalRows).reduce((sum, el) => sum + el.getBoundingClientRect().height, 0);
-    document.querySelectorAll('#measure-terms tbody tr').forEach((el) => {
-      const block = el.getAttribute('data-block');
-      if (block) map[block] = el.getBoundingClientRect().height;
-    });
-    document.querySelectorAll('#measure-annexure tbody tr').forEach((el) => {
-      const block = el.getAttribute('data-block');
-      if (block) map[block] = el.getBoundingClientRect().height;
-    });
-    document.querySelectorAll('#measure-annexure-ii tbody tr').forEach((el) => {
-      const block = el.getAttribute('data-block');
-      if (block) map[block] = el.getBoundingClientRect().height;
-    });
-    document.querySelectorAll('[data-block^="annexure-ii-"]').forEach((el) => {
-      map[el.getAttribute('data-block')] = el.getBoundingClientRect().height;
-    });
-    return map;
-  });
-  await measurePage.close();
+  } finally {
+    await measurePage.close().catch(() => {});
+  }
 
   const layout = computePageLayout(heights);
   const packParts = {
@@ -1795,6 +1847,61 @@ export async function htmlToPdf(html, filePath) {
   }
 }
 
+/** Changes whenever the layout code changes, so a new release never reuses an old layout. */
+const PDF_LAYOUT_VERSION = crypto
+  .createHash('sha256')
+  .update(fs.readFileSync(fileURLToPath(import.meta.url)))
+  .digest('hex');
+
+/** Same hash = same document content, styles and layout code. */
+function pdfRenderHash(parts) {
+  return crypto
+    .createHash('sha256')
+    .update(PDF_LAYOUT_VERSION)
+    .update(PO_STYLES)
+    .update(JSON.stringify(parts))
+    .digest('hex');
+}
+
+const renderHashPath = (filePath) => `${filePath}.hash`;
+
+function readRenderHash(filePath) {
+  try {
+    return JSON.parse(fs.readFileSync(renderHashPath(filePath), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function writeRenderHash(filePath, hash, uploaded) {
+  try {
+    fs.writeFileSync(renderHashPath(filePath), JSON.stringify({ hash, uploaded }), 'utf8');
+  } catch {
+    // Never leave an older hash beside a newer PDF.
+    fs.rmSync(renderHashPath(filePath), { force: true });
+  }
+}
+
+/** Put an identical, already rendered PDF at filePath. False when it must be rendered. */
+async function reuseRenderedPdf(filePath, gcsKey, hash) {
+  const saved = readRenderHash(filePath);
+  if (saved?.hash === hash && (saved.uploaded || !gcsKey) && looksLikePdfFile(filePath)) return true;
+  if (!gcsKey) return false;
+  const buf = await downloadFromGcsIfRenderHash(gcsKey, hash);
+  if (!buf?.length) return false;
+  try {
+    fs.writeFileSync(filePath, buf);
+  } catch {
+    return false;
+  }
+  if (!looksLikePdfFile(filePath)) return false;
+  writeRenderHash(filePath, hash, true);
+  return true;
+}
+
+/** Renders in progress, so two requests for the same PDF share one render. */
+const pdfRendersInFlight = new Map();
+
 export async function generatePoPdf(po, options = {}) {
   ensurePoDir();
   let poForPdf = po;
@@ -1838,35 +1945,55 @@ export async function generatePoPdf(po, options = {}) {
     };
   }
 
-  const browser = await launchPdfBrowser(executablePath);
-  try {
-    const html = await paginatePoHtml(browser, branded, options);
-    fs.writeFileSync(htmlPath, html, 'utf8');
-    const page = await browser.newPage();
-    await page.setViewport({ width: 794, height: 1123, deviceScaleFactor: 2 });
-    try {
-      await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 60000 });
-    } catch {
-      await page.setContent(html, { waitUntil: 'load', timeout: 60000 });
-    }
-    await page.emulateMediaType('print');
-    await waitForPdfAssets(page);
-    await page.pdf({
-      path: filePath,
-      format: 'A4',
-      printBackground: true,
-      preferCSSPageSize: true,
-      margin: { top: '0', right: '0', bottom: '0', left: '0' },
-      displayHeaderFooter: false,
+  const parts = buildPoPdfParts(branded, options);
+  const hash = pdfRenderHash(parts);
+  const skipGcs =
+    options.skipGcs === true || !shouldUploadPoPdfToGcs(fileName) || /^DRAFT[-_]/i.test(poNumber);
+  const gcsKey = gcsEnabled() && !skipGcs ? `purchase-orders/${fileName}` : null;
+
+  const render = async () => {
+    if (await reuseRenderedPdf(filePath, gcsKey, hash)) return;
+    const pdf = await withPdfBrowser(executablePath, async (browser) => {
+      const html = await paginatePoHtml(browser, parts);
+      fs.writeFileSync(htmlPath, html, 'utf8');
+      const page = await browser.newPage();
+      try {
+        await page.setViewport({ width: 794, height: 1123, deviceScaleFactor: 2 });
+        try {
+          await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 60000 });
+        } catch {
+          await page.setContent(html, { waitUntil: 'load', timeout: 60000 });
+        }
+        await page.emulateMediaType('print');
+        await waitForPdfAssets(page);
+        return Buffer.from(await page.pdf({
+          format: 'A4',
+          printBackground: true,
+          preferCSSPageSize: true,
+          margin: { top: '0', right: '0', bottom: '0', left: '0' },
+          displayHeaderFooter: false,
+        }));
+      } finally {
+        await page.close().catch(() => {});
+      }
     });
-    const skipGcs =
-      options.skipGcs === true ||
-      !shouldUploadPoPdfToGcs(fileName) ||
-      /^DRAFT[-_]/i.test(poNumber);
-    if (gcsEnabled() && fs.existsSync(filePath) && !skipGcs) {
-      const buf = fs.readFileSync(filePath);
-      await awaitGcsUpload(`purchase-orders/${fileName}`, buf, 'application/pdf');
+    // File and hash are written together, so an overlapping render of the same PO cannot mix them.
+    fs.writeFileSync(filePath, pdf);
+    writeRenderHash(filePath, hash, false);
+    if (gcsKey) {
+      await awaitGcsUpload(gcsKey, pdf, 'application/pdf', { renderHash: hash });
+      if (readRenderHash(filePath)?.hash === hash) writeRenderHash(filePath, hash, true);
     }
+  };
+
+  const inFlightKey = `${filePath}|${hash}|${gcsKey || ''}`;
+  try {
+    let running = pdfRendersInFlight.get(inFlightKey);
+    if (!running) {
+      running = render().finally(() => pdfRendersInFlight.delete(inFlightKey));
+      pdfRendersInFlight.set(inFlightKey, running);
+    }
+    await running;
     return { filePath, fileName, htmlFileName, htmlPath };
   } catch (err) {
     console.warn('HTML-to-PDF failed, HTML document saved:', err.message);
@@ -1881,8 +2008,6 @@ export async function generatePoPdf(po, options = {}) {
       htmlOnly: true,
       pdfError: err.message,
     };
-  } finally {
-    await browser.close();
   }
 }
 
@@ -1954,7 +2079,7 @@ function isSignedPdfFrozen(po, isSigned) {
 /**
  * Ensure a real PDF file exists for the PO.
  * After buyer final verify, the stored signed PDF is served as-is.
- * Until then, View PDF builds a fresh file so a table open is not an older copy.
+ * Until then, View PDF rebuilds the file whenever the PO content changed.
  */
 export async function ensurePoPdf(po, options = {}) {
   const isSigned = Boolean(po.signedPdfPath || po.signatureImagePath || options.signed);
@@ -1977,7 +2102,7 @@ export async function ensurePoPdf(po, options = {}) {
   const gcsKey = `purchase-orders/${path.basename(pdfName)}`;
 
   const nameMismatch = !pdfFileMatchesPoNumber(pdfName, poNumber);
-  // In-progress POs always render again, so the table view is not an older saved file.
+  // In-progress POs always go through generatePoPdf, which renders again when the content changed.
   // A signed PDF after buyer final verify stays as stored.
   const canReuse = options.forceRegenerate || !pdfFrozen ? false : !nameMismatch;
 

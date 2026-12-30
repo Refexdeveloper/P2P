@@ -1523,6 +1523,18 @@ export const poApi = {
     }
     return { blob: new Blob([await htmlRes.text()], { type: 'text/html' }), isHtml: true };
   },
+  /** Live HTML version of the PO document. Ready much sooner than the PDF. */
+  fetchDocumentHtmlBlob: async (poId: number): Promise<Blob> => {
+    const token = getToken();
+    const res = await fetch(`${PO_API_URL}/api/po/${poId}/document`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new ApiError(res.status, errorMessageFromResponse(text, 'Could not load document'));
+    }
+    return new Blob([await res.text()], { type: 'text/html' });
+  },
   sign: (
     poId: number,
     remarks: string,

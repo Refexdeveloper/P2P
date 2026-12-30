@@ -115,7 +115,7 @@ export async function awaitGcsUpload(gcsPath, buffer, contentType = 'application
  * @param {string} gcsPath  e.g. "pr-attachments/12345_file.pdf"
  * @param {Buffer} buffer
  * @param {string} [contentType]
- * @param {{ skipIfExists?: boolean }} [opts]
+ * @param {{ skipIfExists?: boolean, renderHash?: string }} [opts]
  * @returns {Promise<string|null>} the gcsPath on success, null if GCS is not configured
  */
 export async function uploadToGcs(gcsPath, buffer, contentType = 'application/octet-stream', opts = {}) {
@@ -134,7 +134,10 @@ export async function uploadToGcs(gcsPath, buffer, contentType = 'application/oc
       }
     }
     await bucket.file(gcsPath).save(buffer, {
-      metadata: { contentType },
+      metadata: {
+        contentType,
+        ...(opts.renderHash ? { metadata: { renderHash: opts.renderHash } } : {}),
+      },
       resumable: false,
     });
     console.log('[GCS] uploaded', gcsPath);
@@ -238,6 +241,21 @@ export async function downloadFromGcs(gcsPath) {
     if (!/404|No such object|not found/i.test(String(code))) {
       console.warn('[GCS] download failed for', gcsPath, ':', err.message);
     }
+    return null;
+  }
+}
+
+/** Download only when the object was uploaded with this render hash; otherwise null. */
+export async function downloadFromGcsIfRenderHash(gcsPath, renderHash) {
+  const bucket = getStorage();
+  if (!bucket || !gcsPath || !renderHash) return null;
+  try {
+    const [meta] = await bucket.file(gcsPath).getMetadata();
+    if (meta?.metadata?.renderHash !== renderHash) return null;
+    // Pin the generation so a newer upload in between cannot be returned.
+    const [data] = await bucket.file(gcsPath, { generation: meta.generation }).download();
+    return data;
+  } catch {
     return null;
   }
 }
