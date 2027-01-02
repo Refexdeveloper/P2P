@@ -736,7 +736,11 @@ const PurchaseRequestsPanel = forwardRef<PurchaseRequestsPanelHandle>(function P
                                   items.push({ label: isExpanded ? 'Hide details' : 'View details', icon: 'ri-eye-line', run: () => toggleExpand(pr.key) });
                                 }
                                 if (isSuperAdmin && pr.poId && pr.status !== 'Draft' && pr.status !== 'Cancelled') {
-                                  items.push({ label: 'Edit PO / WO', icon: 'ri-edit-line', run: () => openAdminEditPo(pr.poId!) });
+                                  items.push({
+                                    label: 'Amendment / Edit PO / WO',
+                                    icon: 'ri-edit-line',
+                                    run: () => openAdminEditPo(pr.poId!),
+                                  });
                                 }
                                 if (pr.status !== 'Ready for PO' && !pr.poId && pr.prId > 0) {
                                   items.push({ label: 'Open RFQ', icon: 'ri-file-list-3-line', run: () => navigate(`/scm/rfq-entry/${pr.prId}`) });

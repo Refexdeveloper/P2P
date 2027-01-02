@@ -490,8 +490,23 @@ export default function TrackPoPage() {
     navigate(`/scm/create-po?poId=${poId}&from=create-po`);
   };
 
-  const openAdminEditPo = (poId: number) => {
-    navigate(`/scm/create-po?poId=${poId}&from=track-po`);
+  const isSignedOffTrackRow = (row: TrackRow) => {
+    const raw = String(row.statusRaw || '').toLowerCase();
+    return [
+      'pending_buyer_verify',
+      'approved',
+      'sent_to_vendor',
+      'awaiting_grn',
+      'grn_completed',
+      'invoice_entry',
+      'pending_accounts_approval',
+      'approved_for_payment',
+      'paid',
+    ].includes(raw);
+  };
+
+  const openAdminEditPo = (poId: number, amend = false) => {
+    navigate(`/scm/create-po?poId=${poId}&from=track-po${amend ? '&amend=1' : ''}`);
   };
 
   const openSendBack = (row: TrackRow) => {
@@ -1006,11 +1021,15 @@ export default function TrackPoPage() {
                                     !(user?.role === 'SCM Buyer' && row.status === 'pending') && (
                                       <button
                                         type="button"
-                                        onClick={() => openAdminEditPo(row.poId!)}
+                                        onClick={() => openAdminEditPo(row.poId!, isSignedOffTrackRow(row))}
                                         className="cursor-pointer whitespace-nowrap rounded-xl border border-transparent bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-[0_8px_24px_-12px_rgba(15,23,42,0.10)] hover:border-[#90CAF9]"
-                                        title="Edit this purchase order"
+                                        title={
+                                          isSignedOffTrackRow(row)
+                                            ? 'Amend this signed purchase order'
+                                            : 'Edit this purchase order'
+                                        }
                                       >
-                                        Edit
+                                        {isSignedOffTrackRow(row) ? 'Amendment' : 'Edit'}
                                       </button>
                                     )}
                                   {user?.role === 'SCM Buyer' && row.poId && row.status === 'pending' && (

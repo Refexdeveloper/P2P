@@ -1459,6 +1459,28 @@ export const poApi = {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
+  amend: (poId: number, body: Record<string, unknown>) =>
+    request<{ data: Record<string, unknown>; revisions?: unknown[]; message: string }>(
+      `/api/po/${poId}/amend`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    ),
+  listRevisions: (poId: number) =>
+    request<{ data: Array<Record<string, unknown>> }>(`/api/po/${poId}/revisions`),
+  revisionPdfUrl: (poId: number, revisionId: number) => `/api/po/${poId}/revisions/${revisionId}/pdf`,
+  fetchRevisionPdfBlob: async (poId: number, revisionId: number) => {
+    const token = getToken();
+    const res = await fetch(`${PO_API_URL}/api/po/${poId}/revisions/${revisionId}/pdf`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new ApiError(res.status, errorMessageFromResponse(text, 'Could not load revision PDF'));
+    }
+    return asPdfBlob(await res.arrayBuffer());
+  },
   listSignatures: () =>
     request<{ data: UserSignatureItem[] }>('/api/po/signatures'),
   saveSignature: (image: string, label?: string) =>

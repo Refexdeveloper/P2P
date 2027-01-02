@@ -1180,6 +1180,20 @@ export default function CreatePOPage() {
   const [draftSaved, setDraftSaved] = useState(false);
   const [autoSaving, setAutoSaving] = useState(false);
   const [poEditStatus, setPoEditStatus] = useState('');
+  const [isAmendmentMode, setIsAmendmentMode] = useState(false);
+  const [amendmentNotes, setAmendmentNotes] = useState('');
+  const [poRevisionNo, setPoRevisionNo] = useState(0);
+  const [poRevisions, setPoRevisions] = useState<
+    Array<{
+      id: number;
+      revisionLabel: string;
+      statusLabel: string;
+      grandTotal: number;
+      amendmentNotes: string;
+      supersededAt: string | null;
+      signedAt: string | null;
+    }>
+  >([]);
   const [submitting, setSubmitting] = useState(false);
   const [pageMode, setPageMode] = useState<'form' | 'pdf'>('form');
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null);
@@ -1879,8 +1893,54 @@ export default function CreatePOPage() {
       const allowBuyerVerifyEdit = fromBuyerVerify && isBuyerVerifyStatus;
       const isCancelled = statusRaw === 'cancelled' || statusRaw === 'canceled';
       const isRejectedPo = statusRaw === 'rejected';
+      const signedOff =
+        Boolean(po.signedOff) ||
+        Boolean(po.signedAt) ||
+        [
+          'pending_buyer_verify',
+          'pending_buyerverify',
+          'approved',
+          'sent_to_vendor',
+          'awaiting_grn',
+          'grn_completed',
+          'invoice_entry',
+          'pending_accounts_approval',
+          'approved_for_payment',
+          'paid',
+        ].includes(statusRaw);
+      const amendmentRequested = searchParams.get('amend') === '1' || signedOff;
+      setIsAmendmentMode(Boolean(signedOff && isAdminPoEditor && !isCancelled && !isRejectedPo));
+      setPoRevisionNo(Number(po.revisionNo) || 0);
+      setAmendmentNotes('');
+      if (signedOff && editPoId) {
+        try {
+          const revRes = await poApi.listRevisions(editPoId);
+          setPoRevisions(
+            (revRes.data || []).map((row) => ({
+              id: Number(row.id),
+              revisionLabel: String(row.revisionLabel || 'Original'),
+              statusLabel: String(row.statusLabel || 'Superseded'),
+              grandTotal: Number(row.grandTotal) || 0,
+              amendmentNotes: String(row.amendmentNotes || ''),
+              supersededAt: row.supersededAt ? String(row.supersededAt) : null,
+              signedAt: row.signedAt ? String(row.signedAt) : null,
+            }))
+          );
+        } catch {
+          setPoRevisions([]);
+        }
+      } else {
+        setPoRevisions([]);
+      }
       const allowAdminAnyEdit = isAdminPoEditor && !isCancelled && !isRejectedPo;
-      if (!isPendingApproval && !allowBuyerVerifyEdit && !isBuyerVerifyStatus && !isDraft && !allowAdminAnyEdit) {
+      if (
+        !isPendingApproval &&
+        !allowBuyerVerifyEdit &&
+        !isBuyerVerifyStatus &&
+        !isDraft &&
+        !allowAdminAnyEdit &&
+        !amendmentRequested
+      ) {
         setLoadError(
           isCancelled
             ? 'Cancelled POs cannot be edited. Retrieve the PO as a draft first.'
@@ -3573,10 +3633,14 @@ export default function CreatePOPage() {
     (!isEditMode || poEditStatus === 'draft');
 
   const handleSendForApproval = () => {
-    if (isBuyerAwaitingManager) {
+    if (isBuyerAwaitingManager && !isAmendmentMode) {
       alert(
         `This ${docLabel} is already with SCM Manager for sign / approval. Open PO Approval as SCM Manager to act on it.`
       );
+      return;
+    }
+    if (isAmendmentMode && !(amendmentNotes.trim() || changeSummary.trim())) {
+      alert('Please enter amendment notes for record');
       return;
     }
     if (!validateBeforeSend()) return;
@@ -3692,6 +3756,21 @@ export default function CreatePOPage() {
       }
 
       if (isEditMode && editPoId) {
+        if (isAmendmentMode) {
+          const notes = amendmentNotes.trim() || changeSummary.trim();
+          if (!notes) {
+            alert('Please enter amendment notes for record');
+            setSubmitting(false);
+            return;
+          }
+          payload.amendmentNotes = notes;
+          payload.changeSummary = notes;
+          payload.poNumber = poNumber;
+          const amendRes = await poApi.amend(editPoId, payload);
+          alert(amendRes.message || `${poNumber || docLabel} amended successfully`);
+          navigate(editReturnPath);
+          return;
+        }
         const isSuperAdminUser = Boolean(user?.isSuperAdmin || user?.role === 'Super Admin');
         const allowAdminDocEdit =
           poEditStatus &&
@@ -3991,18 +4070,24 @@ export default function CreatePOPage() {
                 <i className="ri-arrow-left-line"></i>
               </button>
               <h1 className="text-lg font-bold text-slate-900 whitespace-nowrap">
-                {isEditMode ? `Edit ${docLabel}` : `Create ${docLabel}`}
+                {isAmendmentMode ? `Amend ${docLabel}` : isEditMode ? `Edit ${docLabel}` : `Create ${docLabel}`}
               </h1>
               <span
                 className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${
-                  isBuyerVerifyEdit
+                  isAmendmentMode
+                    ? 'bg-violet-100 text-violet-800'
+                    : isBuyerVerifyEdit
                     ? 'bg-blue-100 text-blue-800'
                     : isEditMode && poEditStatus && poEditStatus !== 'draft'
                       ? 'bg-amber-100 text-amber-800'
                       : 'bg-orange-100 text-orange-700'
                 }`}
               >
-                {isBuyerVerifyEdit
+                {isAmendmentMode
+                  ? poRevisionNo > 0
+                    ? `Amendment R${poRevisionNo}`
+                    : 'Signed — Amendment'
+                  : isBuyerVerifyEdit
                   ? 'Buyer Final Verify'
                   : isEditMode && poEditStatus && poEditStatus !== 'draft'
                     ? 'Pending Review'
@@ -4023,10 +4108,12 @@ export default function CreatePOPage() {
                 {isEditMode && (
                   <input
                     type="text"
-                    value={changeSummary}
-                    onChange={(e) => setChangeSummary(e.target.value)}
-                    placeholder="Change summary"
-                    className="px-3 py-1.5 border border-gray-300 rounded-md text-sm w-36 bg-white"
+                    value={isAmendmentMode ? amendmentNotes : changeSummary}
+                    onChange={(e) =>
+                      isAmendmentMode ? setAmendmentNotes(e.target.value) : setChangeSummary(e.target.value)
+                    }
+                    placeholder={isAmendmentMode ? 'Amendment notes' : 'Change summary'}
+                    className="px-3 py-1.5 border border-gray-300 rounded-md text-sm w-44 bg-white"
                   />
                 )}
                 {isManagerPoReview && (
@@ -4096,11 +4183,15 @@ export default function CreatePOPage() {
                   disabled={submitting || isBuyerAwaitingManager}
                   className="px-3.5 py-1.5 bg-teal-600 text-white rounded-md hover:bg-teal-700 transition-colors cursor-pointer whitespace-nowrap text-sm font-semibold flex items-center gap-1.5 disabled:opacity-60"
                 >
-                  <i className={isEditMode ? 'ri-save-3-line' : 'ri-send-plane-fill'}></i>
+                  <i className={isAmendmentMode ? 'ri-file-edit-line' : isEditMode ? 'ri-save-3-line' : 'ri-send-plane-fill'}></i>
                   {submitting
-                    ? 'Saving...'
+                    ? isAmendmentMode
+                      ? 'Amending...'
+                      : 'Saving...'
                     : isBuyerAwaitingManager
                       ? 'With SCM Manager'
+                      : isAmendmentMode
+                        ? 'Amendment'
                       : isEditMode && poEditStatus === 'draft'
                         ? 'Send for Approval'
                       : isEditMode
@@ -4122,6 +4213,7 @@ export default function CreatePOPage() {
                   onBlur={() => setPoNumber((v) => v.trim().slice(0, 40))}
                         placeholder="Select entity to auto-fill"
                         maxLength={40}
+                        readOnly={isAmendmentMode}
                         className="font-semibold text-teal-700 bg-white border border-gray-200 rounded-md px-2 py-1 w-[13rem] text-xs focus:outline-none focus:ring-2 focus:ring-teal-500"
                 />
               </label>
@@ -4137,7 +4229,41 @@ export default function CreatePOPage() {
               {vendorDocWarning ? (
                 <span className="w-full text-xs font-medium text-rose-700">{vendorDocWarning}</span>
               ) : null}
+              {isAmendmentMode ? (
+                <span className="text-xs font-semibold text-violet-700">
+                  Next revision: R{poRevisionNo + 1}
+                </span>
+              ) : null}
             </div>
+            {isAmendmentMode && poRevisions.length > 0 ? (
+              <div className="mt-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+                <p className="text-xs font-semibold text-slate-700">Revision history</p>
+                <div className="mt-1 space-y-1">
+                  {poRevisions.map((rev) => (
+                    <div key={rev.id} className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                      <span className="font-semibold text-slate-800">{rev.revisionLabel}</span>
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600">
+                        {rev.statusLabel}
+                      </span>
+                      <span>₹{Number(rev.grandTotal || 0).toLocaleString('en-IN')}</span>
+                      {rev.amendmentNotes ? <span className="truncate max-w-[280px]">{rev.amendmentNotes}</span> : null}
+                      <button
+                        type="button"
+                        className="text-[#1E88E5] font-semibold"
+                        onClick={() => {
+                          void poApi.fetchRevisionPdfBlob(editPoId!, rev.id).then((blob) => {
+                            const url = URL.createObjectURL(blob);
+                            window.open(url, '_blank', 'noopener,noreferrer');
+                          });
+                        }}
+                      >
+                        View original
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
             {selectedMasterVendor ? (
               <div className="mt-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">

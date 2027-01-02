@@ -1034,6 +1034,24 @@ async function enrichPO(row, { slimList = false } = {}) {
     signatureDsc: parseSignatureDsc(row.signature_dsc_json),
     signerComments: row.signer_comments,
     signedAt: row.signed_at ? formatDateTime(row.signed_at) : null,
+    revisionNo: Number(row.revision_no) || 0,
+    revisionLabel: Number(row.revision_no) > 0 ? `R${Number(row.revision_no)}` : 'Original',
+    lastAmendmentNotes: row.last_amendment_notes || '',
+    lastAmendedAt: row.last_amended_at ? formatDateTime(row.last_amended_at) : null,
+    signedOff: Boolean(
+      row.signed_at ||
+        [
+          'pending_buyer_verify',
+          'approved',
+          'sent_to_vendor',
+          'awaiting_grn',
+          'grn_completed',
+          'invoice_entry',
+          'pending_accounts_approval',
+          'approved_for_payment',
+          'paid',
+        ].includes(String(row.status || '').toLowerCase())
+    ),
     createdAt: formatDate(row.created_at),
     updatedAt: row.updated_at ? formatDateTime(row.updated_at) : null,
     updatedAtMs: row.updated_at ? new Date(row.updated_at).getTime() : 0,
@@ -5285,6 +5303,15 @@ export async function updatePurchaseOrder(user, poId, body) {
   const [rows] = await pool.query(`SELECT * FROM purchase_orders WHERE id = ?`, [poId]);
   if (!rows.length) throw new Error('PO not found');
   const existing = rows[0];
+  const { isPoSignedOff } = await import('./poAmendmentService.js');
+  const signedOff = isPoSignedOff(existing);
+  const isAmendment = Boolean(body?.amendment);
+  if (signedOff && !isAmendment) {
+    throw new Error('This PO is signed. Use Amendment to record any correction.');
+  }
+  if (isAmendment && !signedOff) {
+    throw new Error('Amendment is available only after PO sign-off');
+  }
 
   const canManagerEdit = user.role === 'SCM Manager' && existing.status === 'pending_approval';
   const canBuyerEdit = user.role === 'SCM Buyer' && existing.status === 'pending_buyer_verify';
@@ -5311,13 +5338,20 @@ export async function updatePurchaseOrder(user, poId, body) {
   const canAdminEdit =
     existing.status !== 'cancelled' &&
     (user.role === 'Super Admin' || user.role === 'SCM Manager' || user.role === 'SCM Buyer');
+  const canAmendSignedPo =
+    isAmendment &&
+    signedOff &&
+    existing.status !== 'cancelled' &&
+    existing.status !== 'rejected' &&
+    (user.role === 'Super Admin' || user.role === 'SCM Manager' || user.role === 'SCM Buyer');
   if (
     !canManagerEdit &&
     !canBuyerEdit &&
     !canBuyerRevise &&
     !canRequesterRevise &&
     !canRequesterSaveDraft &&
-    !canAdminEdit
+    !canAdminEdit &&
+    !canAmendSignedPo
   ) {
     throw new Error('You are not allowed to edit this purchase order');
   }
@@ -5651,10 +5685,13 @@ export async function updatePurchaseOrder(user, poId, body) {
 
   // Buyer edits after Manager sign, or admin Track PO edits of signed POs: refresh signed PDF
   const shouldRefreshSignedPdf =
-    (canBuyerEdit || isAdminContentEdit) &&
+    (canBuyerEdit || isAdminContentEdit || isAmendment) &&
     (existing.signed_at || existing.signature_image_path || existing.signature_image_data);
   if (shouldRefreshSignedPdf) {
-    const signedFileName = `${updatedPo.poNumber}_signed.pdf`;
+    const nextRevisionNo = isAmendment ? (Number(existing.revision_no) || 0) + 1 : Number(existing.revision_no) || 0;
+    const signedFileName = isAmendment
+      ? `${updatedPo.poNumber}_R${nextRevisionNo}_signed.pdf`
+      : `${updatedPo.poNumber}_signed.pdf`;
     const { fileName } = await generatePoPdf(updatedPo, {
       fileName: signedFileName,
       signed: true,

@@ -46,6 +46,12 @@ import {
   assertRequesterPoDocumentAccess,
 } from '../services/poService.js';
 import { getConsolidatedPoReport } from '../services/poReportService.js';
+import {
+  amendPurchaseOrder,
+  listPoRevisions,
+  getPoRevision,
+  resolvePoRevisionDocument,
+} from '../services/poAmendmentService.js';
 import { getPoFulfillmentSummary } from '../services/accountsFulfillmentService.js';
 import { sendStoredFile } from '../utils/sendStoredFile.js';
 import { adminDeletePurchaseOrder } from '../services/adminDeleteService.js';
@@ -754,6 +760,81 @@ router.get('/:id/pdf', canReadPo, async (req, res) => {
       return res.status(404).json({ message: 'PO PDF not found' });
     }
     fs.createReadStream(fullPath).pipe(res);
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
+
+router.get('/:id/revisions', canReadPo, async (req, res) => {
+  try {
+    const poId = Number(req.params.id);
+    const po =
+      req.user.role === 'Requester'
+        ? await assertRequesterPoDocumentAccess(req.user, poId)
+        : await getPurchaseOrderById(poId);
+    if (!po) return res.status(404).json({ message: 'PO not found' });
+    const data = await listPoRevisions(poId);
+    res.json({ data });
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
+
+router.get('/:id/revisions/:revisionId', canReadPo, async (req, res) => {
+  try {
+    const poId = Number(req.params.id);
+    const po =
+      req.user.role === 'Requester'
+        ? await assertRequesterPoDocumentAccess(req.user, poId)
+        : await getPurchaseOrderById(poId);
+    if (!po) return res.status(404).json({ message: 'PO not found' });
+    const data = await getPoRevision(poId, Number(req.params.revisionId));
+    if (!data) return res.status(404).json({ message: 'PO revision not found' });
+    res.json({ data });
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
+
+router.get('/:id/revisions/:revisionId/pdf', canReadPo, async (req, res) => {
+  try {
+    const poId = Number(req.params.id);
+    const po =
+      req.user.role === 'Requester'
+        ? await assertRequesterPoDocumentAccess(req.user, poId)
+        : await getPurchaseOrderById(poId);
+    if (!po) return res.status(404).json({ message: 'PO not found' });
+    const revision = await getPoRevision(poId, Number(req.params.revisionId));
+    if (!revision) return res.status(404).json({ message: 'PO revision not found' });
+    const { fullPath, fileName, buffer } = await resolvePoRevisionDocument(
+      poId,
+      Number(req.params.revisionId)
+    );
+    res.setHeader('Content-Type', 'application/pdf');
+    const downloadName = `${String(revision.poNumber || po.poNumber || 'PO').replace(/[^\w.-]+/g, '_')}_${revision.revisionLabel || 'Original'}_superseded.pdf`;
+    res.setHeader('Content-Disposition', `inline; filename="${downloadName}"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (buffer?.length) {
+      res.setHeader('Content-Length', buffer.length);
+      return res.end(buffer);
+    }
+    if (!fullPath || !fs.existsSync(fullPath)) {
+      return res.status(404).json({ message: 'Revision PDF not found' });
+    }
+    fs.createReadStream(fullPath).pipe(res);
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
+
+router.post('/:id/amend', requireRoles('SCM Manager', 'SCM Buyer', 'Super Admin'), async (req, res) => {
+  try {
+    const result = await amendPurchaseOrder(req.user, Number(req.params.id), req.body || {});
+    res.json({
+      data: result.po,
+      revisions: result.revisions,
+      message: `PO ${result.po.poNumber} amended as ${result.revisionLabel}`,
+    });
   } catch (err) {
     res.status(400).json({ message: err.message });
   }

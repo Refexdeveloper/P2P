@@ -632,6 +632,29 @@ const MIGRATIONS = [
   `ALTER TABLE users ADD COLUMN rmc_tags JSON NULL`,
   // Manual PO value-approval tasks may have no PR
   `ALTER TABLE workflow_tasks MODIFY COLUMN pr_id INT NULL`,
+  `ALTER TABLE purchase_orders ADD COLUMN revision_no INT NOT NULL DEFAULT 0`,
+  `ALTER TABLE purchase_orders ADD COLUMN last_amendment_notes TEXT NULL`,
+  `ALTER TABLE purchase_orders ADD COLUMN last_amended_at DATETIME NULL`,
+  `ALTER TABLE purchase_orders ADD COLUMN last_amended_by INT NULL`,
+  `CREATE TABLE IF NOT EXISTS po_revisions (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    po_id INT NOT NULL,
+    revision_no INT NOT NULL DEFAULT 0,
+    revision_label VARCHAR(20) NOT NULL DEFAULT 'Original',
+    status VARCHAR(30) NOT NULL DEFAULT 'superseded',
+    po_number VARCHAR(80) NOT NULL,
+    snapshot_json LONGTEXT NOT NULL,
+    signed_pdf_path VARCHAR(500) NULL,
+    pdf_path VARCHAR(500) NULL,
+    signature_name VARCHAR(200) NULL,
+    signed_at DATETIME NULL,
+    grand_total DECIMAL(15, 2) NULL,
+    amendment_notes TEXT NULL,
+    superseded_at DATETIME NULL,
+    superseded_by INT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_po_revisions_po (po_id, revision_no)
+  )`,
 ];
 
 /** Idempotent index creation for PR/PO list & track performance */
